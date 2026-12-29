@@ -1,77 +1,327 @@
 # LocalSkillHub
 
-LocalSkillHub 是一款纯 Rust + React 原生 Tauri 2 桌面应用。它用独立的 Git 资源库（例如个人维护的 `MyHub`）统一管理 Skill 和 Codex Subagent，用原生目录选择窗口绑定项目，用链接计划控制分发。日常使用只需打开应用，无需启动服务器、浏览器或外部脚本运行时。
+<p align="center">
+  <img src="public/mark.svg" alt="LocalSkillHub" width="72" height="72">
+</p>
 
-支持 15 个开发工具，包括 Codex、Claude Code、Gemini CLI、Grok、OpenCode、OpenClaw、Hermes、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、agy、omp、Copilot CLI 和 WorkBuddy。查看[各工具的默认路径、环境变量及加载条件](docs/tool-paths.md)。
+<p align="center">
+  <a href="https://github.com/AllenDEricDAlexander/LocalSkillHub/actions/workflows/check.yml"><img src="https://img.shields.io/github/actions/workflow/status/AllenDEricDAlexander/LocalSkillHub/check.yml?branch=main&amp;label=CI" alt="CI Status"></a>
+  <a href="https://github.com/AllenDEricDAlexander/LocalSkillHub/releases"><img src="https://img.shields.io/github/v/release/AllenDEricDAlexander/LocalSkillHub" alt="Latest Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/AllenDEricDAlexander/LocalSkillHub" alt="MIT License"></a>
+</p>
 
-本仓库自带一套完整的 `obra/superpowers`（15 个 Skill）作为开箱示例，并在 [`skills/localskillhub/`](skills/localskillhub/SKILL.md) 提供官方 AI 操作 Skill，方便你的个人资源库通过 GitHub 上游拉取纳管。
+English | [简体中文](README.zh-CN.md)
 
-## 让 AI 管理资源
+Native Rust + Tauri 2 desktop app and CLI for managing AI Skills and Codex Subagents in a Git repo via explicit symlinks.
 
-桌面安装包本身即内置无窗口原生 Rust CLI，源码仓库根目录也可运行 `./localskillhub --help`。默认输出 UTF-8 JSON，支持从标准输入接收原文或混合组清单。参见[命令行示例、参数与错误处理](docs/cli.md)。
+LocalSkillHub stores your Skills (`SKILL.md` directories) and Codex Subagents (`*.toml` definitions) inside a dedicated Git-backed resource repository (such as a personal `MyHub` repo), binds project roots via native folder pickers, and distributes resources to **15 AI coding tools** strictly through preview-confirmed symbolic links. No background daemon, browser, Python runtime, or local HTTP server is required.
+
+This application source repository ships with a sample `obra/superpowers` collection (15 Skills) under `library/` for out-of-the-box exploration, plus the official [`skills/localskillhub/`](skills/localskillhub/SKILL.md) CLI Skill so your personal hub can track and update it from upstream. Note that the desktop UI is currently in Simplified Chinese, and built-in usage analytics currently parse local Codex and Claude Code session logs only.
+
+## Features
+
+- **Single-repo resource ownership**: Keep Skills and Codex Subagents in one Git repository (`library/` + on-demand `targets/`), separate from the application binary.
+- **Explicit two-step symlink distribution**: Assign resources globally or per project (including dynamic whole-group subscriptions), preview the link plan with `create` / `relink` / `remove` / `adopt` / `conflict` states, and apply only confirmed keys.
+- **Safe adoption and rollback**: Existing matching installs are backed up to `.local/backups/` before creating symlinks. Failures restore prior state rather than silently copying files, and rollbackable actions are tracked in `.local/state.sqlite`.
+- **15-tool support with shared directory deduplication**: Manage tool global roots and project Skill directories per device; tools sharing `.agents/skills` point to a single physical symlink.
+- **Upstream tracking and local authoring**: Create local resources or batch-create mixed Skill + Subagent groups, and track public GitHub repos (both SHA-1 40-char and SHA-256 64-char object formats) and [SkillHub](https://skillhub.cn/install/skillhub.md) packages with content-digest comparison and `.local/upstream-backups/`.
+- **Built-in headless CLI**: Run the exact same Rust engine and `.local/workspace.lock` without opening a GUI window; emit UTF-8 JSON for AI agents and scripts across all 35 desktop operations.
+- **Scoped Git sync and multi-device paths**: Publish only `library/` and `targets/` (with secret scanning and private-key blocking), pull fast-forward-only (`--ff-only`), and remember per-device project roots in `targets/devices.toml` by hardware MAC address.
+
+## Project Status
+
+> [!IMPORTANT]
+> LocalSkillHub is currently at `v0.1.0` (early Beta). Core workflows are tested across macOS, Windows, and Linux in CI, while CLI schemas and on-disk formats may continue evolving before `v1.0.0`. All symlink changes remain strictly preview-confirmed.
+
+## Contents
+
+- [Quick Start](#quick-start)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Configuration](#configuration)
+- [Usage](#usage)
+- [Supported Tools](#supported-tools)
+- [Project Structure](#project-structure)
+- [Architecture](#architecture)
+- [Testing and Verification](#testing-and-verification)
+- [Build and Release](#build-and-release)
+- [Compatibility](#compatibility)
+- [Security](#security)
+- [Troubleshooting](#troubleshooting)
+- [Contributing](#contributing)
+- [Maintainers](#maintainers)
+- [License](#license)
+
+## Quick Start
+
+### Prerequisites
+
+- Git
+- Node.js `>= 22.12.0` (with npm) and Rust stable `>= 1.92` if building from source
+- Windows users: enable Developer Mode (or use an account permitted to create symbolic links) and ensure WebView2 is installed
+
+### 1. Get the app or clone the repository
+
+Download the installer for your platform from [GitHub Releases](https://github.com/AllenDEricDAlexander/LocalSkillHub/releases), or clone the source repository to test the headless CLI right away:
 
 ```sh
-./localskillhub groups
-./localskillhub list --local --ids-only
-./localskillhub create skill code-review --group 研发 --file ./SKILL.md
-./localskillhub create agent reviewer --group 研发 --file ./reviewer.toml
-./localskillhub assign --group 研发 --tool codex --dry-run
+git clone https://github.com/AllenDEricDAlexander/LocalSkillHub.git
+cd LocalSkillHub
 ```
 
-## 打开应用
+### 2. Verify with the headless CLI
 
-| 系统 | 安装和启动 |
-| --- | --- |
-| macOS | 打开 `LocalSkillHub_*.dmg`，将 `LocalSkillHub.app` 拖入 `Applications`（已有旧版时点击系统「替换」），推出磁盘映像后启动。 |
-| Windows | 运行 `*-setup.exe` 安装到当前用户，随后从开始菜单打开。需要 WebView2。 |
-| Linux | Debian / Ubuntu 安装 `.deb`，Fedora / RHEL 安装 `.rpm`，包管理器会自动处理 WebKitGTK 等依赖。 |
-
-安装包单二进制内置界面与原生 Rust 引擎，个人资源位于你独立的 Git 资源库（包含 `library/` 目录；`targets/` 分配与设备清单在首次配置时按需自动创建）。首次使用请选择已克隆的资源库根目录，应用会记住这个位置，下次直接打开。在「本机设置」里可以随时切换资源库。使用 Git 同步时需要本机安装 Git 并配置好远端凭证。
-
-- 在「资源库」按 `⌘F` 或 `Ctrl+F` 搜索。按 `⌘R` 或 `Ctrl+R` 刷新工作区。
-- 导入时用系统窗口选择目录或 Subagent TOML。资源详情中的文件夹按钮可直接定位到库内目录。
-- 打开、切换或退出应用均不会自动执行未确认的链接计划。已创建的链接在应用退出后仍可使用。
-
-Windows 应启用开发者模式，或使用有创建符号链接权限的账户，文件系统也需要支持符号链接。创建失败时程序会报告错误并恢复该项原状，不会静默改成复制文件。
-
-## 第一次使用
-
-1. 在「本机设置」确认已使用的开发工具，核对全局配置根目录、项目 Skill 相对目录和共享路径提示。
-2. 打开「资源库」，从模板新建，或选择本机文件夹并点击「扫描资源」。可导入一个含 `SKILL.md` 的目录、单个 Subagent TOML，也可选择上一级目录批量导入。原件保持不变。
-3. 在「全局分配」选择工具，勾选分组（支持开启整组自动纳入订阅）或展开后逐项选择。需要项目级分配时，先到「项目管理」创建项目并绑定根目录。
-4. 预览并同步链接状态，按作用域、工具和资源核对目标位置、源路径和操作类型，确认后执行。
-5. 在「操作记录」检查结果。可回滚的记录允许还原链接或取回接管前的原件。
-
-**接管已有安装**　先导入并分配资源，在链接同步预览中逐项确认。原件将整体移入资源库的 `.local/backups/`，再建立直达库内 Skill 的链接。跨磁盘、内容与执行权限不符、有未识别的额外文件时均保留原状。
-
-## 整理与更新资源
-
-在「资源库」点击「新建本地」可直接编写 Skill 和 Subagent。也可点击「从上游导入」跟踪公开 GitHub 仓库（同时兼容 SHA-1 40 位与 SHA-256 64 位 Git 仓库）及 [SkillHub](https://skillhub.cn/install/skillhub.md) 包名（`slug` 或 `@namespace/slug`）。
-
-- **来源**可切换「全部来源」「本地维护」和「跟踪上游」。本地维护的成员不参与上游检查和拉取。
-- **检查与拉取更新**按实际文件内容哈希比对，更新前在 `.local/upstream-backups/` 自动备份旧文件及元数据。
-- **切换维护方式**支持原地将上游资源转为本地维护，或切换到自己的 GitHub Fork，已安装的软链接路径保持不变。
-
-## 从源码构建与验证
-
-开发机安装 Git、Node.js 22.12+（带 npm）及当前稳定版 Rust。按 [Tauri 2 环境要求](https://v2.tauri.app/start/prerequisites/) 准备 macOS 命令行开发工具、Windows C++ Build Tools 或 Linux 系统依赖。
+Run the bundled launcher against the repository's sample `obra/superpowers` library (no desktop window opens):
 
 ```sh
-npm ci                             # 安装前端与 Tauri CLI 依赖
-npm run tauri dev                  # 启动开发窗口
-npm run tauri build                # 构建当前平台的原生安装包（macOS 含 .dmg）
-./scripts/build-install-macos.sh   # macOS 本机一键构建并原子覆盖安装到 /Applications
-```
-
-发布包位于 `src-tauri/target/release/bundle/` 下的 `dmg/`、`nsis/`、`deb/` 或 `rpm/`。
-
-### 测试与检查
-
-```sh
-npm run check
-npm test
-cargo test --manifest-path src-tauri/Cargo.toml --release --locked --features tauri/custom-protocol
 ./localskillhub list --ids-only
 ```
 
-详细数据模型、配置示例和故障处理见 [架构文档](docs/architecture.md)。
+Expected output:
+
+```json
+{"count":15,"ids":["skill/brainstorming","skill/diagnosing-superpowers","skill/dispatching-parallel-agents","skill/executing-plans","skill/finishing-a-development-branch","skill/receiving-code-review","skill/requesting-code-review","skill/subagent-driven-development","skill/systematic-debugging","skill/test-driven-development","skill/using-git-worktrees","skill/using-superpowers","skill/verification-before-completion","skill/writing-plans","skill/writing-skills"],"issues":[]}
+```
+
+### 3. Open your resource hub in the desktop app
+
+1. Launch **LocalSkillHub**.
+2. Select a local Git repository root containing a `library/` directory (for example, your personal `MyHub` repo, or this repository to explore the sample data). The app remembers this path for future launches.
+3. Review tool paths under **本机设置** (Settings), then proceed to [Usage](#usage).
+
+## Requirements
+
+### End Users (Prebuilt Installers)
+
+| Requirement | Minimum | Recommended | Notes |
+| --- | --- | --- | --- |
+| macOS | 12.0 | Latest | Separate `aarch64` (Apple Silicon) and `x86_64` (Intel) DMGs |
+| Windows | Windows 10 x64 | Windows 11 x64 | Requires WebView2 and Developer Mode (or symlink privilege) |
+| Linux | x86_64 with WebKitGTK 4.1 | Ubuntu 22.04+ / Fedora | `.deb` and `.rpm` pull in desktop dependencies automatically |
+| Git | 2.x | Latest | Required only for built-in Git sync and credentials |
+
+### Building from Source
+
+| Dependency | Minimum | Notes |
+| --- | --- | --- |
+| Node.js | `22.12.0` | Enforced in `package.json` (`engines.node`) |
+| Rust (stable) | `1.92` | Enforced in `src-tauri/Cargo.toml` (`rust-version`) |
+| Tauri 2 OS deps | Current | See [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) (Xcode CLT, MSVC Build Tools, or Linux WebKitGTK packages) |
+
+## Installation
+
+### Prebuilt Installers
+
+Download the package matching your OS and architecture from [GitHub Releases](https://github.com/AllenDEricDAlexander/LocalSkillHub/releases) and verify it against the release `SHA256SUMS` file:
+
+| Platform | Artifact | Install Steps |
+| --- | --- | --- |
+| macOS (Apple Silicon) | `LocalSkillHub_vX.Y.Z_aarch64.dmg` | Open the DMG, drag `LocalSkillHub.app` to `Applications` (choose **Replace** if upgrading), eject the disk image, and launch. |
+| macOS (Intel) | `LocalSkillHub_vX.Y.Z_x86_64.dmg` | Same steps as Apple Silicon. |
+| Windows (x64) | `LocalSkillHub_vX.Y.Z_windows_x64-setup.exe` | Run the installer for the current user and launch from the Start Menu. |
+| Linux (Debian/Ubuntu) | `LocalSkillHub_vX.Y.Z_linux_amd64.deb` | Install with `sudo apt install ./LocalSkillHub_vX.Y.Z_linux_amd64.deb`. |
+| Linux (Fedora/RHEL) | `LocalSkillHub_vX.Y.Z_linux_x86_64.rpm` | Install with `sudo dnf install ./LocalSkillHub_vX.Y.Z_linux_x86_64.rpm`. |
+
+### From Source
+
+```sh
+git clone https://github.com/AllenDEricDAlexander/LocalSkillHub.git
+cd LocalSkillHub
+npm ci
+npm run tauri dev                  # Start development window
+npm run tauri build                # Build native bundle for the current platform
+./scripts/build-install-macos.sh   # macOS: build and atomically install to /Applications
+```
+
+## Configuration
+
+### Resource Repository Resolution Order
+
+When invoking the CLI, LocalSkillHub resolves the workspace root in the following order:
+
+1. Explicit `--root /path/to/MyHub` flag (does not overwrite the desktop app's remembered workspace);
+2. `LOCALSKILLHUB_ROOT` environment variable;
+3. Desktop preference `workspace.json` (`app.localskillhub.desktop/workspace.json`), when invoked via the installed desktop binary's `cli` subcommand;
+4. Source repository root, when invoked via `./localskillhub` without `--root` or `LOCALSKILLHUB_ROOT`.
+
+### Environment Variables
+
+| Variable | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `LOCALSKILLHUB_ROOT` | No | Active desktop workspace / source repo | Override the resource repository root for CLI invocations |
+| `LOCALSKILLHUB_INSTALL_DIR` | No | `/Applications` | Target directory for `./scripts/build-install-macos.sh` |
+| Tool-specific path overrides | No | Tool defaults | Honors `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GEMINI_CLI_HOME`, `GROK_HOME`, `XDG_CONFIG_HOME`, `OPENCLAW_STATE_DIR`, `HERMES_HOME`, `PI_CODING_AGENT_DIR`, `MINIMAX_DATA_DIR` / `MAVIS_DATA_DIR`, `MINIMAX_PROFILE`, `DSH_HOME`, `PI_CONFIG_DIR`, `OMP_PROFILE` / `PI_PROFILE`, and `COPILOT_HOME`. See [docs/tool-paths.md](docs/tool-paths.md). |
+
+### Workspace Directory Layout
+
+A resource repository only needs a `library/` directory to open. `targets/` is created on demand when you first save an assignment, project, or device binding. Local-only state under `.local/` is Git-ignored.
+
+```text
+MyHub/
+├── library/                    # Tracked Skills, Subagents, metadata, and optional tags.toml
+├── targets/                    # Created on demand: global.toml, devices.toml, projects/*.toml
+└── .local/                     # Git-ignored: workspace.lock, state.sqlite, usage.sqlite, backups/
+```
+
+## Usage
+
+### First-Time Desktop Workflow
+
+1. **Settings (`本机设置`)**: Confirm which tools you use, check global config roots and project Skill directories, and review shared-directory hints.
+2. **Library (`资源库`)**: Create a resource from a template, or scan a local folder containing a `SKILL.md` directory, a single Subagent `.toml`, or a parent folder for batch import. Original files stay untouched.
+   - Shortcuts: `⌘F` / `Ctrl+F` to search; `⌘R` / `Ctrl+R` to refresh the workspace.
+3. **Assignments (`全局分配` / `项目管理`)**: Choose a tool and toggle groups (with optional auto-inclusion for future group members) or individual items. Create and bind project roots first for project-scoped assignments.
+4. **Preview and sync links**: Inspect target path, source path, and operation type (`create`, `relink`, `remove`, `adopt`, `conflict`) before confirming.
+5. **History (`操作记录`)**: Inspect results and roll back eligible link operations or restore adopted originals from `.local/backups/`.
+
+> [!NOTE]
+> When adopting existing installations, LocalSkillHub moves the original directory into `.local/backups/` before creating the symlink. Cross-volume moves, content or permission mismatches, and unexpected extra files are left untouched and reported as conflicts.
+
+### Organizing and Tracking Upstreams
+
+- Filter resources by **全部来源** (All), **本地维护** (Local), or **跟踪上游** (Upstream-tracked).
+- Import public GitHub repositories (supporting both SHA-1 40-char and SHA-256 64-char Git object formats) and [SkillHub](https://skillhub.cn/install/skillhub.md) packages (`slug` or `@namespace/slug`).
+- Update checks compare actual file-content digests and back up previous files and metadata under `.local/upstream-backups/`.
+- Switch upstream-tracked resources in place to local maintenance or a personal GitHub fork without changing active symlink paths.
+
+### Headless CLI and AI Integration
+
+The installed desktop binary includes the headless CLI directly (`cli` subcommand), and the source repo provides `./localskillhub`. All commands (except `--help`) print a single UTF-8 JSON value to `stdout` and errors (`{"error": "..."}`) to `stderr`.
+
+```sh
+# Installed desktop app (macOS example; reads the active desktop workspace such as MyHub)
+LSH="/Applications/LocalSkillHub.app/Contents/MacOS/localskillhub"
+"$LSH" cli groups
+"$LSH" cli list --local --ids-only
+
+# Source repo launcher (defaults to the repo's sample library unless --root is passed)
+./localskillhub groups
+./localskillhub create skill release-notes --group "研发" --category "研发工具" --file ./SKILL.md
+./localskillhub create agent reviewer --group "研发" --file ./reviewer.toml
+./localskillhub assign --group "研发" --tool codex --dry-run
+./localskillhub plan --pretty
+./localskillhub apply --revision "<revision>" --key "<key>"
+
+# Inspect and invoke any of the 35 typed desktop operations (8 read-only)
+./localskillhub schema
+./localskillhub call git_status
+```
+
+Exit codes: `0` completed (still inspect `issues` / `skipped` / `errors`), `1` partial failure (`stdout` retains completed results), `2` argument or validation error. See [docs/cli.md](docs/cli.md) and the official AI Skill at [`skills/localskillhub/SKILL.md`](skills/localskillhub/SKILL.md) for complete examples and payloads.
+
+## Supported Tools
+
+LocalSkillHub manages assignments for **15 AI coding tools**:
+
+Codex (Skills + TOML Subagents), Claude Code, Gemini CLI, Grok, OpenCode, OpenClaw, Hermes, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, agy (Antigravity), omp (oh-my-pi), Copilot CLI, and WorkBuddy.
+
+Default global paths, project directories, environment overrides, and client-specific symlink trust notes are documented in [docs/tool-paths.md](docs/tool-paths.md).
+
+## Project Structure
+
+```text
+.
+├── src/                  # React + TypeScript UI organized by domain (app, platform, library, sources, assignments, management, usage)
+├── src-tauri/src/        # Native Rust Tauri host, headless CLI, and core workspace engine
+├── skills/localskillhub/ # Official AI CLI Skill for upstream tracking from personal hubs
+├── docs/                 # Architecture, CLI reference, tool discovery paths, and batch-create example
+├── library/              # Sample obra/superpowers payload (vendored; preserved via .gitattributes)
+├── scripts/              # Local macOS build and atomic /Applications install helper
+└── tests/                # Frontend domain and SSR smoke tests (node --test)
+```
+
+## Architecture
+
+```mermaid
+flowchart TB
+    subgraph repo["Git Resource Repo (e.g. MyHub)"]
+        main["main: library/ and on-demand targets/"] -->|Actions| snapshot["catalog branch: catalog.sqlite"]
+    end
+    subgraph device["Local Machine (Single Native Tauri 2 Binary)"]
+        ui["React UI (src/)"] -->|Tauri IPC| rust["Rust Engine (src-tauri/src/)"]
+        cli["Headless CLI (localskillhub cli)"] --> rust
+        rust --> local[".local/ (lock, state.sqlite, usage.sqlite, backups)"]
+        rust -->|HTTPS allowlist| upstream["Public GitHub (SHA-1/SHA-256) / SkillHub"]
+        rust <-->|scoped publish / ff-only pull| main
+        rust -->|confirmed symlink plan| links["Global and Project Tool Symlinks"]
+    end
+```
+
+See [docs/architecture.md](docs/architecture.md) for full package responsibilities, concurrency locking (`WorkspaceLock`), and data layouts.
+
+## Testing and Verification
+
+Run the same checks executed by CI across `ubuntu-latest`, `macos-latest`, and `windows-latest`:
+
+```sh
+npm run check                                                                              # TypeScript type-check
+npm test                                                                                   # Frontend & SSR tests
+npm run build                                                                              # Type-check + Vite production build
+cargo test --manifest-path src-tauri/Cargo.toml --release --locked --features tauri/custom-protocol
+./localskillhub list --ids-only                                                            # Headless CLI smoke check
+```
+
+## Build and Release
+
+Native installers are written under `src-tauri/target/release/bundle/` (`dmg/`, `nsis/`, `deb/`, `rpm/`).
+
+Automated releases are triggered by pushing a SemVer tag matching `vMAJOR.MINOR.PATCH` (see [`.github/workflows/release.yml`](.github/workflows/release.yml)):
+
+- Tag version must match `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json`.
+- Builds and verifies 5 release artifacts (`aarch64.dmg`, `x86_64.dmg`, `windows_x64-setup.exe`, `linux_amd64.deb`, `linux_x86_64.rpm`) plus a consolidated `SHA256SUMS` digest file.
+
+## Compatibility
+
+| Area | Supported Range | Notes |
+| --- | --- | --- |
+| App Version | `0.1.x` | Active Beta release line |
+| macOS | 12.0+ (`arm64`, `x86_64`) | Ad-hoc signed (`signingIdentity: "-"`) |
+| Windows | Windows 10/11 (`x64`) | WebView2 + Developer Mode or symlink privilege |
+| Linux | `x86_64` (`.deb`, `.rpm`) | WebKitGTK 4.1 runtime required |
+| Git Upstream Formats | SHA-1 (40-char) & SHA-256 (64-char) | Public GitHub repositories and SkillHub packages |
+| Subagent Target Tools | Codex only | `subagent/<slug>` (`*.toml`) definitions |
+| Usage Analytics | Codex & Claude Code | Incremental local JSONL session-log scan |
+
+## Security
+
+Do **not** disclose security vulnerabilities in public issues. Please follow [SECURITY.md](SECURITY.md) to submit a private report via GitHub Security Advisories.
+
+Key safety guarantees include explicit confirmation before symlink writes, no silent fallback to file copying, strict `library/` + `targets/` Git publish boundaries with secret/private-key blocking, HTTPS-only allowlisted upstream fetches, and a restrictive WebView CSP.
+
+## Troubleshooting
+
+### `./localskillhub` shows only `obra/superpowers` instead of my personal hub
+
+When invoked without `--root` or `LOCALSKILLHUB_ROOT`, the source repo launcher `./localskillhub` defaults to the `LocalSkillHub` source repository itself. Pass `--root /path/to/MyHub`, or invoke the installed desktop binary (`.../localskillhub cli ...`), which reads the active workspace selected in the desktop app.
+
+### macOS says the app cannot be opened or is from an unidentified developer
+
+Prebuilt `v0.1.0` macOS installers are ad-hoc signed (`-`) rather than Apple-notarized. Verify the DMG checksum against `SHA256SUMS` from the release page, then allow it via **System Settings → Privacy & Security** or run `xattr -dr com.apple.quarantine /Applications/LocalSkillHub.app` if you trust the downloaded binary.
+
+### Windows fails to create symbolic links
+
+Enable **Developer Mode** in Windows Settings (or run under an account with symlink creation permission) and ensure the target filesystem supports symbolic links. LocalSkillHub reports the error and restores the prior state rather than silently copying files.
+
+### OpenClaw or Hermes does not load symlinked project Skills
+
+- **OpenClaw**: Add your trusted resource repository's `library/` path to `skills.load.allowSymlinkTargets` and reopen the session.
+- **Hermes**: Run `hermes skills trust` inside the trusted project workspace and restart the session.
+
+See [docs/tool-paths.md](docs/tool-paths.md) for full client-specific discovery conditions.
+
+## Contributing
+
+Contributions are welcome! Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a Pull Request, and please:
+
+1. Follow Conventional Commits;
+2. Run type-check, frontend tests, Rust tests, and CLI checks;
+3. Keep `README.md` and `README.zh-CN.md` synchronized for user-facing changes;
+4. Avoid modifying vendored files under `library/` unless intentionally updating upstream samples.
+
+## Maintainers
+
+- [@AllenDEricDAlexander](https://github.com/AllenDEricDAlexander) — Project maintenance and architecture
+
+## License
+
+Licensed under the [MIT License](LICENSE).
