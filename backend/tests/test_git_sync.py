@@ -385,6 +385,8 @@ def test_new_device_restores_project_and_sees_updates_from_git(clones):
     git_sync.pull(second)
     assert b.workspace()["plan"][0]["action"] == "unbound"
     b.config.set_project("shared", "Shared", str(work_b), False)
+    git_sync.publish(second, "Bind second device project path")
+    git_sync.pull(first)
     for device, folder in ((a, work_a), (b, work_b)):
         state = device.workspace()
         assert device.apply(state["revision"], [state["plan"][0]["key"]])["applied"] == 1
@@ -396,4 +398,51 @@ def test_new_device_restores_project_and_sees_updates_from_git(clones):
     assert b.workspace()["plan"][0]["action"] == "keep"
     assert "Version 2" in (work_b / ".agents/skills/demo/SKILL.md").read_text(encoding="utf-8")
     assert git(second, "status", "--porcelain") == ""
+    assert len(b.config.devices()) == 2
+    assert {d["projects"]["shared"] for d in b.config.devices()} == {
+        str(work_a.resolve()),
+        str(work_b.resolve()),
+    }
     assert not (second / ".local" / "device.toml").samefile(first / ".local" / "device.toml")
+
+
+def test_pull_preserves_uncommitted_local_devices_toml(clones):
+    from hub import catalog
+    from hub.core import Hub
+
+    first, second, _ = clones
+    a = Hub(first, first.parent.resolve() / "dev-a")
+    b = Hub(second, second.parent.resolve() / "dev-b")
+    work_a = first.parent / "proj-a"
+    work_b = second.parent / "proj-b"
+    work_a.mkdir()
+    work_b.mkdir()
+    write(first, ".gitignore", ".local/\n")
+    git(first, "add", ".gitignore")
+    git(first, "commit", "-m", "Ignore local dir")
+    git(first, "push", "origin", "main")
+    write(first, "targets/global.toml", "[assignments]\ncodex = []\nclaude = []\n")
+    content = "---\nname: demo\ndescription: test\n---\n# V1\n"
+    asset = catalog.save(first, "skill", "demo", content, "Test", [], True)
+    a.config.set_project("shared", "Shared", str(work_a), True)
+    a.config.assign("shared", {"codex": [asset["id"]], "claude": []}, [asset])
+    git_sync.publish(first, "Initial device A setup")
+    git_sync.pull(second)
+
+    # Device B binds its local path WITHOUT publishing yet (dirty targets/devices.toml)
+    b.config.set_project("shared", "Shared", str(work_b), False)
+    assert git_sync.status(second)["can_pull"]
+
+    # Device A pushes a skill update and renames Device A alias
+    a.config.save_device(name="Primary-Mac")
+    catalog.save(first, "skill", "demo", content + "V2\n", "Test", [], False)
+    git_sync.publish(first, "Device A update")
+
+    # Device B pulls cleanly while keeping its uncommitted device binding AND receiving Device A's update
+    pulled = git_sync.pull(second)
+    assert pulled["behind"] == 0
+    devices_by_id = {d["id"]: d for d in b.config.devices()}
+    assert devices_by_id[a.config.current_device()["id"]]["name"] == "Primary-Mac"
+    assert devices_by_id[b.config.current_device()["id"]]["projects"]["shared"] == str(
+        work_b.resolve()
+    )

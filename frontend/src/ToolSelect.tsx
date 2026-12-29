@@ -240,6 +240,7 @@ export function FlatToolBar({
               (hasItems ? ' has-items' : ' is-empty') +
               (isDirty ? ' is-dirty' : '')
             }
+            data-dirty={isDirty || undefined}
             aria-pressed={active}
             disabled={disabled}
             onClick={() => change(tool)}
@@ -303,6 +304,7 @@ export function ProjectDirBar({
               (hasItems ? ' has-items' : ' is-empty') +
               (isDirty ? ' is-dirty' : '')
             }
+            data-dirty={isDirty || undefined}
             aria-pressed={active}
             disabled={disabled}
             onClick={() => change(group)}

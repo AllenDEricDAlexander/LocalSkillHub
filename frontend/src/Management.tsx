@@ -19,6 +19,7 @@ import {
   linkTools,
   toolNames,
   tools,
+  type ActionResult,
   type Tool,
   type HistoryFacets,
   type HistoryPageResponse,
@@ -76,6 +77,14 @@ function gitStatusInfo(raw: string) {
   if (code === 'D') return { label: '移除', tone: 'error' }
   if (code === 'R') return { label: '重命名', tone: 'info' }
   return { label: '修改', tone: 'info' }
+}
+
+function gitChangeFileLabel(rawPath: string) {
+  const normalized = rawPath.trim().replace(/\\/g, '/')
+  if (normalized === 'targets/devices.toml') return '多设备 MAC 路径绑定'
+  if (normalized === 'targets/global.toml') return '全局分配清单'
+  if (normalized.startsWith('targets/') && normalized.endsWith('.toml')) return '项目分配清单'
+  return ''
 }
 
 function isAbsoluteFilePath(value: string) {
@@ -1131,6 +1140,7 @@ export function GitPage() {
                   <tbody>
                     {git.changes.map((item) => {
                       const info = gitStatusInfo(item.status)
+                      const fileTag = gitChangeFileLabel(item.path)
                       return (
                         <tr key={item.path}>
                           <td className="col-git-status">
@@ -1140,7 +1150,10 @@ export function GitPage() {
                             </span>
                           </td>
                           <td>
-                            <code>{item.path}</code>
+                            <div className="git-change-path-cell">
+                              <code>{item.path}</code>
+                              {fileTag && <span className="git-change-kind-badge">{fileTag}</span>}
+                            </div>
                           </td>
                         </tr>
                       )
@@ -1164,17 +1177,50 @@ export function GitPage() {
             onSubmit={(e) => {
               e.preventDefault()
               void run(async () => {
+                let pullAutoSynced = 0
                 try {
-                  if (mode === 'publish') await hub('git_publish', { message })
-                  else await hub('git_pull')
+                  if (mode === 'publish') {
+                    await hub('git_publish', { message })
+                  } else {
+                    const pullRes = await hub<{ auto_synced?: number; applied?: number } | null>(
+                      'git_pull',
+                    )
+                    if (pullRes && typeof pullRes === 'object') {
+                      pullAutoSynced = Number(pullRes.auto_synced ?? pullRes.applied ?? 0) || 0
+                    }
+                  }
                 } catch (err) {
                   await refresh()
                   throw err
                 }
                 close()
-                await refresh(
-                  mode === 'pull' ? '已快进更新，可在全局分配或项目管理中同步链接' : '资源已推送',
-                )
+                if (mode === 'publish') {
+                  await refresh('资源已推送')
+                  return
+                }
+                if (pullAutoSynced > 0) {
+                  await refresh(`已拉取远端更新，并自动同步本机 ${pullAutoSynced} 条软连接`)
+                  return
+                }
+                const latest = await refresh()
+                if (latest?.current_device) {
+                  const hasAdopt = latest.plan.some((r) => r.action === 'adopt')
+                  const safeRows = latest.plan.filter(
+                    (r) =>
+                      r.action === 'create' || r.action === 'relink' || r.action === 'remove',
+                  )
+                  if (safeRows.length > 0 && !hasAdopt) {
+                    const applyRes = await hub<ActionResult>('apply', {
+                      revision: latest.revision,
+                      keys: safeRows.map((r) => r.key),
+                    })
+                    if (applyRes.applied > 0) {
+                      await refresh(`已拉取远端更新，并自动同步本机 ${applyRes.applied} 条软连接`)
+                      return
+                    }
+                  }
+                }
+                await refresh('已快进更新，可在全局分配或项目管理中同步链接')
               })
             }}
           >
@@ -1429,9 +1475,37 @@ export function Settings() {
             <section className="swiss-section" aria-label="本机存储">
               <div className="swiss-section-head">
                 <h2>本机存储与工作区</h2>
-                <small>仅保存在当前设备</small>
+                <small>
+                  {data.current_device
+                    ? '设备路径绑定通过 targets/devices.toml 跨设备同步'
+                    : '仅保存在当前设备'}
+                </small>
               </div>
               <dl className="swiss-kv-list">
+                {data.current_device && (
+                  <div className="swiss-kv-row">
+                    <dt>多设备硬件标识</dt>
+                    <dd className="swiss-device-dd">
+                      <span className="swiss-device-primary">
+                        当前设备: {data.current_device.name} · MAC{' '}
+                        <code>{data.current_device.mac}</code> · {data.current_device.platform}
+                      </span>
+                      <small
+                        className="swiss-device-note"
+                        title={
+                          (data.current_device.macs?.length || 0) > 1
+                            ? `已关联本机物理网卡 MAC: ${data.current_device.macs.join('、')}`
+                            : undefined
+                        }
+                      >
+                        记录于 <code>targets/devices.toml</code>
+                        {(data.current_device.macs?.length || 0) > 1
+                          ? ` · 兼容本机 ${data.current_device.macs.length} 个网卡 MAC`
+                          : ''}
+                      </small>
+                    </dd>
+                  </div>
+                )}
                 <div className="swiss-kv-row">
                   <dt>仓库根目录</dt>
                   <dd className="swiss-workspace-dd">

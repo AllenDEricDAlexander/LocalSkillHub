@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { Check, GitBranch, Moon, RefreshCw, Settings as SettingsIcon, Sun, X } from 'lucide-react'
 import '@fontsource-variable/inter'
 import '@fontsource/jetbrains-mono/latin-400.css'
-import { hub, actionable, errorText, type GitInfo, type Workspace } from './api'
+import { hub, actionable, errorText, type ActionResult, type GitInfo, type Workspace } from './api'
 import { Alert, Loading, WorkspaceChooser } from './ui'
 import { HubContext, type Page } from './state'
 import { Library } from './Library'
@@ -49,6 +49,8 @@ function App() {
   const [dark, setDark] = useState(() => localStorage.getItem('lsh-theme') === 'dark')
   const timer = useRef(0)
   const request = useRef(0)
+  const autoSyncedOnBoot = useRef(false)
+  const autoSyncRoot = useRef('')
   function go(page: Page, target = '', tool = '') {
     location.hash = '/' + page + (target ? '/' + target : '') + (tool ? '/' + tool : '')
   }
@@ -86,6 +88,31 @@ function App() {
         })
         setError('')
         if (msg) notify(msg)
+        if (autoSyncRoot.current !== response.root) {
+          autoSyncRoot.current = response.root
+          autoSyncedOnBoot.current = false
+        }
+        if (!autoSyncedOnBoot.current) {
+          autoSyncedOnBoot.current = true
+          const hasAdopt = response.plan.some((r) => r.action === 'adopt')
+          const safeRows = response.plan.filter(
+            (r) => r.action === 'create' || r.action === 'relink' || r.action === 'remove',
+          )
+          if (response.current_device && safeRows.length > 0 && !hasAdopt) {
+            void hub<ActionResult>('apply', {
+              revision: response.revision,
+              keys: safeRows.map((r) => r.key),
+            })
+              .then((res) => {
+                if (res.applied > 0) {
+                  return refresh(`已按本机 MAC 绑定自动同步 ${res.applied} 条软连接`)
+                }
+              })
+              .catch(() => {
+                // Non-blocking background auto-sync on boot
+              })
+          }
+        }
       }
     } catch (err) {
       if (id === request.current) setError(errorText(err))

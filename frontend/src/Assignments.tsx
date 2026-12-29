@@ -7,8 +7,10 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  Cpu,
   Focus,
   Folder,
+  FolderOpen,
   FolderPlus,
   Globe2,
   Link2,
@@ -31,12 +33,14 @@ import {
   linkedToolNames,
   linkTools,
   normalizeAssignment,
+  pickPath,
   supportsKind,
   toolNames,
   tools,
   type ActionResult,
   type Asset,
   type Assignment,
+  type DeviceProfile,
   type LinkRow,
   type Project,
   type Tool,
@@ -858,6 +862,473 @@ export function AssignPicker({
   )
 }
 
+type DevicePathReference = {
+  deviceId: string
+  deviceName: string
+  platform: string
+  mac: string
+  path: string
+}
+
+function getOtherDeviceProjectRefs(
+  projectId: string,
+  devices?: DeviceProfile[],
+  excludeDeviceId?: string,
+): DevicePathReference[] {
+  if (!devices?.length || !projectId) return []
+  const refs: DevicePathReference[] = []
+  for (const dev of devices) {
+    if (excludeDeviceId ? dev.id === excludeDeviceId : dev.is_current) continue
+    const bound = dev.projects?.[projectId]?.trim()
+    if (bound) {
+      refs.push({
+        deviceId: dev.id,
+        deviceName: dev.name || dev.id,
+        platform: dev.platform,
+        mac: dev.mac,
+        path: bound,
+      })
+    }
+  }
+  return refs
+}
+
+function formatOtherDeviceRef(ref: DevicePathReference) {
+  return `其他设备路径参考: ${ref.deviceName} (${ref.platform}): ${ref.path}`
+}
+
+export function DeviceBindingsModal({ close }: { close: () => void }) {
+  const { data, refresh } = useHub()
+  const { busy, error, run } = useTask()
+  const projects = useMemo(() => data.targets.slice(1), [data.targets])
+  const devices = useMemo<DeviceProfile[]>(() => {
+    if (data.devices && data.devices.length > 0) return data.devices
+    return data.current_device ? [data.current_device] : []
+  }, [data.devices, data.current_device])
+
+  const [selectedId, setSelectedId] = useState<string>(
+    () => devices.find((d) => d.is_current)?.id ?? devices[0]?.id ?? '',
+  )
+  const selectedDevice = useMemo(
+    () => devices.find((d) => d.id === selectedId) ?? devices[0],
+    [devices, selectedId],
+  )
+
+  function buildDeviceProjectMap(dev: DeviceProfile | undefined): Record<string, string> {
+    const out: Record<string, string> = {}
+    if (!dev) return out
+    for (const p of projects) {
+      const explicit = dev.projects?.[p.id]
+      out[p.id] = explicit !== undefined ? explicit : dev.is_current ? p.path || '' : ''
+    }
+    return out
+  }
+
+  const [draftName, setDraftName] = useState<string>(() => selectedDevice?.name || '')
+  const [draftProjects, setDraftProjects] = useState<Record<string, string>>(() =>
+    buildDeviceProjectMap(selectedDevice),
+  )
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string>()
+
+  useEffect(() => {
+    if (!selectedDevice) return
+    setDraftName(selectedDevice.name || '')
+    setDraftProjects(buildDeviceProjectMap(selectedDevice))
+    setConfirmRemoveId(undefined)
+  }, [selectedDevice?.id, data.revision])
+
+  const baselineProjects = useMemo(
+    () => buildDeviceProjectMap(selectedDevice),
+    [selectedDevice, projects],
+  )
+  const isDirty = useMemo(() => {
+    if (!selectedDevice) return false
+    if ((draftName.trim() || selectedDevice.id) !== (selectedDevice.name || selectedDevice.id)) {
+      return true
+    }
+    return projects.some(
+      (p) => (draftProjects[p.id] ?? '').trim() !== (baselineProjects[p.id] ?? '').trim(),
+    )
+  }, [selectedDevice, draftName, draftProjects, baselineProjects, projects])
+
+  function handleClose() {
+    if (busy) return
+    close()
+  }
+
+  function handlePickProjectFolder(projectId: string) {
+    if (busy) return
+    void run(async () => {
+      const picked = await pickPath('folder')
+      if (picked !== null) {
+        setDraftProjects((prev) => ({ ...prev, [projectId]: picked }))
+      }
+    })
+  }
+
+  function handleScanAllFromParent() {
+    if (busy) return
+    void run(async () => {
+      const parentDir = await pickPath('folder')
+      if (!parentDir) return
+      const res = await hub<{ matched: Record<string, string>; applied: number }>(
+        'device_scan_projects',
+        { parent_dir: parentDir },
+      )
+      const matched = res?.matched || {}
+      const matchedCount = Object.keys(matched).length
+      if (matchedCount > 0) {
+        setDraftProjects((prev) => ({ ...prev, ...matched }))
+      }
+      const latest = await refresh()
+      let synced = res?.applied || 0
+      if (synced === 0 && matchedCount > 0 && latest) {
+        const hasAdopt = latest.plan.some((r) => r.action === 'adopt')
+        const safeRows = latest.plan.filter(
+          (r) => r.action === 'create' || r.action === 'relink' || r.action === 'remove',
+        )
+        if (safeRows.length > 0 && !hasAdopt) {
+          const applyRes = await hub<ActionResult>('apply', {
+            revision: latest.revision,
+            keys: safeRows.map((r) => r.key),
+          })
+          synced = applyRes.applied
+        }
+      }
+      if (matchedCount === 0) {
+        await refresh('所选父目录下未找到匹配的项目文件夹')
+      } else if (synced > 0) {
+        await refresh(`已自动匹配 ${matchedCount} 个项目目录，并自动同步 ${synced} 条软连接`)
+      } else {
+        await refresh(`已自动匹配 ${matchedCount} 个项目目录`)
+      }
+    })
+  }
+
+  function handleRemoveOldDevice(deviceId: string) {
+    if (busy) return
+    void run(async () => {
+      await hub('device_remove', { device_id: deviceId })
+      setConfirmRemoveId(undefined)
+      if (selectedId === deviceId) {
+        const fallback =
+          devices.find((d) => d.is_current)?.id ??
+          devices.find((d) => d.id !== deviceId)?.id ??
+          ''
+        setSelectedId(fallback)
+      }
+      await refresh('已移除旧设备路径记录')
+    })
+  }
+
+  return (
+    <Modal wide title="多设备 MAC 路径绑定与自动同步" close={handleClose} locked={busy}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (!selectedDevice || busy) return
+          void run(async () => {
+            const payloadProjects: Record<string, string> = {}
+            for (const [k, v] of Object.entries(selectedDevice.projects || {})) {
+              if (!projects.some((p) => p.id === k) && v?.trim()) {
+                payloadProjects[k] = v.trim()
+              }
+            }
+            for (const p of projects) {
+              payloadProjects[p.id] = (draftProjects[p.id] ?? '').trim()
+            }
+            const saveRes = await hub<{ applied?: number }>('device_save', {
+              device_id: selectedDevice.id,
+              name: draftName.trim() || selectedDevice.name || selectedDevice.id,
+              projects: payloadProjects,
+            })
+            if ((saveRes?.applied || 0) > 0) {
+              await refresh(`已保存设备路径绑定，并自动同步 ${saveRes.applied} 条软连接`)
+              return
+            }
+            const latest = await refresh()
+            if (selectedDevice.is_current && latest) {
+              const hasAdopt = latest.plan.some((r) => r.action === 'adopt')
+              const safeRows = latest.plan.filter(
+                (r) => r.action === 'create' || r.action === 'relink' || r.action === 'remove',
+              )
+              if (safeRows.length > 0 && !hasAdopt) {
+                const applyRes = await hub<ActionResult>('apply', {
+                  revision: latest.revision,
+                  keys: safeRows.map((r) => r.key),
+                })
+                if (applyRes.applied > 0) {
+                  await refresh(`已保存设备路径绑定，并自动同步 ${applyRes.applied} 条软连接`)
+                  return
+                }
+              }
+            }
+            await refresh('已保存多设备 MAC 路径绑定')
+          })
+        }}
+      >
+        <div className="modal-body wb-device-modal">
+          <div className="wb-device-layout">
+            {/* Left Rail (~250px): Synced Devices from targets/devices.toml */}
+            <aside className="wb-device-rail" aria-label="已同步设备列表">
+              <div className="wb-device-rail-head">
+                <span>已记录设备 ({devices.length})</span>
+                <code>targets/devices.toml</code>
+              </div>
+              <div className="wb-device-rail-list" role="group" aria-label="选择设备">
+                {devices.map((dev) => {
+                  const isActive = selectedDevice?.id === dev.id
+                  const boundCount = projects.filter((p) => {
+                    const val =
+                      dev.id === selectedDevice?.id
+                        ? draftProjects[p.id]
+                        : (dev.projects?.[p.id] ?? (dev.is_current ? p.path || '' : ''))
+                    return Boolean(val?.trim())
+                  }).length
+                  const confirming = confirmRemoveId === dev.id
+                  return (
+                    <div
+                      key={dev.id}
+                      className={
+                        'wb-device-card' +
+                        (isActive ? ' is-selected' : '') +
+                        (dev.is_current ? ' is-current' : '')
+                      }
+                    >
+                      <button
+                        type="button"
+                        className="wb-device-card-btn"
+                        aria-pressed={isActive}
+                        disabled={busy}
+                        onClick={() => setSelectedId(dev.id)}
+                      >
+                        <span className="wb-device-card-top">
+                          <strong className="wb-device-card-name">{dev.name || dev.id}</strong>
+                          {dev.is_current && (
+                            <span className="wb-device-badge current">当前本机</span>
+                          )}
+                        </span>
+                        <span className="wb-device-card-mid">
+                          <span className="wb-device-badge">{dev.platform}</span>
+                          <code className="wb-device-card-mac">{dev.mac}</code>
+                        </span>
+                        <span className="wb-device-card-foot">
+                          已绑定 {boundCount} / {projects.length} 个项目
+                        </span>
+                      </button>
+
+                      {!dev.is_current && (
+                        <div className="wb-device-card-remove">
+                          {confirming ? (
+                            <>
+                              <span>确认移除该设备？</span>
+                              <button
+                                type="button"
+                                className="link danger-text"
+                                disabled={busy}
+                                onClick={() => handleRemoveOldDevice(dev.id)}
+                              >
+                                确认移除
+                              </button>
+                              <button
+                                type="button"
+                                className="link"
+                                disabled={busy}
+                                onClick={() => setConfirmRemoveId(undefined)}
+                              >
+                                取消
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              className="link danger-text"
+                              disabled={busy}
+                              onClick={() => setConfirmRemoveId(dev.id)}
+                            >
+                              移除设备
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            </aside>
+
+            {/* Right Panel: Selected Device Inspector */}
+            <div className="wb-device-inspector">
+              {selectedDevice ? (
+                <>
+                  <div className="wb-device-identity-bar">
+                    <label className="wb-device-field-name">
+                      <span>设备名称</span>
+                      <input
+                        value={draftName}
+                        maxLength={64}
+                        disabled={busy}
+                        onChange={(e) => setDraftName(e.target.value)}
+                        placeholder={selectedDevice.id}
+                      />
+                    </label>
+                    <div className="wb-device-field-ro">
+                      <span>硬件 MAC</span>
+                      <div
+                        className="wb-device-mac-readout"
+                        title={
+                          (selectedDevice.macs?.length || 0) > 1
+                            ? `已绑定本机 ${selectedDevice.macs.length} 个物理网卡 MAC（Wi-Fi 与有线扩展坞切换均自动匹配）：${selectedDevice.macs.join('、')}`
+                            : `物理硬件 MAC 地址：${selectedDevice.mac}`
+                        }
+                      >
+                        <code>{selectedDevice.mac}</code>
+                        {(selectedDevice.macs?.length || 0) > 1 && (
+                          <span className="wb-device-badge">
+                            +{selectedDevice.macs.length - 1} 网卡
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="wb-device-field-ro is-platform">
+                      <span>系统平台</span>
+                      <div className="wb-device-platform-readout">
+                        <span className="wb-device-badge">{selectedDevice.platform}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {selectedDevice.is_current && projects.length > 0 && (
+                    <div className="wb-device-scan-bar">
+                      <span className="wb-device-scan-hint">
+                        换设备或迁移项目文件夹后，可选择公共父目录一键匹配全部同名项目并同步软连接。
+                      </span>
+                      <button
+                        type="button"
+                        className="compact wb-batch-match-btn"
+                        disabled={busy}
+                        onClick={handleScanAllFromParent}
+                      >
+                        <FolderOpen />
+                        选择父目录自动匹配全部项目
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="wb-device-proj-scroll">
+                    {projects.length === 0 ? (
+                      <Empty
+                        icon={<Folder />}
+                        title="暂无项目可绑定"
+                        description="先新建项目后，即可在此按每台设备的硬件 MAC 记录独立项目目录并自动同步。"
+                      />
+                    ) : (
+                      <div className="wb-device-proj-table" role="table" aria-label="设备项目路径绑定">
+                        <div className="wb-device-proj-head" role="row">
+                          <span role="columnheader">项目</span>
+                          <span role="columnheader">
+                            此设备上的项目路径（{selectedDevice.platform}）
+                          </span>
+                        </div>
+                        {projects.map((p) => {
+                          const val = draftProjects[p.id] ?? ''
+                          const uniqueCount = new Set(
+                            tools.flatMap((t) => assignedIds(p.assignments, t)),
+                          ).size
+                          const otherRefs = getOtherDeviceProjectRefs(
+                            p.id,
+                            devices,
+                            selectedDevice.id,
+                          )
+                          const placeholder =
+                            selectedDevice.platform === 'Windows'
+                              ? `C:\\Projects\\${p.id}`
+                              : `~/Projects/${p.id}`
+                          return (
+                            <div className="wb-device-proj-row" role="row" key={p.id}>
+                              <div className="wb-device-proj-meta" role="cell">
+                                <div className="wb-device-proj-title">
+                                  <strong>{p.name}</strong>
+                                  {p.name !== p.id && <code>{p.id}</code>}
+                                </div>
+                                <small className="tabular">已分配 {uniqueCount} 项资源</small>
+                              </div>
+                              <div className="wb-device-proj-input-cell" role="cell">
+                                <div className="wb-device-path-control">
+                                  <input
+                                    value={val}
+                                    disabled={busy}
+                                    spellCheck={false}
+                                    autoComplete="off"
+                                    dir="ltr"
+                                    aria-label={`${selectedDevice.name || selectedDevice.id} · ${p.name} 路径`}
+                                    placeholder={placeholder}
+                                    onChange={(e) =>
+                                      setDraftProjects((prev) => ({
+                                        ...prev,
+                                        [p.id]: e.target.value,
+                                      }))
+                                    }
+                                  />
+                                  {selectedDevice.is_current && (
+                                    <button
+                                      type="button"
+                                      className="compact"
+                                      disabled={busy}
+                                      onClick={() => handlePickProjectFolder(p.id)}
+                                      aria-label={`${p.name} · 选择目录`}
+                                    >
+                                      <FolderOpen />
+                                      选择目录
+                                    </button>
+                                  )}
+                                </div>
+                                {!val.trim() && otherRefs.length > 0 && (
+                                  <small
+                                    className="wb-other-device-ref"
+                                    title={formatOtherDeviceRef(otherRefs[0])}
+                                  >
+                                    {formatOtherDeviceRef(otherRefs[0])}
+                                  </small>
+                                )}
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <Empty
+                  icon={<Cpu />}
+                  title="未检测到设备记录"
+                  description="当前工作区尚未读取到硬件 MAC 设备档案。"
+                />
+              )}
+            </div>
+          </div>
+          {error && (
+            <div className="wb-device-modal-alert">
+              <Alert>{error}</Alert>
+            </div>
+          )}
+        </div>
+        <footer className="actions wb-device-modal-footer">
+          {isDirty && <span className="wb-dirty-summary">有未保存的设备路径修改</span>}
+          <button type="button" disabled={busy} onClick={handleClose}>
+            关闭
+          </button>
+          <button type="submit" className="primary" disabled={busy || !selectedDevice}>
+            {busy ? <LoaderCircle className="spin" /> : <Save />}
+            保存绑定并自动同步
+          </button>
+        </footer>
+      </form>
+    </Modal>
+  )
+}
+
 function ProjectForm({
   existing,
   initialConfirm = false,
@@ -875,6 +1346,13 @@ function ProjectForm({
   const [path, setPath] = useState(existing?.path || '')
   const [confirm, setConfirm] = useState(initialConfirm)
   const { run, busy, error } = useTask()
+  const otherDeviceRefs = useMemo(
+    () =>
+      existing
+        ? getOtherDeviceProjectRefs(existing.id, data.devices, data.current_device?.id)
+        : [],
+    [existing, data.devices, data.current_device?.id],
+  )
   return (
     <Modal title={confirm ? '移除项目' : existing ? '编辑项目' : '新建项目'} close={close} locked={busy}>
       <form
@@ -887,11 +1365,21 @@ function ProjectForm({
               close()
               if (target === id) go('projects')
             } else {
-              await hub(existing ? 'project_edit' : 'project_create', {
-                id,
-                name: name.trim() || id,
-                path: path.trim() || null,
-              })
+              const trimmedPath = path.trim() || null
+              const projRes = await hub<{ id?: string; applied?: number }>(
+                existing ? 'project_edit' : 'project_create',
+                {
+                  id,
+                  name: name.trim() || id,
+                  path: trimmedPath,
+                },
+              )
+              if ((projRes?.applied || 0) > 0) {
+                await refresh(`项目配置已保存，并按本机 MAC 自动同步 ${projRes.applied} 条软连接`)
+                close()
+                if (!existing || navigateOnSave) go('projects', id)
+                return
+              }
               await refresh('项目配置已保存')
               close()
               if (!existing || navigateOnSave) go('projects', id)
@@ -931,15 +1419,30 @@ function ProjectForm({
                 </label>
               </div>
               <PathField
-                label="本机项目目录"
+                label={
+                  data.current_device
+                    ? `本机项目目录 · 当前设备 MAC (${data.current_device.mac} · ${data.current_device.platform})`
+                    : '本机项目目录'
+                }
                 value={path}
                 onChange={setPath}
                 disabled={busy}
                 placeholder={
                   data.platform === 'Windows' ? 'C:\\Projects\\my-project' : '~/Projects/my-project'
                 }
-                hint="路径仅保存在本机。绑定目录后，保存分配即可自动创建或清理工具软链接。"
+                hint={
+                  data.current_device
+                    ? `路径按当前设备 MAC (${data.current_device.mac} · ${data.current_device.platform}) 记录在 targets/devices.toml 并随 Git 同步；换设备后独立绑定本机路径并自动同步软连接。`
+                    : '路径仅保存在本机。绑定目录后，保存分配即可自动创建或清理工具软链接。'
+                }
               />
+              {otherDeviceRefs.length > 0 && (
+                <div className="wb-device-ref-callout" role="note">
+                  {otherDeviceRefs.map((ref) => (
+                    <small key={ref.deviceId}>{formatOtherDeviceRef(ref)}</small>
+                  ))}
+                </div>
+              )}
               {existing && (
                 <button className="danger-text link" type="button" onClick={() => setConfirm(true)}>
                   <Trash2 />
@@ -977,7 +1480,9 @@ export function Projects() {
     title: string
     result?: ActionResult
   }>({ open: false, scope: 'projects', title: '项目链接状态与同步' })
+  const [deviceModalOpen, setDeviceModalOpen] = useState(false)
   const [projectQuery, setProjectQuery] = useState('')
+  const unboundCount = useMemo(() => projects.filter((p) => !p.path).length, [projects])
 
   const dirGroups = useMemo(
     () => projectDirGroups(data.project_dirs, data.platform),
@@ -1039,6 +1544,41 @@ export function Projects() {
     })
   }
 
+  function batchMatchLocalDirectories() {
+    if (busy) return
+    void run(async () => {
+      const parentDir = await pickPath('folder')
+      if (!parentDir) return
+      const res = await hub<{ matched: Record<string, string>; applied: number }>(
+        'device_scan_projects',
+        { parent_dir: parentDir },
+      )
+      const matchedCount = Object.keys(res?.matched || {}).length
+      const latest = await refresh()
+      let synced = res?.applied || 0
+      if (synced === 0 && matchedCount > 0 && latest) {
+        const hasAdopt = latest.plan.some((r) => r.action === 'adopt')
+        const safeRows = latest.plan.filter(
+          (r) => r.action === 'create' || r.action === 'relink' || r.action === 'remove',
+        )
+        if (safeRows.length > 0 && !hasAdopt) {
+          const applyRes = await hub<ActionResult>('apply', {
+            revision: latest.revision,
+            keys: safeRows.map((r) => r.key),
+          })
+          synced = applyRes.applied
+        }
+      }
+      if (matchedCount === 0) {
+        await refresh('所选父目录下未找到同名项目文件夹，请单独绑定路径')
+      } else if (synced > 0) {
+        await refresh(`已批量匹配 ${matchedCount} 个本机项目目录，并自动同步 ${synced} 条软连接`)
+      } else {
+        await refresh(`已批量匹配 ${matchedCount} 个本机项目目录`)
+      }
+    })
+  }
+
   return (
     <>
       {active ? (
@@ -1079,6 +1619,30 @@ export function Projects() {
                   </>
                 )}
               </div>
+              {data.current_device && (
+                <button
+                  type="button"
+                  className="wb-device-pill"
+                  disabled={busy}
+                  onClick={() => setDeviceModalOpen(true)}
+                  title={`点击管理多设备 MAC 路径绑定（当前设备 ${data.current_device.name} · ${data.current_device.platform} · MAC ${data.current_device.mac}，通过 targets/devices.toml 自动同步）`}
+                >
+                  <Cpu aria-hidden="true" />
+                  <span>本机 {data.current_device.name}</span>
+                  <i className="wb-sep" aria-hidden="true">
+                    ·
+                  </i>
+                  <code className="wb-device-pill-mac">MAC {data.current_device.mac}</code>
+                  {(data.devices?.length || 0) > 1 && (
+                    <>
+                      <i className="wb-sep" aria-hidden="true">
+                        ·
+                      </i>
+                      <span>{data.devices!.length} 台设备</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
             <div className="wb-topbar-actions">
               {projects.length > 0 && (
@@ -1087,6 +1651,19 @@ export function Projects() {
                   set={setProjectQuery}
                   placeholder="搜索项目、目录、兼容工具或资源…"
                 />
+              )}
+              {unboundCount > 0 && (
+                <button
+                  type="button"
+                  className="compact wb-batch-match-btn"
+                  disabled={busy}
+                  onClick={batchMatchLocalDirectories}
+                  title={`选择公共父目录，自动匹配 ${unboundCount} 个未绑定项目的本机目录并自动同步软连接`}
+                >
+                  {busy ? <LoaderCircle className="spin" /> : <FolderOpen />}
+                  批量匹配本机目录
+                  <span className="wb-badge-num">{unboundCount}</span>
+                </button>
               )}
               <button
                 type="button"
@@ -1195,6 +1772,9 @@ export function Projects() {
                     const subGroupCount = new Set(
                       tools.flatMap((key) => assignedIds(t.group_assignments || {}, key)),
                     ).size
+                    const otherDeviceRefs = !t.path
+                      ? getOtherDeviceProjectRefs(t.id, data.devices, data.current_device?.id)
+                      : []
 
                     return (
                       <div
@@ -1219,21 +1799,39 @@ export function Projects() {
 
                         <div className="wb-proj-cell-path" role="cell">
                           {t.path ? (
-                            <code className="wb-mono-path" dir="ltr" title={t.path}>
+                            <code
+                              className="wb-mono-path"
+                              dir="ltr"
+                              title={
+                                data.current_device
+                                  ? `${t.path}（当前设备 MAC: ${data.current_device.mac} · ${data.current_device.platform} · targets/devices.toml）`
+                                  : t.path
+                              }
+                            >
                               {t.path}
                             </code>
                           ) : (
-                            <button
-                              type="button"
-                              className="wb-bind-trigger"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                setDialog({ mode: 'edit', project: t, stayInList: true })
-                              }}
-                            >
-                              <Link2Off />
-                              绑定目录
-                            </button>
+                            <div className="wb-proj-unbound-stack">
+                              <button
+                                type="button"
+                                className="wb-bind-trigger"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setDialog({ mode: 'edit', project: t, stayInList: true })
+                                }}
+                              >
+                                <Link2Off />
+                                绑定目录
+                              </button>
+                              {otherDeviceRefs.length > 0 && (
+                                <small
+                                  className="wb-other-device-ref"
+                                  title={formatOtherDeviceRef(otherDeviceRefs[0])}
+                                >
+                                  {formatOtherDeviceRef(otherDeviceRefs[0])}
+                                </small>
+                              )}
+                            </div>
                           )}
                         </div>
 
@@ -1412,6 +2010,7 @@ export function Projects() {
           close={() => setLinkModal((prev) => ({ ...prev, open: false }))}
         />
       )}
+      {deviceModalOpen && <DeviceBindingsModal close={() => setDeviceModalOpen(false)} />}
     </>
   )
 }
@@ -1608,6 +2207,7 @@ export function Assignments({
 
   const candidates = forScopeTools(scopeTools, kindFilter)
   const repos = upstreamOptions(candidates)
+  const workspaceHasRepos = useMemo(() => upstreamOptions(data.assets).length > 0, [data.assets])
   const visible = candidates.filter((a) => {
     if (area && (a.category || '未分类') !== area) return false
     if (!matchesUpstream(a, upstream)) return false
@@ -2050,7 +2650,7 @@ export function Assignments({
         </div>
       </header>
 
-      {/* Row 2: Flat Tool Bar (Global) OR Shared Project Directory Tabs (Project) */}
+      {/* Row 2: Zero-Shift Flat Tool Bar (Global) OR Shared Project Directory Tabs (Project) */}
       <div className="wb-tool-strip">
         <div className="wb-tool-strip-main">
           <div className="wb-tool-strip-left">
@@ -2075,95 +2675,71 @@ export function Assignments({
               />
             )}
           </div>
-
-          {(global || subscribedGroupKeys.length > 0) && (
-            <div className="wb-tool-strip-right">
-              {subscribedGroupKeys.length > 0 && (
-                <div className="wb-subscribed-inline" role="status">
-                  <span className="wb-subscribed-title">
-                    <Sparkles />
-                    自动纳入 {subscribedGroupKeys.length} 组
-                  </span>
-                  {subscribedGroupKeys.map((gKey) => {
-                    const info = describeGroupKey(gKey, data.assets)
-                    return (
-                      <button
-                        key={gKey}
-                        type="button"
-                        className="wb-subscribed-chip"
-                        disabled={busy}
-                        title={`点击关闭「${info.title}」的自动纳入分组（新增成员自动同步）`}
-                        onClick={() => toggleAutoInclude(gKey)}
-                      >
-                        <span>{info.title}</span>
-                        <X />
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
-              {global && (
-                <div className="wb-tool-target-dir">
-                  {resolvedToolDir ? (
-                    <code
-                      title={
-                        resolvedSubagentGlobalDir
-                          ? `Skill: ${resolvedToolDir} · Subagent: ${resolvedSubagentGlobalDir}`
-                          : resolvedToolDir
-                      }
-                      dir="ltr"
-                    >
-                      {resolvedToolDir}
-                      {resolvedSubagentGlobalDir ? ' · agents' : ''}
-                    </code>
-                  ) : (
-                    <button
-                      type="button"
-                      className="link"
-                      disabled={busy}
-                      onClick={() => go('settings')}
-                    >
-                      待配置 {toolNames[activeTool]} 路径
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
         </div>
 
-        {!global && (
-          <div className="wb-dir-compat-bar">
-            {currentDirGroup.dir ? (
+        {/* Row 2b: Fixed Single-Line (28px) Directory & Group Auto-Inclusion Readout */}
+        <div className="wb-dir-compat-bar">
+          {global ? (
+            resolvedToolDir ? (
               <span
                 className="wb-dir-compat-text"
-                title={`目标路径：${resolvedProjectFullDir} · 兼容工具：${currentDirGroup.fullToolsList}`}
+                title={
+                  resolvedSubagentGlobalDir
+                    ? `Skill: ${resolvedToolDir} · Subagent: ${resolvedSubagentGlobalDir}`
+                    : resolvedToolDir
+                }
               >
-                <span>软连接写入</span>
-                <code dir="ltr">{currentDirGroup.dir}</code>
-                <span>
-                  {currentDirGroup.isShared
-                    ? `— 对 ${currentDirGroup.compatSummary}同时生效` +
-                      (currentDirGroup.tools.includes('codex')
-                        ? '（Codex Subagent → .codex/agents）'
-                        : '')
-                    : `— 对 ${toolNames[currentDirGroup.primary]} 独立生效`}
-                </span>
+                <span>当前工具链接目录</span>
+                <code dir="ltr">
+                  {resolvedToolDir}
+                  {resolvedSubagentGlobalDir ? ' · agents' : ''}
+                </code>
               </span>
             ) : (
               <span className="wb-dir-compat-text">
-                <span>尚未配置 {toolNames[currentDirGroup.primary]} 的项目相对目录</span>
+                <span>当前工具链接目录</span>
                 <button
                   type="button"
                   className="link"
                   disabled={busy}
                   onClick={() => go('settings')}
                 >
-                  前往本机设置
+                  待配置 {toolNames[activeTool]} 路径
                 </button>
               </span>
-            )}
-            {hasUnsyncedPeersInDir && (
+            )
+          ) : currentDirGroup.dir ? (
+            <span
+              className="wb-dir-compat-text"
+              title={`目标路径：${resolvedProjectFullDir} · 兼容工具：${currentDirGroup.fullToolsList}`}
+            >
+              <span>软连接写入</span>
+              <code dir="ltr">{currentDirGroup.dir}</code>
+              <span>
+                {currentDirGroup.isShared
+                  ? `— 对 ${currentDirGroup.compatSummary}同时生效` +
+                    (currentDirGroup.tools.includes('codex')
+                      ? '（Codex Subagent → .codex/agents）'
+                      : '')
+                  : `— 对 ${toolNames[currentDirGroup.primary]} 独立生效`}
+              </span>
+            </span>
+          ) : (
+            <span className="wb-dir-compat-text">
+              <span>尚未配置 {toolNames[currentDirGroup.primary]} 的项目相对目录</span>
+              <button
+                type="button"
+                className="link"
+                disabled={busy}
+                onClick={() => go('settings')}
+              >
+                前往本机设置
+              </button>
+            </span>
+          )}
+
+          <div className="wb-dir-compat-right">
+            {!global && hasUnsyncedPeersInDir && (
               <button
                 type="button"
                 className="link wb-align-peers-btn"
@@ -2174,8 +2750,34 @@ export function Assignments({
                 同步清单至全部 {currentDirGroup.tools.length} 款同目录工具
               </button>
             )}
+            {subscribedGroupKeys.length > 0 ? (
+              <div className="wb-subscribed-inline" role="status">
+                <span className="wb-subscribed-title">
+                  <Sparkles />
+                  自动纳入 {subscribedGroupKeys.length} 组
+                </span>
+                {subscribedGroupKeys.map((gKey) => {
+                  const info = describeGroupKey(gKey, data.assets)
+                  return (
+                    <button
+                      key={gKey}
+                      type="button"
+                      className="wb-subscribed-chip"
+                      disabled={busy}
+                      title={`点击关闭「${info.title}」的自动纳入分组（新增成员自动同步）`}
+                      onClick={() => toggleAutoInclude(gKey)}
+                    >
+                      <span>{info.title}</span>
+                      <X />
+                    </button>
+                  )
+                })}
+              </div>
+            ) : (
+              <span className="wb-subscribed-quiet">未开启分组自动纳入</span>
+            )}
           </div>
-        )}
+        </div>
       </div>
 
       {/* Inline error / missing asset warnings (only when non-empty) */}
@@ -2240,14 +2842,10 @@ export function Assignments({
           <div className="wb-filter-inputs">
             <SearchBox
               value={search}
-              placeholder={
-                viewMode === 'active'
-                  ? `搜索已启用的 ${assignedCompatibleCount} 项资源…`
-                  : '搜索名称、分类、分组或标签…'
-              }
+              placeholder="搜索名称、分类、分组或标签…"
               set={setSearch}
             />
-            {(repos.length > 0 || upstream) && (
+            {(workspaceHasRepos || upstream) && (
               <UpstreamFilter value={upstream} options={repos} onChange={setUpstream} />
             )}
             <Select value={area} onChange={setArea} label="按分类筛选">
@@ -2258,17 +2856,22 @@ export function Assignments({
                 </option>
               ))}
             </Select>
-            {supportsSubagentInScope && (
-              <Select
-                value={kindFilter}
-                onChange={(v) => changeFilter(activeTool, v as '' | 'skill' | 'subagent')}
-                label="筛选资源类型"
-              >
-                <option value="">全部类型</option>
-                <option value="skill">仅 Skill</option>
-                <option value="subagent">仅 Subagent</option>
-              </Select>
-            )}
+            <Select
+              value={supportsSubagentInScope ? kindFilter : 'skill'}
+              disabled={!supportsSubagentInScope}
+              onChange={(v) => changeFilter(activeTool, v as '' | 'skill' | 'subagent')}
+              label="筛选资源类型"
+            >
+              {supportsSubagentInScope ? (
+                <>
+                  <option value="">全部类型</option>
+                  <option value="skill">仅 Skill</option>
+                  <option value="subagent">仅 Subagent</option>
+                </>
+              ) : (
+                <option value="skill">仅支持 Skill</option>
+              )}
+            </Select>
             {(search || area || upstream || kindFilter) && (
               <button
                 type="button"
@@ -2299,29 +2902,31 @@ export function Assignments({
               <option value="category">按分类</option>
               <option value="none">平铺</option>
             </Select>
-            {canCollapseUnselected && (
-              <button
-                type="button"
-                className="compact wb-collapse-btn"
-                onClick={() => toggleGroups(unselectedGroups.map((g) => g.key), true)}
-              >
-                收起未选
-              </button>
-            )}
-            {!isFlat && grouped.length > 0 && (
-              <button
-                type="button"
-                className="compact wb-collapse-btn"
-                onClick={() =>
-                  toggleGroups(
-                    grouped.map((group) => group.key),
-                    !allCollapsed,
-                  )
-                }
-              >
-                {allCollapsed ? <ChevronsUpDown /> : <ChevronsDownUp />}
-                {allCollapsed ? '展开全部分组' : '收起全部分组'}
-              </button>
+            {!isFlat && (
+              <>
+                <button
+                  type="button"
+                  className="compact wb-collapse-btn"
+                  disabled={!canCollapseUnselected}
+                  onClick={() => toggleGroups(unselectedGroups.map((g) => g.key), true)}
+                >
+                  收起未选
+                </button>
+                <button
+                  type="button"
+                  className="compact wb-collapse-btn"
+                  disabled={grouped.length === 0}
+                  onClick={() =>
+                    toggleGroups(
+                      grouped.map((group) => group.key),
+                      !allCollapsed,
+                    )
+                  }
+                >
+                  {allCollapsed ? <ChevronsUpDown /> : <ChevronsDownUp />}
+                  {allCollapsed ? '展开全部分组' : '收起全部分组'}
+                </button>
+              </>
             )}
           </div>
         </div>

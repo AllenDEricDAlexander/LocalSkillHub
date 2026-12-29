@@ -8,12 +8,17 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
+import tomllib
 from contextlib import contextmanager
 from itertools import pairwise
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit, urlunsplit
 
+import tomli_w
+
 _MANAGED = ("library", "targets")
+_DEVICES_PATH = "targets/devices.toml"
 _CACHE_NAMES = {
     ".cache",
     ".venv",
@@ -294,6 +299,46 @@ def _managed_change(change: tuple[str, str, str | None]) -> bool:
     return _managed(path) and (original is None or _managed(original))
 
 
+def _only_devices_dirty(root: Path, changes: list[tuple[str, str, str | None]]) -> bool:
+    if not changes:
+        return True
+    for change, path, original in changes:
+        if path != _DEVICES_PATH or original is not None:
+            return False
+        if any(flag in change for flag in ("U", "D", "R", "C")):
+            return False
+    devices_file = root / _DEVICES_PATH
+    try:
+        st = devices_file.lstat()
+    except FileNotFoundError:
+        return False
+    return not stat.S_ISLNK(st.st_mode) and stat.S_ISREG(st.st_mode)
+
+
+def _parse_devices_bytes(raw: bytes) -> dict[str, dict] | None:
+    try:
+        data = tomllib.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return None
+    devices = data.get("devices", {})
+    if not isinstance(devices, dict) or not all(
+        isinstance(k, str) and isinstance(v, dict) for k, v in devices.items()
+    ):
+        return None
+    return devices
+
+
+def _write_devices_atomic(path: Path, devices: dict[str, dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        temp = Path(tmp.name)
+        tomli_w.dump({"devices": devices}, tmp)
+    try:
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def _counts(root: Path, local: str, remote: str) -> tuple[int, int]:
     if local and remote:
         ahead, behind = _text(
@@ -432,6 +477,7 @@ def status(root: Path) -> dict:
     remote_tip = _remote_head(root, branch)
     changes = _changes(root)
     managed = [entry for entry in changes if _managed_change(entry)]
+    pullable = _only_devices_dirty(root, changes)
     ahead, behind = _counts(root, local, remote_tip)
     state.update(
         branch=branch,
@@ -442,7 +488,7 @@ def status(root: Path) -> dict:
         behind=behind,
         changes=[{"path": path, "status": change} for change, path, _ in managed],
         other_changes=len(changes) - len(managed),
-        can_pull=bool(branch and remote and not changes and not ahead),
+        can_pull=bool(branch and remote and pullable and not ahead),
     )
     if not branch or not remote:
         state["message"] = "请切换至本地分支并配置 origin 远端"
@@ -461,7 +507,7 @@ def status(root: Path) -> dict:
         else:
             state["can_push"] = bool(managed or ahead)
             state["message"] = "本地状态已读取，远端状态以上次 fetch 为准"
-    if branch and remote and not changes and not remote_tip:
+    if branch and remote and pullable and not remote_tip:
         # A new checkout may have no remote-tracking branch until fetch.
         state["can_pull"] = True
     return state
@@ -483,15 +529,86 @@ def fetch(root: Path) -> dict:
 
 def pull(root: Path) -> dict:
     branch = _require_branch_remote(root)
-    if _changes(root):
-        raise ValueError("工作区存在未提交的变更，请先处理后拉取")
+    changes = _changes(root)
+    devices_file = root / _DEVICES_PATH
+    saved_bytes: bytes | None = None
+    local_devices: dict[str, dict] | None = None
+    head_devices: dict[str, dict] = {}
+    in_head = False
+
+    if changes:
+        if not _only_devices_dirty(root, changes):
+            raise ValueError("工作区存在未提交的变更，请先处理后拉取")
+        saved_bytes = devices_file.read_bytes()
+        local_devices = _parse_devices_bytes(saved_bytes)
+        if local_devices is None:
+            raise ValueError("工作区存在未提交的变更，请先处理后拉取")
+        head_cat = _git(root, "show", f"HEAD:{_DEVICES_PATH}", allow_failure=True)
+        if head_cat.returncode == 0:
+            in_head = True
+            head_devices = _parse_devices_bytes(head_cat.stdout) or {}
+
     _fetch_origin(root)
-    if branch != _branch(root) or _changes(root):
+    after_fetch_changes = _changes(root)
+    if branch != _branch(root) or (
+        saved_bytes is None and after_fetch_changes
+    ) or (
+        saved_bytes is not None
+        and (
+            not _only_devices_dirty(root, after_fetch_changes)
+            or devices_file.read_bytes() != saved_bytes
+        )
+    ):
         raise ValueError("拉取期间工作区已变化，请重新操作")
+
     tip = _remote_head(root, branch)
     if not tip:
         raise ValueError(f"origin 中不存在分支 {branch}")
-    _git(root, "merge", "--ff-only", tip)
+
+    if saved_bytes is not None and local_devices is not None:
+        cleaned = False
+        try:
+            if in_head:
+                _git(root, "checkout", "HEAD", "--", _DEVICES_PATH)
+            else:
+                _git(
+                    root,
+                    "rm",
+                    "--cached",
+                    "-f",
+                    "--ignore-unmatch",
+                    "--",
+                    _DEVICES_PATH,
+                    allow_failure=True,
+                )
+                devices_file.unlink(missing_ok=True)
+            cleaned = True
+            if _changes(root):
+                raise ValueError("拉取期间工作区已变化，请重新操作")
+            _git(root, "merge", "--ff-only", tip)
+        except BaseException:
+            if cleaned:
+                devices_file.parent.mkdir(parents=True, exist_ok=True)
+                devices_file.write_bytes(saved_bytes)
+            raise
+
+        pulled_devices = (
+            _parse_devices_bytes(devices_file.read_bytes()) if devices_file.is_file() else None
+        ) or {}
+        locally_upserted = {
+            k: v for k, v in local_devices.items() if head_devices.get(k) != v
+        }
+        locally_deleted = set(head_devices) - set(local_devices)
+        merged_devices = dict(pulled_devices)
+        for k in locally_deleted:
+            if pulled_devices.get(k) == head_devices.get(k):
+                merged_devices.pop(k, None)
+        for k, v in locally_upserted.items():
+            merged_devices[k] = v
+        if merged_devices != pulled_devices:
+            _write_devices_atomic(devices_file, merged_devices)
+    else:
+        _git(root, "merge", "--ff-only", tip)
     return status(root)
 
 

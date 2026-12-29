@@ -174,6 +174,20 @@ class HistoryQuery(Body):
     query: str = Field(default="", max_length=200)
 
 
+class DeviceSave(Body):
+    device_id: str | None = Field(default=None, max_length=128)
+    name: str | None = Field(default=None, max_length=128)
+    projects: dict[str, str] | None = None
+
+
+class DeviceRemove(Body):
+    device_id: Annotated[str, Field(min_length=1, max_length=128)]
+
+
+class DeviceScanProjects(Body):
+    parent_dir: str
+
+
 def source_path(path: str) -> Path:
     source = Path(path.strip()).expanduser()
     if not source.is_absolute() or ".." in source.parts or source == Path(source.anchor):
@@ -216,6 +230,9 @@ class Operations:
             "project_create": (Project, self.project_create),
             "project_edit": (Project, self.project_edit),
             "project_remove": (TargetRef, self.project_remove),
+            "device_save": (DeviceSave, self.device_save),
+            "device_remove": (DeviceRemove, self.device_remove),
+            "device_scan_projects": (DeviceScanProjects, self.device_scan_projects),
             "assign": (Assignments, self.assign),
             "settings": (Homes, self.settings),
             "apply": (Apply, self.apply),
@@ -327,15 +344,47 @@ class Operations:
             catalog.remove(self.root, key)
             return {"removed": key}
 
+    def _auto_apply_safe(self) -> dict:
+        with self.hub.lock:
+            ws = self.hub.workspace()
+            safe_keys = [
+                row["key"]
+                for row in ws["plan"]
+                if row["action"] in ("create", "relink", "remove")
+            ]
+            if not safe_keys:
+                return {"applied": 0, "failed": 0, "errors": []}
+            res = self.hub.apply(ws["revision"], safe_keys)
+            return {"applied": res["applied"], "failed": res["failed"], "errors": res["errors"]}
+
     def project_create(self, item: Project):
         with self.hub.lock:
             self.cfg.set_project(item.id, item.name, item.path, True)
-            return {"id": item.id}
+            sync = self._auto_apply_safe() if item.path else {"applied": 0}
+            return {"id": item.id, "applied": sync["applied"]}
 
     def project_edit(self, item: Project):
         with self.hub.lock:
             self.cfg.set_project(item.id, item.name, item.path, False)
-            return {"id": item.id}
+            sync = self._auto_apply_safe() if item.path else {"applied": 0}
+            return {"id": item.id, "applied": sync["applied"]}
+
+    def device_save(self, item: DeviceSave):
+        with self.hub.lock:
+            updated, is_current = self.cfg.save_device(item.device_id, item.name, item.projects)
+            sync = self._auto_apply_safe() if is_current else {"applied": 0}
+            return {"device": updated, "applied": sync["applied"]}
+
+    def device_remove(self, item: DeviceRemove):
+        with self.hub.lock:
+            removed = self.cfg.remove_device(item.device_id)
+            return {"removed": removed}
+
+    def device_scan_projects(self, item: DeviceScanProjects):
+        with self.hub.lock:
+            matched = self.cfg.scan_device_projects(item.parent_dir)
+            sync = self._auto_apply_safe()
+            return {"matched": matched, "applied": sync["applied"]}
 
     def project_remove(self, item: TargetRef):
         with self.hub.lock, self.hub.database() as db:
@@ -433,7 +482,9 @@ class Operations:
 
     def git_pull(self, item: Body):
         with self.hub.lock:
-            return git_sync.pull(self.root)
+            status = git_sync.pull(self.root)
+            sync = self._auto_apply_safe()
+            return {**status, "auto_synced": sync["applied"]}
 
     def git_publish(self, item: Publish):
         with self.hub.lock:

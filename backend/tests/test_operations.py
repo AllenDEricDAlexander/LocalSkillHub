@@ -528,4 +528,270 @@ def test_history_diagnostic_source_before_source_and_backup_path(workspace):
     assert remove_event["backup_path"] == ""
 
 
+def test_multi_device_mac_binding_and_auto_sync(tmp_path, monkeypatch):
+    import subprocess
+
+    base = tmp_path.resolve()
+    check_links(base)
+
+    # Set up a bare origin and two checkouts simulating Device A and Device B
+    origin = base / "origin.git"
+    subprocess.run(["git", "init", "--bare", "-b", "main", str(origin)], check=True)
+
+    clone_a = base / "clone-a"
+    subprocess.run(["git", "clone", str(origin), str(clone_a)], check=True)
+    for key, val in (("user.name", "Tester"), ("user.email", "test@example.com")):
+        subprocess.run(["git", "config", key, val], cwd=clone_a, check=True)
+    (clone_a / ".gitignore").write_text(".local/\n", encoding="utf-8")
+    (clone_a / "targets").mkdir(parents=True)
+    (clone_a / "targets/global.toml").write_text(
+        "[assignments]\ncodex = []\nclaude = []\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "add", ".gitignore", "targets/global.toml"], cwd=clone_a, check=True)
+    subprocess.run(["git", "commit", "-m", "bootstrap"], cwd=clone_a, check=True)
+    subprocess.run(["git", "push", "-u", "origin", "main"], cwd=clone_a, check=True)
+
+    clone_b = base / "clone-b"
+    subprocess.run(["git", "clone", str(origin), str(clone_b)], check=True)
+    for key, val in (("user.name", "Tester"), ("user.email", "test@example.com")):
+        subprocess.run(["git", "config", key, val], cwd=clone_b, check=True)
+
+    home_a = base / "home-device-a"
+    home_b = base / "home-device-b"
+    ops_a = Operations(clone_a, home_a).dispatch
+    ops_b = Operations(clone_b, home_b).dispatch
+
+    # Reading workspace() MUST NOT create targets/devices.toml or dirty Git worktree
+    ws_a0 = ops_a("workspace", {})
+    ws_b0 = ops_b("workspace", {})
+    assert not (clone_a / "targets/devices.toml").exists()
+    assert not (clone_b / "targets/devices.toml").exists()
+    mac_a = ws_a0["current_device"]["mac"]
+    mac_b = ws_b0["current_device"]["mac"]
+    assert mac_a != mac_b
+    assert ws_a0["current_device"]["is_current"] is True
+    assert len(ws_a0["devices"]) == 1
+
+    # Device A creates skills and binds 3 projects including nested folders
+    work_a = base / "work-a"
+    (work_a / "enjoyshop").mkdir(parents=True)
+    (work_a / "study/chatbot").mkdir(parents=True)
+    (work_a / "rfc-video/video").mkdir(parents=True)
+
+    ops_a("asset_save", SKILL)
+    ops_a(
+        "asset_save",
+        {
+            "kind": "skill",
+            "slug": "helper",
+            "content": "---\nname: helper\ndescription: Helper\n---\n# Helper\n",
+        },
+    )
+    ops_a("project_create", {"id": "enjoyshop", "name": "EnjoyShop", "path": str(work_a / "enjoyshop")})
+    ops_a("project_create", {"id": "chatbot", "name": "ChatBot", "path": str(work_a / "study/chatbot")})
+    ops_a(
+        "project_create",
+        {"id": "rfc-video", "name": "RFC Video", "path": str(work_a / "rfc-video/video")},
+    )
+    for pid in ("enjoyshop", "chatbot", "rfc-video"):
+        assign(ops_a, pid, [], ["skill/demo"])
+
+    # Saving Device A alias also auto-applies pending safe symlinks on Device A
+    save_a = ops_a("device_save", {"name": "MacBook-Pro-A"})
+    assert save_a["device"]["name"] == "MacBook-Pro-A"
+    assert save_a["applied"] == 3
+    assert (work_a / "enjoyshop/.claude/skills/demo").is_symlink()
+    assert (work_a / "study/chatbot/.claude/skills/demo").is_symlink()
+    assert (work_a / "rfc-video/video/.claude/skills/demo").is_symlink()
+
+    # Pre-register a Windows device record with Windows paths without failing local_path validation
+    win_mac = "02:fe:dc:ba:98:76"
+    save_win = ops_a(
+        "device_save",
+        {
+            "device_id": win_mac,
+            "name": "Office-Windows-PC",
+            "projects": {"enjoyshop": r"D:\Work\enjoyshop"},
+        },
+    )
+    assert save_win["applied"] == 0
+    assert save_win["device"]["projects"] == {"enjoyshop": r"D:\Work\enjoyshop"}
+    assert save_win["device"]["is_current"] is False
+
+    # Publish from Device A and pull on Device B
+    ops_a("git_publish", {"message": "feat: add projects and device A bindings"})
+    pull_b1 = ops_b("git_pull", {})
+    assert pull_b1["auto_synced"] == 0  # Device B has not bound local folders yet
+
+    ws_b1 = ops_b("workspace", {})
+    assert ws_b1["current_device"]["id"] == mac_b
+    assert ws_b1["current_device"]["projects"] == {}
+    assert [d["id"] for d in ws_b1["devices"]] == [mac_b, mac_a, win_mac]
+    assert all(
+        t["path"] is None for t in ws_b1["targets"] if t["id"] != "global"
+    )
+
+    # Device B sets up differently located workspace parent dir and runs device_scan_projects
+    work_b = base / "work-b"
+    (work_b / "enjoyshop").mkdir(parents=True)
+    (work_b / "study/chatbot").mkdir(parents=True)
+    (work_b / "rfc-video/video").mkdir(parents=True)
+    (work_b / "node_modules/enjoyshop").mkdir(parents=True)
+    (work_b / ".git/enjoyshop").mkdir(parents=True)
+
+    # Pre-populate a real conflict directory in enjoyshop to ensure _auto_apply_safe NEVER overwrites conflicts
+    conflict_dir = work_b / "enjoyshop/.codex/agents"
+    conflict_dir.mkdir(parents=True)
+
+    scan_res = ops_b("device_scan_projects", {"parent_dir": str(work_b)})
+    assert scan_res["matched"] == {
+        "enjoyshop": str((work_b / "enjoyshop").resolve()),
+        "chatbot": str((work_b / "study/chatbot").resolve()),
+        "rfc-video": str((work_b / "rfc-video/video").resolve()),
+    }
+    assert scan_res["applied"] == 3
+    assert (work_b / "enjoyshop/.claude/skills/demo").is_symlink()
+    assert (work_b / "study/chatbot/.claude/skills/demo").is_symlink()
+    assert (work_b / "rfc-video/video/.claude/skills/demo").is_symlink()
+
+    # Verify Device A and Windows paths in targets/devices.toml were untouched by Device B
+    devices_toml = tomllib.loads((clone_b / "targets/devices.toml").read_text(encoding="utf-8"))[
+        "devices"
+    ]
+    assert devices_toml[mac_a]["projects"]["enjoyshop"] == str((work_a / "enjoyshop").resolve())
+    assert devices_toml[win_mac]["projects"]["enjoyshop"] == r"D:\Work\enjoyshop"
+    assert devices_toml[mac_b]["projects"]["rfc-video"] == str(
+        (work_b / "rfc-video/video").resolve()
+    )
+
+    # Multi-NIC MAC rotation: switching primary MAC from Wi-Fi to Ethernet dock still matches Device B!
+    dock_mac = "02:aa:bb:cc:dd:ee"
+    monkeypatch.setenv("LSH_DEVICE_MAC", f"{mac_b},{dock_mac}")
+    ops_b("device_save", {"name": "MacMini-B"})
+    monkeypatch.setenv("LSH_DEVICE_MAC", dock_mac)
+    ws_b_docked = ops_b("workspace", {})
+    assert ws_b_docked["current_device"]["id"] == mac_b
+    assert ws_b_docked["current_device"]["name"] == "MacMini-B"
+    assert set(ws_b_docked["current_device"]["macs"]) >= {mac_b, dock_mac}
+    monkeypatch.delenv("LSH_DEVICE_MAC", raising=False)
+
+    # Device A assigns a second skill and publishes; Device B pulls (even with uncommitted devices.toml!)
+    # and git_pull automatically creates the new symlinks on Device B!
+    assign(ops_a, "enjoyshop", [], ["skill/demo", "skill/helper"])
+    ops_a("git_publish", {"message": "feat: assign helper to enjoyshop"})
+    pull_b2 = ops_b("git_pull", {})
+    assert pull_b2["auto_synced"] == 1
+    assert (work_b / "enjoyshop/.claude/skills/helper").is_symlink()
+
+    # Unbinding a project via device_save empty string auto-removes its managed symlinks
+    unbind_res = ops_b("device_save", {"projects": {"chatbot": ""}})
+    assert "chatbot" not in unbind_res["device"]["projects"]
+    assert unbind_res["applied"] == 1
+    assert not (work_b / "study/chatbot/.claude/skills/demo").exists()
+
+    # Validation checks: duplicate folder binding & removing current active device are rejected
+    with pytest.raises(ValueError, match="已绑定其他项目"):
+        ops_b("device_save", {"projects": {"chatbot": str(work_b / "enjoyshop")}})
+    with pytest.raises(ValueError, match="不能移除当前正在使用的本机设备记录"):
+        ops_b("device_remove", {"device_id": mac_b})
+
+    # Removing retired non-current Windows device succeeds
+    assert ops_b("device_remove", {"device_id": win_mac}) == {"removed": win_mac}
+    assert win_mac not in {d["id"] for d in ops_b("workspace", {})["devices"]}
+
+    # Deleting a project removes it across ALL devices in targets/devices.toml
+    ops_b("git_publish", {"message": "chore: sync device B bindings"})
+    ops_a("git_pull", {})
+    assign(ops_a, "chatbot", [], [])
+    ops_a("device_save", {})  # auto-removes chatbot symlink on Device A
+    assert ops_a("project_remove", {"key": "chatbot"}) == {"removed": "chatbot"}
+    final_devices = tomllib.loads((clone_a / "targets/devices.toml").read_text(encoding="utf-8"))[
+        "devices"
+    ]
+    assert all("chatbot" not in entry.get("projects", {}) for entry in final_devices.values())
+
+
+def test_device_id_parsers_and_cross_os_resilience(tmp_path):
+    from hub.device_id import _linux_macs, _parse_networksetup_ports, detect_device, normalize_mac
+
+    assert normalize_mac("3C-06-30-1E-36-F6") == "3c:06:30:1e:36:f6"
+    assert normalize_mac("00:00:00:00:00:00") is None
+    assert normalize_mac("ff:ff:ff:ff:ff:ff") is None
+    assert normalize_mac("N/A") is None
+
+    # macOS networksetup prioritizes Wi-Fi (en0), then Ethernet (en3/en4), then Thunderbolt en*,
+    # excluding Thunderbolt Bridge (bridge0) when physical en* ports exist.
+    sample_macos = """
+Hardware Port: Ethernet Adapter (en3)
+Device: en3
+Ethernet Address: ba:75:43:26:04:b3
+
+Hardware Port: Thunderbolt Bridge
+Device: bridge0
+Ethernet Address: 36:69:25:72:49:40
+
+Hardware Port: Wi-Fi
+Device: en0
+Ethernet Address: 3c:06:30:1e:36:f6
+
+Hardware Port: Thunderbolt 1
+Device: en1
+Ethernet Address: 36:69:25:72:49:44
+"""
+    assert _parse_networksetup_ports(sample_macos) == [
+        "3c:06:30:1e:36:f6",
+        "ba:75:43:26:04:b3",
+        "36:69:25:72:49:44",
+    ]
+
+    # Linux /sys/class/net scanner skips virtual interfaces and prioritizes NICs with /device
+    net_root = tmp_path / "sys_net"
+    for iface, addr, real in (
+        ("lo", "00:00:00:00:00:00", False),
+        ("docker0", "02:42:ac:11:00:01", False),
+        ("veth123", "02:42:ac:11:00:02", False),
+        ("wlan0", "aa:bb:cc:dd:ee:02", True),
+        ("enp3s0", "aa:bb:cc:dd:ee:01", True),
+    ):
+        d = net_root / iface
+        d.mkdir(parents=True)
+        (d / "address").write_text(addr + "\n", encoding="utf-8")
+        if real:
+            (d / "device").mkdir()
+    assert _linux_macs(net_root) == ["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"]
+
+    # Deterministic isolated synthetic MAC has unicast/globally-unique lower 2 bits cleared
+    det = detect_device(tmp_path / "synthetic-home")
+    first_octet = int(det["mac"].split(":")[0], 16)
+    assert (first_octet & 0x03) == 0
+    assert det == detect_device(tmp_path / "synthetic-home")
+
+    # Synced missing project path or invalid tool override on current device never crashes workspace()
+    root = tmp_path / "resilient-hub"
+    (root / "targets/projects").mkdir(parents=True)
+    (root / "targets/global.toml").write_text(
+        "[assignments]\ncodex = []\nclaude = []\n", encoding="utf-8"
+    )
+    (root / "targets/projects/unmounted.toml").write_text(
+        'name = "Unmounted"\n[assignments]\ncodex = ["skill/demo"]\nclaude = []\n',
+        encoding="utf-8",
+    )
+    ops = Operations(root, tmp_path / "synthetic-home")
+    ops.dispatch("asset_save", SKILL)
+    (root / "targets/devices.toml").write_text(
+        f'[devices."{det["mac"]}"]\n'
+        f'name = "TestMac"\nmac = "{det["mac"]}"\nmacs = ["{det["mac"]}"]\nplatform = "macOS"\n'
+        f'[devices."{det["mac"]}".projects]\n'
+        f'unmounted = "{(tmp_path / "does-not-exist-ssd").as_posix()}"\n'
+        f'[devices."{det["mac"]}".tools]\n'
+        f'codex = "relative/invalid/override"\n',
+        encoding="utf-8",
+    )
+    ws = ops.dispatch("workspace", {})
+    assert ws["plan"][0]["action"] == "conflict"
+    assert "项目路径不存在" in ws["plan"][0]["reason"]
+
+
+
+
 

@@ -87,9 +87,23 @@ export type LinkRow = {
   destination: string
   reason: string
 }
+export type DeviceProfile = {
+  id: string
+  name: string
+  mac: string
+  macs: string[]
+  platform: string
+  projects: Record<string, string>
+  tools?: Partial<Record<Tool, string>>
+  project_dirs?: Partial<Record<Tool, string>>
+  updated_at?: string
+  is_current?: boolean
+}
 export interface Workspace {
   root: string
   platform: string
+  current_device?: DeviceProfile
+  devices?: DeviceProfile[]
   homes: Record<Tool, string>
   defaults: Record<Tool, string>
   project_dirs: Record<Tool, string>
@@ -241,6 +255,9 @@ type HubOperation =
   | 'tag_rename'
   | 'tag_delete'
   | 'tag_set_assets'
+  | 'device_save'
+  | 'device_remove'
+  | 'device_scan_projects'
 
 export function hub<T>(operation: HubOperation, data: Record<string, unknown> = {}): Promise<T> {
   return invoke<T>('hub', { operation, data })

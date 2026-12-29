@@ -41,13 +41,15 @@ class Hub:
             targets = self.config.targets(assets=assets)
             homes = self.config.homes()
             project_dirs = self.config.project_dirs()
+            devices = self.config.devices()
+            current_device = devices[0]
             with self.database() as db:
                 rows = links.plan(db, self.root, targets, assets, homes, project_dirs)
             return {
                 "root": str(self.root),
-                "platform": os.uname().sysname.replace("Darwin", "macOS")
-                if hasattr(os, "uname")
-                else "Windows",
+                "platform": current_device["platform"],
+                "current_device": current_device,
+                "devices": devices,
                 "homes": {tool: str(homes.get(tool, "")) for tool in TOOLS},
                 "defaults": {tool: str(self.config.defaults.get(tool, "")) for tool in TOOLS},
                 "project_dirs": project_dirs,
