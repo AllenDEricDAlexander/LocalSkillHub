@@ -3,7 +3,6 @@ import {
   providerLabels,
   toolNames,
   tools,
-  usageTools,
   type Asset,
   type Kind,
   type Project,
@@ -29,7 +28,6 @@ export type Bucket = Counts & { date: string; hour?: string }
 export type UsagePeriod = 'today' | '24h' | '7' | '30' | ''
 const HOUR = 60 * 60 * 1000
 const two = (value: number) => String(value).padStart(2, '0')
-const trackedToolSet = new Set<string>(usageTools)
 
 function localDate(date: Date) {
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`
@@ -166,24 +164,21 @@ export function usageSummary(
   const days = hourly ? [] : datesIn(period, today)
   // A daily total can contain observations on both sides of the 24h cutoff.
   const records = hourly ? report?.recent : report?.daily
-  const untrackedAssignedTool = !!assignedTool && !trackedToolSet.has(assignedTool)
-  const rows = untrackedAssignedTool
-    ? []
-    : (records ?? []).filter((row) => {
-        if (
-          !ranking.has(row.asset_id) ||
-          (tool && row.tool !== tool) ||
-          (assignedTool && row.tool !== assignedTool) ||
-          (target && row.target_id !== target)
-        ) {
-          return false
-        }
-        if (hourly) {
-          const timestamp = Date.parse(row.last_used)
-          return timestamp >= start && timestamp <= end
-        }
-        return !period || (row.date >= days[0] && row.date <= days[days.length - 1])
-      })
+  const rows = (records ?? []).filter((row) => {
+    if (
+      !ranking.has(row.asset_id) ||
+      (tool && row.tool !== tool) ||
+      (assignedTool && row.tool !== assignedTool) ||
+      (target && row.target_id !== target)
+    ) {
+      return false
+    }
+    if (hourly) {
+      const timestamp = Date.parse(row.last_used)
+      return timestamp >= start && timestamp <= end
+    }
+    return !period || (row.date >= days[0] && row.date <= days[days.length - 1])
+  })
   for (const row of rows) {
     const entry = ranking.get(row.asset_id)!
     entry.calls += row.calls
@@ -529,7 +524,7 @@ export function libraryStats(
       const allIds = new Set([...globalIds, ...projectIds])
       let toolCalls = 0
       let toolReads = 0
-      if (trackedToolSet.has(tool) && usageRanking) {
+      if (usageRanking) {
         for (const id of allIds) {
           const entry = usageRanking.get(id)
           if (!entry) continue

@@ -164,11 +164,48 @@ enum Commands {
     Targets,
     /// 列出桌面操作，或查询一项操作的 JSON Schema
     Schema { operation: Option<String> },
+    /// 管理调用监控 Hook 绑定或接收工具 Hook 上报
+    Hook {
+        #[command(subcommand)]
+        action: HookAction,
+    },
     /// 执行已登记的桌面操作，输入为 JSON 对象
     Call {
         operation: String,
         #[arg(long)]
         file: Option<String>,
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum HookAction {
+    /// 从标准输入接收一条工具 Hook 事件（默认 fail-open 返回 {}）
+    Record {
+        #[arg(long)]
+        tool: String,
+        #[arg(long)]
+        strict: bool,
+    },
+    /// 查看各工具 Hook 绑定状态与配置路径
+    Status,
+    /// 为指定工具绑定调用监控 Hook
+    Bind {
+        #[arg(long)]
+        tool: String,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// 解绑并清理指定工具的 LocalSkillHub Hook
+    Unbind {
+        #[arg(long)]
+        tool: String,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// 解绑全部已由 LocalSkillHub 托管的 Hook
+    UnbindAll {
         #[arg(long)]
         yes: bool,
     },
@@ -450,6 +487,25 @@ pub fn run_from_env(app_identifier: &str) -> i32 {
 
     let pretty = cli.pretty;
     let _ = cli.json;
+
+    // Fast fail-open ingestion path for external AI tool hooks: never block or
+    // emit non-JSON errors unless `--strict` is explicitly requested.
+    if let Commands::Hook {
+        action: HookAction::Record { ref tool, strict },
+    } = cli.command
+    {
+        let root_res = resolve_root(cli.root.as_deref(), app_identifier);
+        if strict {
+            match root_res {
+                Ok(root) => return crate::usage::hooks::record_from_stdin(Some(&root), tool, true),
+                Err(err) => {
+                    eprintln!("{}", json!({ "error": err }));
+                    return 2;
+                }
+            }
+        }
+        return crate::usage::hooks::record_from_stdin(root_res.ok().as_deref(), tool, false);
+    }
 
     match execute_cli(cli, app_identifier) {
         Ok(result) => {
@@ -1018,6 +1074,28 @@ fn execute_cli(cli: Cli, app_identifier: &str) -> Result<Value, String> {
                 "failed": failed,
             }))
         }
+        Commands::Hook { action } => match action {
+            HookAction::Record { .. } => unreachable!(),
+            HookAction::Status => ops.dispatch("hooks_status", json!({})),
+            HookAction::Bind { tool, yes } => {
+                if !yes {
+                    return Err("绑定 Hook 将修改对应工具配置。核对 status 后使用 --yes 确认".into());
+                }
+                ops.dispatch("hooks_bind", json!({ "tool": tool }))
+            }
+            HookAction::Unbind { tool, yes } => {
+                if !yes {
+                    return Err("解绑 Hook 将移除 LocalSkillHub 托管条目。请使用 --yes 确认".into());
+                }
+                ops.dispatch("hooks_unbind", json!({ "tool": tool }))
+            }
+            HookAction::UnbindAll { yes } => {
+                if !yes {
+                    return Err("全部解绑将移除所有由 LocalSkillHub 托管的 Hook。请使用 --yes 确认".into());
+                }
+                ops.dispatch("hooks_unbind_all", json!({}))
+            }
+        },
         Commands::Call {
             operation,
             file,

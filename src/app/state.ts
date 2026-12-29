@@ -1,7 +1,7 @@
 import { createContext, useContext, useState, type Dispatch, type SetStateAction } from 'react'
 import type { GitInfo, Workspace } from '../platform/api'
 
-export type Page = 'library' | 'usage' | 'global' | 'projects' | 'git' | 'history' | 'settings'
+export type Page = 'library' | 'usage' | 'hooks' | 'global' | 'projects' | 'git' | 'history' | 'settings'
 export interface AppState {
   data: Workspace
   checked: Set<string>

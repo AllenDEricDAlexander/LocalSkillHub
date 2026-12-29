@@ -36,6 +36,7 @@ function loadCatalog() {
         'src/assignments/index.ts',
         'src/management/index.ts',
         'src/usage/index.ts',
+        'src/hooks/index.ts',
       ],
       { cwd: frontend, stdio: 'inherit' },
     )
@@ -47,6 +48,7 @@ function loadCatalog() {
       ...require(join(directory, 'assignments', 'index.js')),
       ...require(join(directory, 'management', 'index.js')),
       ...require(join(directory, 'usage', 'index.js')),
+      ...require(join(directory, 'hooks', 'index.js')),
     }
   } finally {
     rmSync(directory, { recursive: true, force: true })
@@ -101,6 +103,7 @@ const {
   Settings,
   HistoryPage,
   Usage,
+  HooksPage,
   HubContext,
   readStoredSet,
   writeStoredSet,
@@ -664,6 +667,44 @@ test('libraryStats aggregates category, tag, source, upstream, project and tool 
   // SSR-safe stored set helper
   assert.deepEqual([...readStoredSet('lsh-collapsed:test')], [])
   writeStoredSet('lsh-collapsed:test', new Set(['g1']))
+})
+
+test('HooksPage SSR smoke check and multi-tool hook events appear in usageSummary and libraryStats', () => {
+  const React = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const noop = () => {}
+  const paths = allToolPaths({ codex: '/home/demo/.codex', gemini: '/home/demo/.gemini' })
+  const multiTargets = [
+    { id: 'global', name: '全局', path: null, assignments: { gemini: [antDesign[0].id], agy: [antDesign[0].id] } },
+  ]
+  const ctx = {
+    data: {
+      root: '/hub', platform: 'Linux', targets: multiTargets, assets,
+      homes: paths, defaults: paths, project_dirs: paths, default_project_dirs: paths,
+      issues: [], plan: [], revision: 'r-hooks',
+    },
+    go: noop, refresh: async () => {}, notify: noop, checked: new Set(), setChecked: noop, target: '',
+  }
+  const hooksHtml = renderToStaticMarkup(
+    React.createElement(HubContext.Provider, { value: ctx }, React.createElement(HooksPage)),
+  )
+  assert.ok(hooksHtml.includes('Hook 绑定'))
+
+  const hookRows = [
+    usageDay(antDesign[0], '2026-01-01', 'gemini', 'global', 3, 0),
+    usageDay(antDesign[0], '2026-01-02', 'agy', 'global', 0, 2),
+  ]
+  const summary = usageSummary(
+    assets,
+    { daily: hookRows, recent: [] },
+    { ...usageFilters, period: '7', assignedTool: 'gemini', targets: multiTargets },
+    today,
+  )
+  assert.deepEqual(summary.totals, { calls: 3, reads: 0 })
+  const fullSummary = usageSummary(assets, { daily: hookRows, recent: [] }, { ...usageFilters, period: '7' }, today)
+  const lib = libraryStats(assets, multiTargets, fullSummary.ranking)
+  assert.equal(lib.byTool.find((t) => t.tool === 'gemini').calls, 3)
+  assert.equal(lib.byTool.find((t) => t.tool === 'agy').reads, 2)
 })
 
 test('group auto-inclusion resolves new members dynamically and transitions cleanly when unchecking single member', () => {

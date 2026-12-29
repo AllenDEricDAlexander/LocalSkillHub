@@ -37,7 +37,7 @@ pub fn label(tool: &str) -> &'static str {
         "minimax" => "MiniMax Code",
         "kimi" => "Kimi Code",
         "deepseek" => "DeepSeek Harness",
-        "agy" => "agy",
+        "agy" => "Antigravity",
         "omp" => "omp",
         "copilot" => "Copilot CLI",
         "workbuddy" => "WorkBuddy",

@@ -6,7 +6,7 @@ import { useHub } from '../app/state'
 import { Alert, CopyPath, PathField, WorkspaceChooser, useTask } from '../components/ui'
 
 export function Settings() {
-  const { data, refresh } = useHub()
+  const { data, refresh, go } = useHub()
   const [homes, setHomes] = useState(() => allToolPaths(data.homes))
   const [projectDirs, setProjectDirs] = useState(() => allToolPaths(data.project_dirs))
   const [activeTool, setActiveTool] = useState<Tool>('codex')
@@ -269,7 +269,16 @@ export function Settings() {
                 <div className="swiss-kv-row">
                   <dt>本机状态与缓存</dt>
                   <dd>
-                    <code>.local/device.toml · .local/state.sqlite · .local/usage.sqlite</code>
+                    <code>.local/device.toml · .local/state.sqlite · .local/usage.sqlite · .local/usage-hooks.jsonl</code>
+                  </dd>
+                </div>
+                <div className="swiss-kv-row">
+                  <dt>调用监控 Hook</dt>
+                  <dd className="hooks-inline-actions">
+                    <span className="swiss-device-note">默认不自动绑定任何工具，可按需启用、暂停或全部解绑。</span>
+                    <button type="button" className="link" onClick={() => go('hooks')}>
+                      打开 Hook 绑定管理器
+                    </button>
                   </dd>
                 </div>
                 {data.platform === 'Windows' && (

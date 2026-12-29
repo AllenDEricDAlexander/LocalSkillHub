@@ -647,7 +647,7 @@ export function Projects() {
                 <Empty
                   icon={<Folder />}
                   title="没有匹配的项目"
-                  description="换个项目名称、目录路径、兼容工具（如 agy / Codex）或已用资源关键词试试。"
+                  description="换个项目名称、目录路径、兼容工具（如 Antigravity / Codex）或已用资源关键词试试。"
                 >
                   <button type="button" onClick={() => setProjectQuery('')}>
                     清除搜索

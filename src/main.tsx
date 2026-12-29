@@ -10,5 +10,6 @@ import './library/resource-group.css'
 import './assignments/assignments.css'
 import './management/management.css'
 import './usage/usage.css'
+import './hooks/hooks.css'
 
 createRoot(document.getElementById('root')!).render(<App />)

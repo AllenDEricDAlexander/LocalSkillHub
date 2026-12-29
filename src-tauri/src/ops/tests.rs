@@ -237,3 +237,354 @@ fn usage_indexes_codex_and_claude_jsonl_logs() {
     assert_eq!(usage["daily"][0]["asset_id"], "skill/demo-skill");
     assert_eq!(usage["daily"][0]["calls"], 1);
 }
+
+#[test]
+fn hooks_bind_preserve_existing_config_and_unbind_cleanly() {
+    let (_tmp, ops, root, home) = setup_workspace();
+
+    // Default state: opt-in, nothing bound automatically.
+    let initial = ops.dispatch("hooks_status", json!({})).unwrap();
+    assert_eq!(initial["enabled"], true);
+    assert_eq!(initial["scan_logs"], true);
+    assert_eq!(initial["auto_total"], 15);
+    assert_eq!(initial["bound_count"], 0);
+
+    // Seed existing user configs that must remain intact across bind + unbind.
+    fs::create_dir_all(home.join(".claude")).unwrap();
+    let claude_path = home.join(".claude/settings.json");
+    fs::write(
+        &claude_path,
+        serde_json::to_string_pretty(&json!({
+            "model": "sonnet",
+            "hooks": {
+                "PreToolUse": [{
+                    "matcher": "Bash",
+                    "hooks": [{ "type": "command", "command": "echo user-hook" }]
+                }]
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    fs::create_dir_all(home.join(".gemini/config")).unwrap();
+    let agy_path = home.join(".gemini/config/hooks.json");
+    fs::write(
+        &agy_path,
+        serde_json::to_string_pretty(&json!({
+            "user-lint": { "PostToolUse": [] }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    fs::create_dir_all(home.join(".kimi")).unwrap();
+    let kimi_path = home.join(".kimi/config.toml");
+    let kimi_orig = "# user comment\nmodel = \"kimi-k2\"\n\n[[hooks]]\nevent = \"PreToolUse\"\nmatcher = \"Bash\"\ncommand = \"echo keep\"\ntimeout = 10\n";
+    fs::write(&kimi_path, kimi_orig).unwrap();
+
+    let auto_tools = [
+        "claude",
+        "codex",
+        "gemini",
+        "agy",
+        "grok",
+        "copilot",
+        "kimi",
+        "workbuddy",
+        "opencode",
+        "openclaw",
+        "pi",
+        "omp",
+        "hermes",
+        "minimax",
+        "deepseek",
+    ];
+    for tool in auto_tools {
+        let st = ops.dispatch("hooks_bind", json!({ "tool": tool })).unwrap();
+        let entry = st["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["tool"] == tool)
+            .unwrap();
+        assert_eq!(entry["state"], "bound", "expected {tool} to be bound");
+    }
+
+    // Re-checking reports all 15 bound.
+    let bound_all = ops.dispatch("hooks_status", json!({})).unwrap();
+    assert_eq!(bound_all["bound_count"], 15);
+    assert_eq!(bound_all["outdated_count"], 0);
+
+    // OpenClaw drop-in package contains manifest, package.json and index.js.
+    assert!(home.join(".openclaw/extensions/localskillhub-usage/openclaw.plugin.json").is_file());
+    assert!(home.join(".openclaw/extensions/localskillhub-usage/package.json").is_file());
+    assert!(home.join(".openclaw/extensions/localskillhub-usage/index.js").is_file());
+    // MiniMax & DeepSeek write official user-level hooks.json.
+    assert!(home.join(".minimax/hooks.json").is_file());
+    let dsh_hooks: Value =
+        serde_json::from_str(&fs::read_to_string(home.join(".dsh/hooks.json")).unwrap()).unwrap();
+    assert_eq!(dsh_hooks["hooks"]["PostToolUse"][0]["matcher"], ".*");
+
+    // User data preserved alongside managed hooks.
+    let claude_after: Value =
+        serde_json::from_str(&fs::read_to_string(&claude_path).unwrap()).unwrap();
+    assert_eq!(claude_after["model"], "sonnet");
+    assert_eq!(claude_after["hooks"]["PreToolUse"].as_array().unwrap().len(), 1);
+    assert_eq!(claude_after["hooks"]["PostToolUse"].as_array().unwrap().len(), 1);
+
+    let agy_after: Value = serde_json::from_str(&fs::read_to_string(&agy_path).unwrap()).unwrap();
+    assert!(agy_after.get("user-lint").is_some());
+    assert!(agy_after.get("localskillhub-usage").is_some());
+
+    let kimi_after = fs::read_to_string(&kimi_path).unwrap();
+    assert!(kimi_after.contains("# user comment"));
+    assert!(kimi_after.contains("command = \"echo keep\""));
+    assert!(kimi_after.contains("localskillhub-hook"));
+    let _parsed: toml::Value = toml::from_str(&kimi_after).unwrap();
+
+    // WorkBuddy writes to ~/.codebuddy/settings.json.
+    assert!(home.join(".codebuddy/settings.json").is_file());
+    // Backups exist under .local/hook-backups/.
+    assert!(root.join(".local/hook-backups/claude").is_dir());
+
+    // Unknown tool refuses bind.
+    assert!(ops.dispatch("hooks_bind", json!({ "tool": "unknown-tool" })).is_err());
+
+    // Unbind all restores clean state and removes drop-ins.
+    let cleared = ops.dispatch("hooks_unbind_all", json!({})).unwrap();
+    assert_eq!(cleared["bound_count"], 0);
+
+    let claude_restored: Value =
+        serde_json::from_str(&fs::read_to_string(&claude_path).unwrap()).unwrap();
+    assert_eq!(claude_restored["model"], "sonnet");
+    assert_eq!(claude_restored["hooks"]["PreToolUse"].as_array().unwrap().len(), 1);
+    assert!(claude_restored["hooks"].get("PostToolUse").is_none());
+    assert!(claude_restored["hooks"].get("UserPromptSubmit").is_none());
+
+    let agy_restored: Value = serde_json::from_str(&fs::read_to_string(&agy_path).unwrap()).unwrap();
+    assert!(agy_restored.get("user-lint").is_some());
+    assert!(agy_restored.get("localskillhub-usage").is_none());
+
+    let kimi_restored = fs::read_to_string(&kimi_path).unwrap();
+    assert_eq!(kimi_restored, kimi_orig);
+
+    assert!(!home.join(".grok/hooks/localskillhub.json").exists());
+    assert!(!home.join(".copilot/hooks/localskillhub.json").exists());
+    assert!(!home.join(".config/opencode/plugins/localskillhub-usage.js").exists());
+    assert!(!home.join(".openclaw/extensions/localskillhub-usage").exists());
+    assert!(!home.join(".minimax/hooks.json").exists());
+    assert!(!home.join(".dsh/hooks.json").exists());
+    assert!(!home.join(".pi/agent/extensions/localskillhub-usage.ts").exists());
+    assert!(!home.join(".omp/agent/extensions/localskillhub-usage.ts").exists());
+    assert!(!home.join(".hermes/plugins/localskillhub-usage").exists());
+}
+
+#[test]
+fn hooks_refuse_conflicts_and_symlinks() {
+    let (_tmp, ops, _root, home) = setup_workspace();
+
+    // Corrupt JSON in Claude settings.
+    fs::create_dir_all(home.join(".claude")).unwrap();
+    fs::write(home.join(".claude/settings.json"), "{ invalid json").unwrap();
+
+    // Foreign file at OpenCode drop-in path.
+    fs::create_dir_all(home.join(".config/opencode/plugins")).unwrap();
+    let foreign = home.join(".config/opencode/plugins/localskillhub-usage.js");
+    fs::write(&foreign, "export const custom = () => {};").unwrap();
+
+    let st = ops.dispatch("hooks_status", json!({})).unwrap();
+    let claude = st["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["tool"] == "claude")
+        .unwrap();
+    assert_eq!(claude["state"], "conflict");
+    let opencode = st["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["tool"] == "opencode")
+        .unwrap();
+    assert_eq!(opencode["state"], "conflict");
+
+    assert!(ops.dispatch("hooks_bind", json!({ "tool": "claude" })).is_err());
+    assert!(ops.dispatch("hooks_bind", json!({ "tool": "opencode" })).is_err());
+    assert!(ops.dispatch("hooks_unbind", json!({ "tool": "opencode" })).is_err());
+    assert_eq!(fs::read_to_string(&foreign).unwrap(), "export const custom = () => {};");
+
+    #[cfg(unix)]
+    {
+        fs::create_dir_all(home.join(".codex")).unwrap();
+        let real = home.join("real-hooks.json");
+        fs::write(&real, "{}").unwrap();
+        std::os::unix::fs::symlink(&real, home.join(".codex/hooks.json")).unwrap();
+        let st2 = ops.dispatch("hooks_status", json!({})).unwrap();
+        let codex = st2["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["tool"] == "codex")
+            .unwrap();
+        assert_eq!(codex["state"], "conflict");
+        assert!(ops.dispatch("hooks_bind", json!({ "tool": "codex" })).is_err());
+    }
+}
+
+#[test]
+fn hooks_record_merges_multi_tool_events_and_respects_toggles() {
+    let (_tmp, ops, root, home) = setup_workspace();
+    ops.dispatch(
+        "asset_save",
+        json!({
+            "kind": "skill",
+            "slug": "demo-skill",
+            "content": sample_skill("demo-skill")
+        }),
+    )
+    .unwrap();
+    let ws = ops.dispatch("workspace", json!({})).unwrap();
+    let prev = ws["targets"][0]["direct_assignments"].clone();
+    ops.dispatch(
+        "assign",
+        json!({
+            "key": "global",
+            "codex": ["skill/demo-skill"],
+            "claude": ["skill/demo-skill"],
+            "gemini": ["skill/demo-skill"],
+            "agy": ["skill/demo-skill"],
+            "copilot": ["skill/demo-skill"],
+            "previous": prev
+        }),
+    )
+    .unwrap();
+
+    // Seed a Codex JSONL log entry to test `scan_logs` toggle.
+    let codex_sessions = home.join(".codex/sessions");
+    fs::create_dir_all(&codex_sessions).unwrap();
+    let now = chrono::Utc::now().to_rfc3339();
+    let log_line = json!({
+        "timestamp": now,
+        "type": "event_msg",
+        "payload": {
+            "type": "user_message",
+            "id": "log-evt-1",
+            "message": format!("[$demo-skill]({}/.codex/skills/demo-skill/SKILL.md)", home.display())
+        }
+    });
+    fs::write(
+        codex_sessions.join("s1.jsonl"),
+        format!("{}\n", serde_json::to_string(&log_line).unwrap()),
+    )
+    .unwrap();
+
+    // Record multi-tool native hook payloads.
+    let gemini_payload = json!({
+        "hook_event_name": "AfterTool",
+        "session_id": "gem-1",
+        "cwd": home.display().to_string(),
+        "tool_name": "activate_skill",
+        "tool_input": { "name": "demo-skill" },
+        "tool_response": { "llmContent": "ok" }
+    });
+    assert_eq!(
+        usage::hooks::record_payload(&root, "gemini", serde_json::to_vec(&gemini_payload).unwrap().as_slice()).unwrap(),
+        1
+    );
+
+    let agy_payload = json!({
+        "hookEventName": "PostToolUse",
+        "conversationId": "agy-1",
+        "stepIdx": 7,
+        "cwd": home.display().to_string(),
+        "toolCall": {
+            "id": "tc-7",
+            "name": "read_file",
+            "args": { "Path": format!("{}/.gemini/config/skills/demo-skill/SKILL.md", home.display()) }
+        }
+    });
+    assert_eq!(
+        usage::hooks::record_payload(&root, "agy", serde_json::to_vec(&agy_payload).unwrap().as_slice()).unwrap(),
+        1
+    );
+
+    let copilot_payload = json!({
+        "hookEventName": "postToolUse",
+        "sessionId": "cp-1",
+        "cwd": home.display().to_string(),
+        "toolName": "view",
+        "toolArgs": json!({ "path": format!("{}/.copilot/skills/demo-skill/SKILL.md", home.display()) }).to_string(),
+        "toolResult": { "resultType": "success" }
+    });
+    assert_eq!(
+        usage::hooks::record_payload(&root, "copilot", serde_json::to_vec(&copilot_payload).unwrap().as_slice()).unwrap(),
+        1
+    );
+
+    // Failed call and unrelated tool call must be ignored.
+    let failed_payload = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": "cl-err",
+        "tool_name": "Skill",
+        "tool_input": { "skill": "demo-skill" },
+        "tool_response": { "is_error": true }
+    });
+    assert_eq!(
+        usage::hooks::record_payload(&root, "claude", serde_json::to_vec(&failed_payload).unwrap().as_slice()).unwrap(),
+        0
+    );
+
+    let noise_payload = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": "cl-noise",
+        "tool_name": "Read",
+        "tool_input": { "file_path": "/tmp/src/index.ts" }
+    });
+    assert_eq!(
+        usage::hooks::record_payload(&root, "claude", serde_json::to_vec(&noise_payload).unwrap().as_slice()).unwrap(),
+        0
+    );
+
+    // Pausing ingestion suppresses further hook writes.
+    ops.dispatch("hooks_settings", json!({ "enabled": false })).unwrap();
+    let paused_payload = json!({ "kind": "call", "name": "demo-skill", "session": "ignored" });
+    assert_eq!(
+        usage::hooks::record_payload(&root, "claude", serde_json::to_vec(&paused_payload).unwrap().as_slice()).unwrap(),
+        0
+    );
+
+    // Both log backfill and hook events merge together.
+    let combined = ops.dispatch("usage", json!({ "refresh": true })).unwrap();
+    assert_eq!(combined["hook_enabled"], false);
+    assert_eq!(combined["scan_logs"], true);
+    assert_eq!(combined["hook_events"], 3);
+    let tools_seen: BTreeSet<String> = combined["daily"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["tool"].as_str().unwrap().to_string())
+        .collect();
+    assert!(tools_seen.contains("codex"));
+    assert!(tools_seen.contains("gemini"));
+    assert!(tools_seen.contains("agy"));
+    assert!(tools_seen.contains("copilot"));
+
+    // Turning off `scan_logs` switches to pure Hook mode.
+    ops.dispatch("hooks_settings", json!({ "scan_logs": false })).unwrap();
+    let hook_only = ops.dispatch("usage", json!({ "refresh": true })).unwrap();
+    let hook_tools: BTreeSet<String> = hook_only["daily"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["tool"].as_str().unwrap().to_string())
+        .collect();
+    assert!(!hook_tools.contains("codex"));
+    assert_eq!(hook_tools.len(), 3);
+
+    // Clearing hook events drops them on next refresh.
+    ops.dispatch("hooks_clear_events", json!({})).unwrap();
+    let after_clear = ops.dispatch("usage", json!({ "refresh": true })).unwrap();
+    assert_eq!(after_clear["hook_events"], 0);
+    assert_eq!(after_clear["daily"].as_array().unwrap().len(), 0);
+}

@@ -39,6 +39,12 @@ pub const ALL_OPERATIONS: &[&str] = &[
     "git_pull",
     "git_status",
     "history",
+    "hooks_bind",
+    "hooks_clear_events",
+    "hooks_settings",
+    "hooks_status",
+    "hooks_unbind",
+    "hooks_unbind_all",
     "import_asset",
     "project_create",
     "project_edit",
@@ -65,6 +71,7 @@ pub const READ_ONLY_OPERATIONS: &[&str] = &[
     "asset_detail",
     "git_status",
     "history",
+    "hooks_status",
     "scan",
     "upstream_check",
     "upstream_preview",
@@ -225,6 +232,21 @@ struct EmptyReq {}
 struct UsageReq {
     #[serde(default)]
     refresh: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HookToolReq {
+    tool: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HookSettingsReq {
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    scan_logs: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -566,6 +588,36 @@ impl Operations {
             "usage" => {
                 let req: UsageReq = parse_req(data)?;
                 usage::report(&self.hub, req.refresh)
+            }
+            "hooks_status" => {
+                let _: EmptyReq = parse_req(data)?;
+                usage::hooks::status(&self.hub)
+            }
+            "hooks_bind" => {
+                let req: HookToolReq = parse_req(data)?;
+                let _guard = self.hub.lock.acquire()?;
+                usage::hooks::bind_tool(&self.hub, &req.tool)
+            }
+            "hooks_unbind" => {
+                let req: HookToolReq = parse_req(data)?;
+                let _guard = self.hub.lock.acquire()?;
+                usage::hooks::unbind_tool(&self.hub, &req.tool)
+            }
+            "hooks_unbind_all" => {
+                let _: EmptyReq = parse_req(data)?;
+                let _guard = self.hub.lock.acquire()?;
+                usage::hooks::unbind_all(&self.hub)
+            }
+            "hooks_settings" => {
+                let req: HookSettingsReq = parse_req(data)?;
+                let _guard = self.hub.lock.acquire()?;
+                usage::hooks::save_prefs(&self.hub, req.enabled, req.scan_logs)?;
+                usage::hooks::status(&self.hub)
+            }
+            "hooks_clear_events" => {
+                let _: EmptyReq = parse_req(data)?;
+                let _guard = self.hub.lock.acquire()?;
+                usage::hooks::clear_events(&self.hub)
             }
             "scan" => {
                 let req: SourceReq = parse_req(data)?;
@@ -1094,8 +1146,13 @@ pub fn operation_schema(name: &str) -> Result<Value, String> {
         return Err("未知操作。使用 schema 列出所有操作".into());
     }
     let props = match name {
-        "workspace" | "git_status" | "git_fetch" | "git_pull" => json!({}),
+        "workspace" | "git_status" | "git_fetch" | "git_pull" | "hooks_status" | "hooks_unbind_all" | "hooks_clear_events" => json!({}),
         "usage" => json!({ "refresh": { "type": "boolean", "default": false } }),
+        "hooks_bind" | "hooks_unbind" => json!({ "tool": { "type": "string" } }),
+        "hooks_settings" => json!({
+            "enabled": { "type": ["boolean", "null"] },
+            "scan_logs": { "type": ["boolean", "null"] }
+        }),
         "scan" => json!({ "path": { "type": "string" }, "kind": { "enum": ["skill", "subagent"] } }),
         "import_asset" => json!({
             "path": { "type": "string" },

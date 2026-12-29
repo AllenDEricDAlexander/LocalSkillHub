@@ -1,3 +1,5 @@
+pub mod hooks;
+
 use chrono::{DateTime, Duration, Local, NaiveTime, TimeZone, Utc};
 use percent_encoding::percent_decode_str;
 use regex::Regex;
@@ -11,11 +13,12 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
 use crate::catalog::{self, is_link};
+use crate::config::tool_profiles::{label as tool_label, TOOLS};
 use crate::ops::Hub;
 
 static USAGE_MUTEX: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
-static SKILL_NAME_RE: LazyLock<Regex> =
+pub(crate) static SKILL_NAME_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[\w@.-]+(?::[\w@.-]+)*$").unwrap());
 static SKILL_LINK_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"^\[\$([\w@.:-]+)\]\(([^()\r\n]+[/\\]SKILL\.md)\)"#).unwrap());
@@ -25,7 +28,7 @@ static SKILL_BLOCK_RE: LazyLock<Regex> = LazyLock::new(|| {
     )
     .unwrap()
 });
-static SLASH_CMD_RE: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static SLASH_CMD_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?s)^(?:<command-message>[^<>]*</command-message>\s*)?<command-name>\s*/([^<>\s]+)\s*</command-name>(?:\s*<command-args>.*?</command-args>)?$",
     )
@@ -59,7 +62,7 @@ const USER_SKILL_TYPES: &[&str] = &[
     "skill_reference",
     "skillReference",
 ];
-const FAILURES: &[&str] = &[
+pub(crate) const FAILURES: &[&str] = &[
     "failed",
     "error",
     "cancelled",
@@ -114,11 +117,11 @@ fn lexical_norm_path(raw: &Path) -> PathBuf {
     out
 }
 
-fn val_str<'a>(v: Option<&'a Value>) -> &'a str {
+pub(crate) fn val_str<'a>(v: Option<&'a Value>) -> &'a str {
     v.and_then(Value::as_str).unwrap_or("")
 }
 
-fn event_id_of(obj: &serde_json::Map<String, Value>) -> String {
+pub(crate) fn event_id_of(obj: &serde_json::Map<String, Value>) -> String {
     for k in ["call_id", "id", "uuid"] {
         let s = val_str(obj.get(k));
         if !s.is_empty() {
@@ -128,7 +131,7 @@ fn event_id_of(obj: &serde_json::Map<String, Value>) -> String {
     String::new()
 }
 
-fn sanitize_skill_path(v: Option<&Value>) -> String {
+pub(crate) fn sanitize_skill_path(v: Option<&Value>) -> String {
     let path = val_str(v);
     if path.is_empty() || path.contains(['\n', '\r', '\0']) {
         return String::new();
@@ -371,7 +374,7 @@ fn expand_vars(val: &str, vars: &HashMap<String, String>) -> String {
         .into_owned()
 }
 
-fn extract_read_path(command: Option<&Value>, cwd: &str) -> String {
+pub(crate) fn extract_read_path(command: Option<&Value>, cwd: &str) -> String {
     let Some(cmd_val) = command else {
         return String::new();
     };
@@ -581,7 +584,7 @@ fn explicit_evidence(
     })
 }
 
-fn explicit_text_evidence(text: &str, event_id: &str, cwd: &str) -> Vec<Evidence> {
+pub(crate) fn explicit_text_evidence(text: &str, event_id: &str, cwd: &str) -> Vec<Evidence> {
     let mut trimmed = text.trim();
     if trimmed.starts_with("[$") {
         let mut found = Vec::new();
@@ -885,10 +888,10 @@ struct Resolver {
 }
 
 impl Resolver {
-    fn new(hub: &Hub) -> Result<Self, String> {
+    fn new(hub: &Hub, scan_logs: bool) -> Result<Self, String> {
         let all_homes = hub.config.homes()?;
         let mut homes = BTreeMap::new();
-        for tool in ["codex", "claude"] {
+        for tool in TOOLS {
             if let Some(p) = all_homes.get(tool) {
                 homes.insert(tool.to_string(), p.clone());
             }
@@ -935,11 +938,7 @@ impl Resolver {
                     if tool == "codex" {
                         d.push(home.join(".agents/skills"));
                     }
-                    let orig = if tool == "codex" {
-                        "Codex 全局".into()
-                    } else {
-                        "Claude Code 全局".into()
-                    };
+                    let orig = format!("{} 全局", tool_label(tool));
                     (d, orig)
                 } else {
                     let pdir = project_dirs.get(tool).cloned().unwrap_or_default();
@@ -1051,7 +1050,8 @@ impl Resolver {
         all_names_sorted.sort_by(|a, b| a.0.cmp(&b.0));
 
         let version = hash_key(&serde_json::json!([
-            2,
+            3,
+            scan_logs,
             home.to_string_lossy(),
             homes_str,
             proj_sorted,
@@ -1204,7 +1204,86 @@ fn legacy_codex_command(
     Vec::new()
 }
 
-type ScanHits = HashMap<String, (i64, String, String, String)>;
+type ScanHits = HashMap<String, (String, i64, String, String, String)>;
+
+fn scan_hook_events_file(path: &Path, resolver: &Resolver) -> Result<(i64, i64, ScanHits), String> {
+    const MAX_LINE: usize = 256 * 1024;
+    let file = File::open(path).map_err(|e| e.to_string())?;
+    let mut reader = BufReader::new(file);
+    let mut skipped: i64 = 0;
+    let mut unmatched: i64 = 0;
+    let mut hits: ScanHits = HashMap::new();
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        let n = reader
+            .by_ref()
+            .take((MAX_LINE + 1) as u64)
+            .read_until(b'\n', &mut buf)
+            .map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        if buf.len() > MAX_LINE && !buf.ends_with(b"\n") {
+            let mut discard = Vec::new();
+            while reader
+                .read_until(b'\n', &mut discard)
+                .map(|m| m > 0 && !discard.ends_with(b"\n"))
+                .unwrap_or(false)
+            {
+                discard.clear();
+            }
+            skipped += 1;
+            continue;
+        }
+        let line_trim = buf.iter().any(|b| !b.is_ascii_whitespace());
+        if !line_trim {
+            continue;
+        }
+        let Ok(ev) = serde_json::from_slice::<hooks::NormalizedHookEvent>(&buf) else {
+            skipped += 1;
+            continue;
+        };
+        let Ok(dt) = DateTime::parse_from_rfc3339(&ev.ts) else {
+            skipped += 1;
+            continue;
+        };
+        let utc_iso = dt.with_timezone(&Utc).to_rfc3339();
+        let item = Evidence {
+            kind: if ev.kind == "read" { "read" } else { "call" },
+            name: ev.name,
+            path: ev.path,
+            cwd: ev.cwd.clone(),
+            event_id: ev.event_id,
+        };
+        let Some((asset, target)) = resolver.resolve(&ev.tool, &item, &ev.cwd) else {
+            unmatched += 1;
+            continue;
+        };
+        let turn_id = if !ev.turn.is_empty() {
+            ev.turn.as_str()
+        } else if !item.event_id.is_empty() {
+            item.event_id.as_str()
+        } else {
+            utc_iso.as_str()
+        };
+        let group = hash_key(&serde_json::json!([ev.tool, ev.session, turn_id, asset]));
+        let hit = (
+            ev.tool.clone(),
+            i64::from(item.kind == "call"),
+            utc_iso,
+            asset,
+            target,
+        );
+        match hits.get(&group) {
+            Some(existing) if (existing.1, &existing.2) >= (hit.1, &hit.2) => {}
+            _ => {
+                hits.insert(group, hit);
+            }
+        }
+    }
+    Ok((skipped, unmatched, hits))
+}
 
 fn scan_log_file(path: &Path, tool: &str, resolver: &Resolver) -> Result<(i64, i64, ScanHits), String> {
     const MAX_LINE: usize = 8 * 1024 * 1024;
@@ -1384,9 +1463,9 @@ fn scan_log_file(path: &Path, tool: &str, resolver: &Resolver) -> Result<(i64, i
             &ts
         };
         let group = hash_key(&serde_json::json!([tool, sess, turn_id, asset]));
-        let hit = (i64::from(item.kind == "call"), ts, asset, target);
+        let hit = (tool.to_string(), i64::from(item.kind == "call"), ts, asset, target);
         match hits.get(&group) {
-            Some(existing) if existing >= &hit => {}
+            Some(existing) if (existing.1, &existing.2) >= (hit.1, &hit.2) => {}
             _ => {
                 hits.insert(group, hit);
             }
@@ -1499,10 +1578,16 @@ pub fn report(hub: &Hub, refresh: bool) -> Result<Value, String> {
     )
     .map_err(|e| e.to_string())?;
 
+    let prefs = hooks::load_prefs(&hub.config.local);
+    let hook_events_path = hub.config.local.join(hooks::HOOK_EVENTS_FILE);
+    if is_link(&hook_events_path) || is_link(&hub.config.local.join(hooks::HOOKS_PREF_FILE)) {
+        return Err("Hook 统计文件不能使用符号链接".into());
+    }
+
     if refresh {
         let resolver = {
             let _ws_guard = hub.lock.acquire()?;
-            Resolver::new(hub)?
+            Resolver::new(hub, prefs.scan_logs)?
         };
         db.execute_batch("BEGIN IMMEDIATE;")
             .map_err(|e| e.to_string())?;
@@ -1530,38 +1615,76 @@ pub fn report(hub: &Hub, refresh: bool) -> Result<Value, String> {
                 }
             }
 
-            for (tool, path) in collect_log_files(&resolver.homes, &mut warnings) {
-                let key = hash_key(&serde_json::json!([tool, path.to_string_lossy()]));
-                if is_link(&path) || !path.is_file() {
-                    continue;
-                }
-                let Ok(meta) = fs::metadata(&path) else {
-                    warnings.insert("部分日志文件无法读取，统计可能不完整。".into());
-                    continue;
-                };
-                let stamp = file_stamp(&meta);
-                if cached.remove(&key).as_deref() == Some(&stamp) {
-                    continue;
-                }
-                let Ok((skipped, unmatched, hits)) = scan_log_file(&path, &tool, &resolver) else {
-                    warnings.insert("部分日志文件无法读取，统计可能不完整。".into());
-                    continue;
-                };
-                db.execute("DELETE FROM logs WHERE id = ?1", params![key])
-                    .map_err(|e| e.to_string())?;
-                db.execute(
-                    "INSERT INTO logs VALUES (?1, ?2, ?3, ?4)",
-                    params![key, stamp, skipped, unmatched],
-                )
-                .map_err(|e| e.to_string())?;
-                for (group, (called, ts, asset, target)) in hits {
+            if prefs.scan_logs {
+                for (tool, path) in collect_log_files(&resolver.homes, &mut warnings) {
+                    let key = hash_key(&serde_json::json!([tool, path.to_string_lossy()]));
+                    if is_link(&path) || !path.is_file() {
+                        continue;
+                    }
+                    let Ok(meta) = fs::metadata(&path) else {
+                        warnings.insert("部分日志文件无法读取，统计可能不完整。".into());
+                        continue;
+                    };
+                    let stamp = file_stamp(&meta);
+                    if cached.remove(&key).as_deref() == Some(&stamp) {
+                        continue;
+                    }
+                    let Ok((skipped, unmatched, hits)) = scan_log_file(&path, &tool, &resolver) else {
+                        warnings.insert("部分日志文件无法读取，统计可能不完整。".into());
+                        continue;
+                    };
+                    db.execute("DELETE FROM logs WHERE id = ?1", params![key])
+                        .map_err(|e| e.to_string())?;
                     db.execute(
-                        "INSERT INTO hits VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                        params![key, group, tool, called, ts, asset, target],
+                        "INSERT INTO logs VALUES (?1, ?2, ?3, ?4)",
+                        params![key, stamp, skipped, unmatched],
                     )
                     .map_err(|e| e.to_string())?;
+                    for (group, (hit_tool, called, ts, asset, target)) in hits {
+                        db.execute(
+                            "INSERT INTO hits VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                            params![key, group, hit_tool, called, ts, asset, target],
+                        )
+                        .map_err(|e| e.to_string())?;
+                    }
                 }
             }
+
+            if hook_events_path.is_file() && !is_link(&hook_events_path) {
+                let key = hash_key(&serde_json::json!(["hooks", hook_events_path.to_string_lossy()]));
+                match fs::metadata(&hook_events_path) {
+                    Ok(meta) => {
+                        let stamp = file_stamp(&meta);
+                        if cached.remove(&key).as_deref() != Some(&stamp) {
+                            match scan_hook_events_file(&hook_events_path, &resolver) {
+                                Ok((skipped, unmatched, hits)) => {
+                                    db.execute("DELETE FROM logs WHERE id = ?1", params![key])
+                                        .map_err(|e| e.to_string())?;
+                                    db.execute(
+                                        "INSERT INTO logs VALUES (?1, ?2, ?3, ?4)",
+                                        params![key, stamp, skipped, unmatched],
+                                    )
+                                    .map_err(|e| e.to_string())?;
+                                    for (group, (hit_tool, called, ts, asset, target)) in hits {
+                                        db.execute(
+                                            "INSERT INTO hits VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                                            params![key, group, hit_tool, called, ts, asset, target],
+                                        )
+                                        .map_err(|e| e.to_string())?;
+                                    }
+                                }
+                                Err(_) => {
+                                    warnings.insert("Hook 事件文件无法读取，统计可能不完整。".into());
+                                }
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        warnings.insert("Hook 事件文件无法读取，统计可能不完整。".into());
+                    }
+                }
+            }
+
             for stale_key in cached.keys() {
                 db.execute("DELETE FROM logs WHERE id = ?1", params![stale_key])
                     .map_err(|e| e.to_string())?;
@@ -1584,7 +1707,16 @@ pub fn report(hub: &Hub, refresh: bool) -> Result<Value, String> {
         }
     }
 
-    build_report(&db)
+    let mut result = build_report(&db)?;
+    let (hook_events, _) = hooks::count_hook_events(&hub.config.local);
+    let bound_tools = hooks::bound_tool_ids(hub);
+    if let Some(obj) = result.as_object_mut() {
+        obj.insert("hook_enabled".into(), serde_json::json!(prefs.enabled));
+        obj.insert("scan_logs".into(), serde_json::json!(prefs.scan_logs));
+        obj.insert("hook_events".into(), serde_json::json!(hook_events));
+        obj.insert("bound_tools".into(), serde_json::json!(bound_tools));
+    }
+    Ok(result)
 }
 
 fn build_report(db: &Connection) -> Result<Value, String> {

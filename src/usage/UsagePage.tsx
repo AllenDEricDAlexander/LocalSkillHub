@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Info,
+  Link2,
   LoaderCircle,
   RefreshCw,
   X,
@@ -17,7 +18,7 @@ import {
   providerLabels,
   time,
   toolNames,
-  usageTools,
+  tools,
   type Asset,
   type Kind,
   type Project,
@@ -670,7 +671,7 @@ export function Usage() {
           </div>
 
           <Select
-            label="按日志工具筛选"
+            label="按工具筛选"
             value={tool}
             onChange={(next) => {
               setTool(next)
@@ -678,7 +679,7 @@ export function Usage() {
             }}
           >
             <option value="">全部工具</option>
-            {usageTools.map((key) => (
+            {tools.map((key) => (
               <option key={key} value={key}>
                 {toolNames[key]}
               </option>
@@ -700,6 +701,21 @@ export function Usage() {
               </button>
             ))}
           </div>
+
+          <button
+            type="button"
+            className="hooks-usage-link"
+            title="管理多工具 Hook 绑定、暂停接收或关闭日志回溯"
+            onClick={() => go('hooks')}
+          >
+            <Link2 size={13} />
+            <span>Hook 绑定</span>
+            {report?.hook_enabled === false ? (
+              <small>已暂停</small>
+            ) : (report?.bound_tools?.length || 0) > 0 ? (
+              <span className="hooks-count-pill">{report?.bound_tools?.length}</span>
+            ) : null}
+          </button>
 
           <button
             type="button"
@@ -1270,14 +1286,17 @@ export function Usage() {
               Skill 与 Subagent。
             </p>
             <p>
-              <strong>本机调用与读取日志：</strong>右侧解析本机 Codex 与 Claude Code
-              会话记录，默认隐藏无调用记录的资源。同一轮会话对同一资源只计一次，明确选择或工具调用计入「明确调用」，仅读取定义文件计入「SKILL.md
-              读取」。
+              <strong>Hook 实时采集：</strong>在「Hook 绑定」中按需为各工具绑定轻量回调后，工具调用与
+              SKILL.md 读取会写入本机 <code>.local/usage-hooks.jsonl</code>（默认不自动改写任何工具配置，可随时暂停或全部解绑）。
+            </p>
+            <p>
+              <strong>历史日志回溯：</strong>开启后同时解析本机 Codex 与 Claude Code
+              JSONL 会话记录，与 Hook 事件按「工具 + 会话 + 轮次 + 资源」去重合并，明确调用优先于读取。
             </p>
             {report?.updated_at && (
               <small>
-                最近扫描：{time(report.updated_at)} · 会话文件 {report.files} 份 · 跳过 {report.skipped} 项 ·
-                库外未匹配 {report.unmatched} 项
+                最近扫描：{time(report.updated_at)} · 数据源 {report.files} 份 · Hook 事件{' '}
+                {report.hook_events ?? 0} 条 · 跳过 {report.skipped} 项 · 库外未匹配 {report.unmatched} 项
               </small>
             )}
             <small>统计索引仅保存在本机 .local/usage.sqlite，不记录对话正文，不随 Git 同步。</small>

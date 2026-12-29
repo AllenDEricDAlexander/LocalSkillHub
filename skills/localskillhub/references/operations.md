@@ -122,7 +122,7 @@ printf '{"message":"chore(library): add release-notes skill"}\n' | lsh call git_
 | `minimax` | MiniMax Code | `~/.minimax` | `.agents/skills` |
 | `kimi` | Kimi Code | `~/.kimi` | `.agents/skills` |
 | `deepseek` | DeepSeek Harness | `~/.dsh` | `.agents/skills` |
-| `agy` | agy (Antigravity) | `~/.gemini/config` | `.agents/skills` |
+| `agy` | Antigravity | `~/.gemini/config` | `.agents/skills` |
 | `omp` | omp | `~/.omp/agent` | `.omp/skills` |
 | `copilot` | Copilot CLI | `~/.copilot` | `.agents/skills` |
 | `workbuddy` | WorkBuddy | `~/.workbuddy` | `.codebuddy/skills` |

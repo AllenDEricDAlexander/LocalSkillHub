@@ -5,12 +5,14 @@ import { Alert, Loading, WorkspaceChooser } from '../components/ui'
 import { HubContext, type Page } from './state'
 import { Library } from '../library'
 import { Usage } from '../usage'
+import { HooksPage } from '../hooks'
 import { Assignments, Projects } from '../assignments'
 import { GitPage, HistoryPage, Settings } from '../management'
 
 const navigation = {
   library: '资源库',
   usage: '统计分析',
+  hooks: 'Hook 绑定',
   global: '全局分配',
   projects: '项目管理',
   history: '操作记录',
@@ -192,7 +194,7 @@ export function App() {
           <span>LocalSkillHub</span>
         </a>
         <nav aria-label="工作区">
-          {(['library', 'usage', 'global', 'projects', 'history'] as const).map((key) => {
+          {(['library', 'usage', 'hooks', 'global', 'projects', 'history'] as const).map((key) => {
             const badge = key === 'global' ? globalPlanCount : key === 'projects' ? projectPlanCount : 0
             return (
               <a
@@ -278,6 +280,7 @@ export function App() {
             )}
             {page === 'library' && <Library />}
             {page === 'usage' && <Usage />}
+            {page === 'hooks' && <HooksPage />}
             {page === 'global' && <Assignments project={data.targets[0]} />}
             {page === 'projects' && <Projects key={target} />}
             {page === 'git' && <GitPage />}

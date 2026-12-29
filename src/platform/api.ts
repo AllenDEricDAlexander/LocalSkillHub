@@ -25,7 +25,7 @@ export const toolNames = {
   minimax: 'MiniMax Code',
   kimi: 'Kimi Code',
   deepseek: 'DeepSeek Harness',
-  agy: 'agy',
+  agy: 'Antigravity',
   omp: 'omp',
   copilot: 'Copilot CLI',
   workbuddy: 'WorkBuddy',
@@ -149,7 +149,7 @@ export type HistoryPageResponse = {
 export type UsageDailyRow = {
   date: string
   asset_id: string
-  tool: UsageTool
+  tool: Tool
   target_id: string
   calls: number
   reads: number
@@ -164,6 +164,39 @@ export type UsageReport = {
   skipped: number
   unmatched: number
   warnings: string[]
+  hook_enabled?: boolean
+  scan_logs?: boolean
+  hook_events?: number
+  bound_tools?: Tool[]
+}
+export type HookToolState = 'bound' | 'outdated' | 'unbound' | 'conflict' | 'manual'
+export type HookToolStatus = {
+  tool: Tool
+  name: string
+  auto_supported: boolean
+  state: HookToolState
+  message: string
+  config_path: string
+  format: string
+  events: string[]
+  note: string
+  preview: string
+  manual_command: string
+}
+export type HooksStatus = {
+  enabled: boolean
+  scan_logs: boolean
+  updated_at: string | null
+  exe_path: string
+  root: string
+  events_file: string
+  backups_dir: string
+  event_count: number
+  event_bytes: number
+  auto_total: number
+  bound_count: number
+  outdated_count: number
+  tools: HookToolStatus[]
 }
 export type GitInfo = {
   branch: string
@@ -239,6 +272,12 @@ type HubOperation =
   | 'apply'
   | 'history'
   | 'usage'
+  | 'hooks_status'
+  | 'hooks_bind'
+  | 'hooks_unbind'
+  | 'hooks_unbind_all'
+  | 'hooks_settings'
+  | 'hooks_clear_events'
   | 'rollback'
   | 'git_status'
   | 'git_fetch'

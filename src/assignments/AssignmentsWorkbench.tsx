@@ -740,7 +740,7 @@ export function Assignments({
                 type="button"
                 className="link wb-align-peers-btn"
                 disabled={busy}
-                title={`将当前目录下的 Skill 清单同步写入全部 ${currentDirGroup.tools.length} 款同目录工具配置，方便在资源库按任一工具（如 agy）筛选`}
+                title={`将当前目录下的 Skill 清单同步写入全部 ${currentDirGroup.tools.length} 款同目录工具配置，方便在资源库按任一工具（如 Antigravity）筛选`}
                 onClick={alignSharedDirPeers}
               >
                 同步清单至全部 {currentDirGroup.tools.length} 款同目录工具
