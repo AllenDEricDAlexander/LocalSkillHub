@@ -26,7 +26,8 @@ jobs:
           ref: ${{ github.sha }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.15"
+          # Bundled with the pinned setup-uv release on all three runner platforms.
+          version: "0.13.12"
           require-checksums: true
           python-version: "3.13"
           enable-cache: false
