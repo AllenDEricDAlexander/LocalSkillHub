@@ -1,0 +1,10 @@
+name = "enjoyshop"
+
+[assignments]
+codex = [
+    "skill/egon-coding-create-new-module",
+    "skill/egon-coding-executing-plan",
+    "skill/egon-coding-writing-plan",
+    "skill/egon-coding-writing-spec",
+]
+claude = []

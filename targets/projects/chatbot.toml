@@ -1,0 +1,15 @@
+name = "chatbot"
+
+[assignments]
+codex = [
+    "skill/speckit-analyze",
+    "skill/speckit-checklist",
+    "skill/speckit-clarify",
+    "skill/speckit-constitution",
+    "skill/speckit-implement",
+    "skill/speckit-plan",
+    "skill/speckit-specify",
+    "skill/speckit-tasks",
+    "skill/speckit-taskstoissues",
+]
+claude = []
