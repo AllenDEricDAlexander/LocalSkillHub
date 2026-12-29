@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import {
-  ArrowRight,
   ArrowUpRight,
   Bot,
   Check,
@@ -9,12 +8,10 @@ import {
   FileText,
   FolderInput,
   FolderOpen,
-  LayoutGrid,
   Link2,
-  List,
   Pencil,
   Plus,
-  SearchX,
+  Tags,
   Trash2,
 } from 'lucide-react'
 import {
@@ -29,18 +26,8 @@ import {
   type Kind,
 } from './api'
 import { useHub } from './state'
-import {
-  Alert,
-  CopyPath,
-  DialogButtons,
-  Empty,
-  Loading,
-  Modal,
-  ResourceIcon,
-  SearchBox,
-  Select,
-  useTask,
-} from './ui'
+import { Alert, CopyPath, DialogButtons, Loading, Modal, ResourceIcon, useTask } from './ui'
+import { CatalogView, readFilters } from './CatalogView'
 import { AssignPicker } from './Assignments'
 
 const starters = {
@@ -70,7 +57,7 @@ function MetaFields({
   return (
     <div className="fields">
       <label>
-        分类
+        用途分类
         <input
           list="categories"
           maxLength={128}
@@ -85,7 +72,7 @@ function MetaFields({
         ))}
       </datalist>
       <label>
-        标签
+        场景标签
         <input placeholder="多个标签用逗号分隔" value={tags} onChange={(e) => setTags(e.target.value)} />
       </label>
     </div>
@@ -185,14 +172,77 @@ function Editor({ existing, initial, close }: { existing?: Detail; initial: Kind
   )
 }
 
+function LabelEditor({ asset, close }: { asset: Asset; close: () => void }) {
+  const { refresh } = useHub()
+  const { busy, error, run } = useTask()
+  const [category, setCategory] = useState(asset.category)
+  const [tags, setTags] = useState(asset.tags.join('，'))
+  const [summary, setSummary] = useState(asset.summary || '')
+  return (
+    <Modal title="编辑用途与标签" close={close} locked={busy}>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          void run(async () => {
+            await api('/assets/' + asset.id, 'PATCH', {
+              category: category.trim() || '未分类',
+              tags: metadata(tags),
+              summary: summary.trim(),
+              updated_at: asset.updated_at,
+            })
+            await refresh('已保存用途与标签')
+            close()
+          })
+        }}
+      >
+        <div className="modal-body">
+          <div className="identity">
+            <ResourceIcon kind={asset.kind} />
+            <div>
+              <strong>{asset.name}</strong>
+              <small>
+                {asset.origin || '本地资源'} · {asset.id}
+              </small>
+            </div>
+          </div>
+          <MetaFields {...{ category, setCategory, tags, setTags }} />
+          <label>
+            用途简述
+            <input
+              maxLength={160}
+              placeholder="用一句话说明它适合处理什么任务"
+              value={summary}
+              onChange={(e) => setSummary(e.target.value)}
+            />
+          </label>
+          {metadata(tags).length > 0 && (
+            <div className="chips">
+              {[...new Set(metadata(tags))].map((t) => (
+                <span className="chip" key={t}>
+                  {t}
+                </span>
+              ))}
+            </div>
+          )}
+          <small>仅更新 meta.toml，保留原文和来源信息。</small>
+          <Alert>{error}</Alert>
+        </div>
+        <DialogButtons close={close} busy={busy} action="保存标签" />
+      </form>
+    </Modal>
+  )
+}
+
 function AssetDetails({
   asset,
   close,
   edit,
+  label,
   assign,
 }: {
   asset: Asset
   close: () => void
+  label: () => void
   edit: (a: Detail) => void
   assign: () => void
 }) {
@@ -222,7 +272,37 @@ function AssetDetails({
             </small>
           </div>
         </div>
-        <CopyPath text={asset.source} />
+        {asset.summary && <p>{asset.summary}</p>}
+        <div className="chips">
+          {asset.tags.map((t) => (
+            <span key={t} className="chip">
+              {t}
+            </span>
+          ))}
+          <button className="link" onClick={label}>
+            <Tags />
+            编辑标签
+          </button>
+        </div>
+        <div className="asset-facts">
+          <div>
+            <small>导入来源</small>
+            <span>{[asset.origin || '未记录', ...(asset.origin_tags || [])].join(' · ')}</span>
+          </div>
+          {asset.upstream && (
+            <div>
+              <small>上游</small>
+              <span>
+                {asset.upstream.repo} · {asset.upstream.channel} ·{' '}
+                {asset.upstream.revision?.slice(0, 12) || '未记录版本'}
+              </span>
+            </div>
+          )}
+          <div>
+            <small>仓库路径</small>
+            <CopyPath text={asset.source} />
+          </div>
+        </div>
         <div className="chips">
           {references.length ? (
             references.map((label, i) => (
@@ -281,7 +361,7 @@ function AssetDetails({
             </button>
             <button disabled={!detail} onClick={() => detail && edit(detail)}>
               <Pencil />
-              编辑
+              编辑原文
             </button>
             <button className="primary" onClick={assign}>
               <Link2 />
@@ -294,10 +374,10 @@ function AssetDetails({
   )
 }
 
-function ImportDialog({ close }: { close: () => void }) {
+function ImportDialog({ close, initial }: { close: () => void; initial: Kind }) {
   const { data, refresh } = useHub()
   const { busy, error, run, setError } = useTask()
-  const [kind, setKind] = useState<Kind>('skill')
+  const [kind, setKind] = useState<Kind>(initial)
   const [folder, setFolder] = useState('')
   const [category, setCategory] = useState('')
   const [tags, setTags] = useState('')
@@ -482,40 +562,22 @@ function ImportDialog({ close }: { close: () => void }) {
 type Dialog =
   | { type: 'new'; kind: Kind; existing?: Detail }
   | { type: 'view'; asset: Asset }
+  | { type: 'labels'; asset: Asset }
   | { type: 'import' }
   | { type: 'assign'; ids: string[] }
 export function Library() {
   const { data } = useHub()
+  const [filters, setFilters] = useState(readFilters)
+  const initial = filters.kind === 'subagent' ? 'subagent' : 'skill'
   const [dialog, setDialog] = useState<Dialog>()
   const close = () => setDialog(undefined)
-  const [search, setSearch] = useState('')
-  const [kind, setKind] = useState<Kind | 'all'>('all')
-  const [category, setCategory] = useState('')
-  const [scope, setScope] = useState('')
-  const [list, setList] = useState(localStorage.getItem('lsh-view') === 'list')
-  const [selection, setSelection] = useState<string[]>([])
-  const { assets, targets } = data
-  const refs = (a: Asset) => targets.filter((t) => tools.some((k) => t.assignments[k].includes(a.id)))
-  const visible = assets.filter(
-    (a) =>
-      (kind === 'all' || a.kind === kind) &&
-      (!category || a.category === category) &&
-      (!scope || (scope === '-none' ? refs(a).length === 0 : refs(a).some((t) => t.id === scope))) &&
-      [a.name, a.id, a.category, a.description, ...a.tags]
-        .join(' ')
-        .toLowerCase()
-        .includes(search.toLowerCase().trim()),
-  )
-  const checked = visible.filter((a) => selection.includes(a.id)).map((a) => a.id)
+  const { assets } = data
   const newResource = (kind: Kind) => setDialog({ type: 'new', kind })
   const importLocal = () => setDialog({ type: 'import' })
   return (
-    <>
+    <div className="catalog">
       <div className="page-heading">
-        <div>
-          <h1>资源库</h1>
-          <p>管理仓库中的 Skill 和 Subagent，按需链接到全局或项目。</p>
-        </div>
+        <h1>资源库</h1>
         <div className="buttons">
           {assets.length > 0 && (
             <button onClick={importLocal}>
@@ -523,7 +585,7 @@ export function Library() {
               导入资源
             </button>
           )}
-          <button className="primary" onClick={() => newResource(kind === 'subagent' ? 'subagent' : 'skill')}>
+          <button className="primary" onClick={() => newResource(initial)}>
             <Plus />
             新建资源
           </button>
@@ -571,155 +633,27 @@ export function Library() {
           </div>
         </div>
       ) : (
-        <>
-          <div className="tabs">
-            {(['all', 'skill', 'subagent'] as const).map((k) => (
-              <button key={k} aria-pressed={kind === k} onClick={() => setKind(k)}>
-                {k === 'all' ? '全部资源' : kindNames[k]}
-                <span>{k === 'all' ? assets.length : assets.filter((a) => a.kind === k).length}</span>
-              </button>
-            ))}
-          </div>
-          <div className="toolbar">
-            <SearchBox value={search} set={setSearch} />
-            <Select label="按分类筛选" value={category} onChange={setCategory}>
-              <option value="">全部分类</option>
-              {[...new Set(assets.map((a) => a.category))].map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </Select>
-            <Select label="按作用域筛选" value={scope} onChange={setScope}>
-              <option value="">全部作用域</option>
-              <option value="-none">未分配</option>
-              {targets.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </Select>
-            <div className="segments icons">
-              {[false, true].map((v) => (
-                <button
-                  key={String(v)}
-                  aria-pressed={v === list}
-                  aria-label={v ? '列表视图' : '网格视图'}
-                  onClick={() => {
-                    setList(v)
-                    localStorage.setItem('lsh-view', v ? 'list' : 'grid')
-                  }}
-                >
-                  {v ? <List /> : <LayoutGrid />}
-                </button>
-              ))}
-            </div>
-          </div>
-          {visible.length > 0 ? (
-            <>
-              <div className="asset-bulk">
-                <label>
-                  <input
-                    type="checkbox"
-                    aria-label="全选当前结果"
-                    checked={checked.length === visible.length}
-                    onChange={() =>
-                      setSelection(checked.length === visible.length ? [] : visible.map((a) => a.id))
-                    }
-                  />
-                  {checked.length ? '已选 ' + checked.length + ' 项' : '全选当前结果'}
-                </label>
-                {!!checked.length && (
-                  <button className="link" onClick={() => setDialog({ type: 'assign', ids: checked })}>
-                    批量分配 <ArrowRight />
-                  </button>
-                )}
-              </div>
-              <div className={list ? 'asset-list' : 'asset-grid'}>
-                {visible.map((asset) => (
-                  <article
-                    key={asset.id}
-                    className={'asset' + (checked.includes(asset.id) ? ' checked' : '')}
-                  >
-                    <input
-                      type="checkbox"
-                      aria-label={'选择 ' + asset.name}
-                      checked={checked.includes(asset.id)}
-                      onChange={(e) =>
-                        setSelection(
-                          e.target.checked
-                            ? [...selection, asset.id]
-                            : selection.filter((id) => id !== asset.id),
-                        )
-                      }
-                    />
-                    <button className="asset-open" onClick={() => setDialog({ type: 'view', asset })}>
-                      <ResourceIcon kind={asset.kind} />
-                      <div className="asset-name">
-                        <strong>{asset.name}</strong>
-                        <small>
-                          {kindNames[asset.kind]} · {asset.category}
-                        </small>
-                      </div>
-                      <p>{asset.description}</p>
-                      <div className="chips">
-                        {asset.tags.slice(0, 3).map((t) => (
-                          <span className="chip" key={t}>
-                            {t}
-                          </span>
-                        ))}
-                      </div>
-                    </button>
-                    <div className="asset-meta">
-                      <span
-                        title={refs(asset)
-                          .map((t) => t.name)
-                          .join(', ')}
-                      >
-                        {refs(asset).length ? '已分配至 ' + refs(asset).length + ' 个作用域' : '未分配'}
-                      </span>
-                      <button className="link" onClick={() => setDialog({ type: 'assign', ids: [asset.id] })}>
-                        分配
-                        <Link2 />
-                      </button>
-                    </div>
-                  </article>
-                ))}
-              </div>
-            </>
-          ) : (
-            <Empty icon={<SearchX />} title="未找到匹配资源" description="请调整搜索词或筛选条件。">
-              <button
-                onClick={() => {
-                  setSearch('')
-                  setKind('all')
-                  setScope('')
-                  setCategory('')
-                }}
-              >
-                清除筛选
-              </button>
-            </Empty>
-          )}
-        </>
+        <CatalogView
+          current={filters}
+          setCurrent={setFilters}
+          open={(asset) => setDialog({ type: 'view', asset })}
+          editLabels={(asset) => setDialog({ type: 'labels', asset })}
+          assign={(ids) => setDialog({ type: 'assign', ids })}
+        />
       )}
+      {dialog?.type === 'labels' && <LabelEditor asset={dialog.asset} close={close} />}
       {dialog?.type === 'new' && <Editor close={close} initial={dialog.kind} existing={dialog.existing} />}
-      {dialog?.type === 'import' && <ImportDialog close={close} />}
+      {dialog?.type === 'import' && <ImportDialog close={close} initial={initial} />}
       {dialog?.type === 'view' && (
         <AssetDetails
           asset={dialog.asset}
           close={close}
+          label={() => setDialog({ type: 'labels', asset: dialog.asset })}
           edit={(a) => setDialog({ type: 'new', kind: a.kind, existing: a })}
           assign={() => setDialog({ type: 'assign', ids: [dialog.asset.id] })}
         />
       )}
-      {dialog?.type === 'assign' && (
-        <AssignPicker
-          ids={dialog.ids}
-          close={() => {
-            setSelection([])
-            close()
-          }}
-        />
-      )}
-    </>
+      {dialog?.type === 'assign' && <AssignPicker ids={dialog.ids} close={close} />}
+    </div>
   )
 }

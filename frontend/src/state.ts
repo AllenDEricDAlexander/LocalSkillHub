@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react'
 import type { GitInfo, Workspace } from './api'
 
-export type Page = 'library' | 'global' | 'projects' | 'plan' | 'git' | 'history' | 'settings'
+export type Page = 'library' | 'global' | 'projects' | 'plan' | 'sources' | 'git' | 'history' | 'settings'
 export interface AppState {
   data: Workspace
   git?: GitInfo

@@ -5,6 +5,7 @@ import {
   Check,
   ChevronRight,
   FolderKanban,
+  FolderGit2,
   GitBranch,
   Globe2,
   History,
@@ -24,15 +25,18 @@ import { api, actionable, errorText, type GitInfo, type Workspace } from './api'
 import { Alert, Loading } from './ui'
 import { HubContext, type Page } from './state'
 import { Library } from './Library'
+import { Sources } from './Sources'
 import { Assignments, Projects } from './Assignments'
 import { GitPage, HistoryPage, Plan, Settings } from './Management'
 import './styles.css'
+import './catalog.css'
 
 const navigation = {
   library: { title: '资源库', icon: Layers3 },
   global: { title: '全局分配', icon: Globe2 },
   projects: { title: '项目管理', icon: FolderKanban },
   plan: { title: '链接计划', icon: Link2 },
+  sources: { title: '上游更新', icon: FolderGit2 },
   git: { title: 'Git 同步', icon: ArrowLeftRight },
   history: { title: '操作记录', icon: History },
   settings: { title: '本机设置', icon: Settings2 },
@@ -143,6 +147,7 @@ function App() {
           {nav('projects')}
           {nav('plan')}
           <div className="group-title">同步与历史</div>
+          {nav('sources')}
           {nav('git')}
           {nav('history')}
         </nav>
@@ -174,7 +179,9 @@ function App() {
             <PanelLeft />
           </button>
           <div className="crumbs">
-            <span>{page === 'git' || page === 'history' ? '同步与历史' : '工作区'}</span>
+            <span>
+              {page === 'git' || page === 'history' || page === 'sources' ? '同步与历史' : '工作区'}
+            </span>
             <ChevronRight />
             <a href={'#/' + page}>{navigation[page].title}</a>
             {targetName && (
@@ -234,6 +241,7 @@ function App() {
               {page === 'global' && <Assignments project={data.targets[0]} />}
               {page === 'projects' && <Projects key={target} />}
               {page === 'plan' && <Plan key={data.revision} />}
+              {page === 'sources' && <Sources />}
               {page === 'git' && <GitPage />}
               {page === 'history' && <HistoryPage />}
               {page === 'settings' && <Settings key={JSON.stringify(data.homes)} />}

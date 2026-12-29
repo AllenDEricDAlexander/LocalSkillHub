@@ -1,3 +1,14 @@
+export type Provider = 'github' | 'skillhub'
+export interface Upstream {
+  provider: Provider
+  repo: string
+  channel: string
+  path: string
+  revision: string
+  ref: string
+  digest: string
+  modified: boolean
+}
 export type Kind = 'skill' | 'subagent'
 export type Tool = 'codex' | 'claude'
 export type Assignment = Record<Tool, string[]>
@@ -8,6 +19,10 @@ export type Asset = {
   slug: string
   name: string
   category: string
+  origin: string
+  origin_tags: string[]
+  summary: string
+  upstream?: Upstream | null
   tags: string[]
   description: string
   updated_at: string

@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { api, kindNames, toolNames, tools, type Assignment, type Project, type Tool } from './api'
+import { textMatch, categories } from './catalog'
 import { useHub } from './state'
 import { Alert, DialogButtons, Empty, Modal, ResourceIcon, SearchBox, Select, useTask } from './ui'
 
@@ -65,6 +66,25 @@ export function AssignPicker({ ids, close }: { ids: string[]; close: () => void 
   const [draft, setDraft] = useState<Record<string, Assignment>>(
     Object.fromEntries(targets.map((t) => [t.id, t.assignments])),
   )
+  const selectedAssets = data.assets.filter((a) => ids.includes(a.id))
+  const identity = (
+    <div className="assignment-identities">
+      {selectedAssets.map((a) => (
+        <div key={a.id}>
+          <strong>{a.name}</strong>
+          <small>
+            来自 {a.origin || '本地'} · {a.id}
+          </small>
+          {a.upstream && (
+            <small>
+              {a.upstream.repo} · {a.upstream.channel}{' '}
+              {a.upstream.revision && ' · ' + a.upstream.revision.slice(0, 9)}
+            </small>
+          )}
+        </div>
+      ))}
+    </div>
+  )
   const changed = targets.filter((t) => !same(t.assignments, draft[t.id]))
   const compatible = (tool: Tool) => (tool === 'claude' ? ids.filter((id) => id.startsWith('skill/')) : ids)
   return (
@@ -84,7 +104,14 @@ export function AssignPicker({ ids, close }: { ids: string[]; close: () => void 
         }}
       >
         <div className="modal-body">
-          <p>已选 {ids.length} 项资源，按作用域勾选目标工具。</p>
+          {selectedAssets.length === 1 ? (
+            identity
+          ) : (
+            <details>
+              <summary>已选 {ids.length} 项资源，查看名称与来源</summary>
+              {identity}
+            </details>
+          )}
           <div className="table-panel">
             {targets.map((t) => (
               <div className="assign-row" key={t.id}>
@@ -278,6 +305,7 @@ export function Assignments({ project, edit }: { project: Project; edit?: () => 
   const [pending, setPending] = useState<{ original: Project; value: Assignment }>()
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('')
+  const [area, setArea] = useState('')
   const { run, busy, error } = useTask()
   const value = pending?.value || project.assignments
   const global = project.id === 'global'
@@ -290,10 +318,8 @@ export function Assignments({ project, edit }: { project: Project; edit?: () => 
   ]
   const visible = data.assets.filter(
     (a) =>
-      [a.id, a.name, a.category, a.description, ...a.tags]
-        .join(' ')
-        .toLowerCase()
-        .includes(search.trim().toLowerCase()) &&
+      (!area || a.category === area) &&
+      textMatch(a, search) &&
       (filter === 'active' ? tools.some((k) => value[k].includes(a.id)) : filter === '' || a.kind === filter),
   )
   const select = (tool: Tool, ids: string[], checked: boolean) => {
@@ -378,6 +404,12 @@ export function Assignments({ project, edit }: { project: Project; edit?: () => 
         <>
           <div className="toolbar">
             <SearchBox value={search} set={setSearch} />
+            <Select value={area} onChange={setArea} label="按用途筛选">
+              <option value="">全部用途</option>
+              {categories(data.assets).map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </Select>
             <Select value={filter} onChange={setFilter} label="筛选资源">
               <option value="">全部资源</option>
               <option value="skill">Skill</option>
@@ -412,7 +444,7 @@ export function Assignments({ project, edit }: { project: Project; edit?: () => 
                   <div>
                     <strong>{asset.name}</strong>
                     <small>
-                      {kindNames[asset.kind]} · {asset.category}
+                      {[kindNames[asset.kind], asset.category, asset.origin].filter(Boolean).join(' · ')}
                     </small>
                   </div>
                 </div>
