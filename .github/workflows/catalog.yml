@@ -1,0 +1,91 @@
+name: Publish catalog SQLite
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 多个更新只需发布当前 main 对应的快照。
+concurrency:
+  group: publish-catalog
+  cancel-in-progress: false
+
+jobs:
+  catalog:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          require-checksums: true
+          python-version: "3.13"
+          enable-cache: false
+      - name: Generate SQLite snapshot
+        working-directory: backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          CATALOG_FILE="$RUNNER_TEMP/catalog.sqlite"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          uv run --frozen python -m hub snapshot --output "$CATALOG_FILE" --commit "$GITHUB_SHA"
+
+          # 独立数据库应能在只读模式下打开，并可核对来源提交。
+          test ! -e "$CATALOG_FILE-wal"
+          test ! -e "$CATALOG_FILE-shm"
+          uv run --frozen python - "$CATALOG_FILE" "$GITHUB_SHA" <<'PY'
+          from pathlib import Path
+          import sqlite3
+          import sys
+
+          with sqlite3.connect(Path(sys.argv[1]).resolve().as_uri() + "?mode=ro", uri=True) as db:
+              if db.execute("PRAGMA integrity_check").fetchone() != ("ok",):
+                  raise SystemExit("Invalid SQLite snapshot")
+              if db.execute("SELECT value FROM metadata WHERE key = 'commit'").fetchone() != (sys.argv[2],):
+                  raise SystemExit("Snapshot source commit does not match")
+          PY
+      - name: Publish to catalog branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          CATALOG_FILE="$RUNNER_TEMP/catalog.sqlite"
+          main_tip="$(git ls-remote origin refs/heads/main | cut -f1)"
+          if [[ "$main_tip" != "$GITHUB_SHA" ]]; then
+            echo "main 已更新，跳过过期快照。"
+            exit 0
+          fi
+
+          # 使用独立 Git tree，catalog 分支每次提交都只包含数据库文件。
+          blob="$(git hash-object -w "$CATALOG_FILE")"
+          tree="$(printf '100644 blob %s\tcatalog.sqlite\n' "$blob" | git mktree)"
+          parent_args=()
+          catalog_tip="$(git ls-remote origin refs/heads/catalog)"
+          if [[ -n "$catalog_tip" ]]; then
+            git fetch --no-tags --depth=1 origin refs/heads/catalog
+            parent="$(git rev-parse FETCH_HEAD)"
+            if [[ "$(git rev-parse "$parent^{tree}")" == "$tree" ]]; then
+              echo "相同快照已发布。"
+              exit 0
+            fi
+            parent_args=(-p "$parent")
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          commit="$(git commit-tree "$tree" "${parent_args[@]}" -m "catalog: snapshot from $GITHUB_SHA")"
+
+          # 发布前再检查一次来源。正常 push 的快进校验可保护其他发布者的提交。
+          main_tip="$(git ls-remote origin refs/heads/main | cut -f1)"
+          if [[ "$main_tip" != "$GITHUB_SHA" ]]; then
+            echo "main 已更新，跳过过期快照。"
+            exit 0
+          fi
+          git push origin "$commit:refs/heads/catalog"
