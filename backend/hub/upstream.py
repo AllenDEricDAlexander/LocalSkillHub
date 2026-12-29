@@ -472,9 +472,11 @@ def _prepare(root: Path, cache: Path, backup: Path, entries: list[dict]) -> list
         destination = catalog.upstream_path(root, source)
         if existing:
             catalog._require_file(meta)
-            metadata = tomllib.loads(meta.read_text(encoding="utf-8"))
+            metadata = catalog._canonical_metadata(
+                tomllib.loads(meta.read_text(encoding="utf-8")), "skill"
+            )
         else:
-            metadata = {"category": "未分类", "tags": [], "origin": source["repo"], "origin_tags": []}
+            metadata = {"category": "未分类", "tags": [], "imported_scope": ""}
         metadata["upstream"] = {**metadata.get("upstream", {}), **source}
         staged = stage_root / slug
         staged.mkdir()

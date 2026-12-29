@@ -89,7 +89,10 @@ def test_new_import_keeps_group_paths_and_uses_distinct_id(repo, provider):
     assert (targets / "global.toml").read_bytes() == b"existing configuration"
     remote = catalog.detail(repo, first["asset_id"])
     assert remote["source"] == "library/github/owner/project/default/skills/example"
-    assert remote["origin"] == "owner/project"
+    assert remote["origin"] == "GitHub"
+    assert remote["imported_scope"] == ""
+    metadata = tomllib.loads(_meta(repo, remote["id"]).read_text(encoding="utf-8"))
+    assert "origin" not in metadata and "origin_tags" not in metadata
     assert remote["category"] == "未分类" and remote["tags"] == []
     assert remote["upstream"]["revision"] == provider.revision
     assert remote["upstream"]["digest"] == upstream.digest(repo / remote["source"])
@@ -108,6 +111,10 @@ def test_update_preserves_catalog_metadata_and_backup(repo, provider):
     original = catalog.detail(repo, asset_id)
     meta = _meta(repo, asset_id)
     catalog.update_metadata(repo, asset_id, "前端", ["UI"], "用途", original["updated_at"])
+    meta.write_text(
+        meta.read_text(encoding="utf-8").replace('imported_scope = ""', 'origin = "Stellar-Enclosure"'),
+        encoding="utf-8",
+    )
     with meta.open("a", encoding="utf-8") as stream:
         stream.write('\n[custom]\nlabel = "keep"\n')
     old_metadata = meta.read_bytes()
@@ -127,7 +134,11 @@ def test_update_preserves_catalog_metadata_and_backup(repo, provider):
     updated = catalog.detail(repo, asset_id)
     assert updated["source"] == original["source"]
     assert updated["category"] == "前端" and updated["tags"] == ["UI"] and updated["summary"] == "用途"
-    assert tomllib.loads(meta.read_text(encoding="utf-8"))["custom"] == {"label": "keep"}
+    stored = tomllib.loads(meta.read_text(encoding="utf-8"))
+    assert stored["custom"] == {"label": "keep"}
+    assert stored["imported_scope"] == updated["imported_scope"] == "Stellar-Enclosure"
+    assert updated["origin"] == "GitHub"
+    assert "origin" not in stored
     assert updated["upstream"]["revision"] == provider.revision
     assert updated["upstream"]["modified"] is False
     assert (destination / "SKILL.md").read_bytes() == skill("x", "after")

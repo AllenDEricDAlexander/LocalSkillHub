@@ -35,7 +35,8 @@ def test_save_detail_update_and_preserve_supporting_files(root):
     assert row["id"] == "skill/writer"
     assert row["source"] == "library/skill/writer/writing"
     assert row["tags"] == ["draft"]
-    assert row["origin"] == row["summary"] == ""
+    assert row["origin"] == "本地"
+    assert row["imported_scope"] == row["summary"] == ""
     assert row["origin_tags"] == []
     assert row["upstream"] is None
     payload = root / row["source"]
@@ -63,6 +64,9 @@ def test_metadata_updates_preserve_payload_provenance_and_unknown_metadata(root)
     payload = root / row["source"]
     entry = payload / "SKILL.md"
     meta = payload.parent / "meta.toml"
+    meta.write_text(
+        meta.read_text(encoding="utf-8").replace('imported_scope = ""\n', ""), encoding="utf-8"
+    )
     with meta.open("ab") as stream:
         stream.write(
             'origin = "Codex 全局"\norigin_tags = ["全局", ".agents/skills"]\n'
@@ -87,10 +91,14 @@ def test_metadata_updates_preserve_payload_provenance_and_unknown_metadata(root)
     assert changed["category"] == "设计"
     assert changed["tags"] == ["React", "UI"]
     assert changed["summary"] == "页面布局"
-    assert changed["origin"] == "Codex 全局"
+    assert changed["origin"] == "本地"
+    assert changed["imported_scope"] == "Codex 全局"
     assert changed["origin_tags"] == ["全局", ".agents/skills"]
     assert changed["updated_at"] != initial["updated_at"]
     assert tomllib.loads(meta.read_text(encoding="utf-8"))["extra"] == {"version": 1}
+    stored = tomllib.loads(meta.read_text(encoding="utf-8"))
+    assert stored["imported_scope"] == "Codex 全局"
+    assert "origin" not in stored
     assert [file_state(path) for path in (entry, supporting)] == payload_before
     with pytest.raises(ValueError, match="资源已变更"):
         catalog.update_metadata(root, row["id"], "前端", [], "", initial["updated_at"])
@@ -111,11 +119,15 @@ def test_legacy_subagent_metadata_is_read_without_rewriting_files(root):
     )
     payload = root / row["source"]
     meta = payload.parent / "meta.toml"
+    meta.write_text(
+        meta.read_text(encoding="utf-8").replace('imported_scope = ""\n', ""), encoding="utf-8"
+    )
     before = payload.read_bytes(), payload.stat().st_ino, payload.stat().st_mtime_ns, meta.read_bytes()
     assert tomllib.loads(meta.read_text(encoding="utf-8"))["category"] == "Codex 全局"
-    assert catalog.inventory(root)[0] == [row]
+    row = catalog.inventory(root)[0][0]
     item = catalog.detail(root, row["id"])
-    assert item["origin"] == "Codex 全局"
+    assert item["origin"] == "本地"
+    assert item["imported_scope"] == "Codex 全局"
     assert item["origin_tags"] == ["全局", ".codex/agents"]
     assert item["category"] == "未分类"
     assert item["tags"] == [] and item["summary"] == ""
@@ -123,10 +135,11 @@ def test_legacy_subagent_metadata_is_read_without_rewriting_files(root):
     catalog.export_snapshot(root, [], snapshot, "legacy")
     db = sqlite3.connect(snapshot)
     try:
-        category, origin, tags, origin_tags, summary = db.execute(
-            "SELECT category, origin, tags, origin_tags, summary FROM assets"
+        category, origin, imported_scope, tags, origin_tags, summary = db.execute(
+            "SELECT category, origin, imported_scope, tags, origin_tags, summary FROM assets"
         ).fetchone()
         assert category == item["category"] and origin == item["origin"]
+        assert imported_scope == item["imported_scope"]
         assert json.loads(tags) == item["tags"] and json.loads(origin_tags) == item["origin_tags"]
         assert summary == item["summary"]
     finally:
@@ -141,8 +154,11 @@ def test_legacy_subagent_metadata_is_read_without_rewriting_files(root):
         root, row["id"], "软件工程", ["审查"], "审查代码变更", item["updated_at"]
     )
     assert updated["origin"] == item["origin"]
-    assert updated["origin_tags"] == item["origin_tags"]
-    assert tomllib.loads(meta.read_text(encoding="utf-8"))["origin"] == item["origin"]
+    assert updated["imported_scope"] == item["imported_scope"]
+    stored = tomllib.loads(meta.read_text(encoding="utf-8"))
+    assert stored["imported_scope"] == item["imported_scope"]
+    assert "origin" not in stored
+    assert "origin_tags" not in stored
     assert (payload.read_bytes(), payload.stat().st_ino, payload.stat().st_mtime_ns) == before[:3]
 
 
@@ -299,6 +315,9 @@ def test_invalid_library_entry_reported_without_hiding_valid_ones(root):
 def test_snapshot_contains_shared_catalog_and_omits_device_paths(root, tmp_path):
     asset = catalog.save(root, "skill", "writer", SKILL, "Document", ["draft"], True, summary="撰写文档")
     meta = (root / asset["source"]).parent / "meta.toml"
+    meta.write_text(
+        meta.read_text(encoding="utf-8").replace('imported_scope = ""\n', ""), encoding="utf-8"
+    )
     with meta.open("ab") as stream:
         stream.write('origin = "项目"\norigin_tags = ["测试"]\n'.encode())
     target_path = str(tmp_path.resolve() / "instance-private-device")
@@ -317,15 +336,17 @@ def test_snapshot_contains_shared_catalog_and_omits_device_paths(root, tmp_path)
     db = sqlite3.connect(destination.as_uri() + "?mode=ro", uri=True)
     try:
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
-        assert db.execute("PRAGMA user_version").fetchone() == (2,)
+        assert db.execute("PRAGMA user_version").fetchone() == (3,)
+        assert dict(db.execute("SELECT key, value FROM metadata"))["schema_version"] == "3"
         assert dict(db.execute("SELECT key, value FROM metadata"))["commit"] == "abc123"
         assert db.execute("SELECT name FROM categories").fetchall() == [("Document",)]
-        stored, tags, origin, origin_tags, summary = db.execute(
-            "SELECT source, tags, origin, origin_tags, summary FROM assets"
+        stored, tags, origin, origin_tags, imported_scope, summary = db.execute(
+            "SELECT source, tags, origin, origin_tags, imported_scope, summary FROM assets"
         ).fetchone()
         assert stored == asset["source"]
         assert json.loads(tags) == ["draft"]
-        assert origin == "项目" and json.loads(origin_tags) == ["测试"]
+        assert origin == "本地" and json.loads(origin_tags) == ["测试"]
+        assert imported_scope == "项目"
         assert summary == "撰写文档"
         assert json.loads(db.execute("SELECT upstream FROM assets").fetchone()[0]) is None
         assert db.execute(
@@ -367,6 +388,39 @@ def create_upstream(root, slug, coordinates, content=SKILL, **metadata):
     payload.mkdir(parents=True, exist_ok=True)
     (payload / "SKILL.md").write_bytes(content.encode())
     return resource, payload
+
+
+@pytest.mark.parametrize(
+    ("provider", "repo", "old_origin", "new_scope", "expected_origin", "expected_scope"),
+    [
+        ("github", "owner/repository", "Owner/Repository", None, "GitHub", ""),
+        ("github", "owner/repository", "Stellar-Enclosure", None, "GitHub", "Stellar-Enclosure"),
+        ("skillhub", "@team/writing", "SkillHub", None, "SkillHub", ""),
+        ("skillhub", "@team/writing", "elderlywatch", "Codex 全局", "SkillHub", "Codex 全局"),
+    ],
+)
+def test_provider_origin_and_legacy_scope_are_separate(
+    root, provider, repo, old_origin, new_scope, expected_origin, expected_scope
+):
+    metadata = {"origin": old_origin}
+    if new_scope is not None:
+        metadata["imported_scope"] = new_scope
+    resource, _ = create_upstream(
+        root, "writer", {**UPSTREAM, "provider": provider, "repo": repo}, **metadata
+    )
+    meta = resource / "meta.toml"
+    before = meta.read_bytes()
+    asset = catalog.detail(root, "skill/writer")
+    assert asset["origin"] == expected_origin
+    assert asset["imported_scope"] == expected_scope
+    assert meta.read_bytes() == before
+    updated = catalog.update_metadata(root, asset["id"], "设计", ["UI"], "用途", asset["updated_at"])
+    assert updated["origin"] == expected_origin
+    assert updated["imported_scope"] == expected_scope
+    stored = tomllib.loads(meta.read_text(encoding="utf-8"))
+    assert stored["imported_scope"] == expected_scope
+    assert "origin" not in stored
+    assert "origin_tags" not in stored
 
 
 def test_upstream_path_accepts_missing_directories_and_skillhub_scope(root):

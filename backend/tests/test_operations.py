@@ -167,6 +167,9 @@ def test_metadata_patch_updates_only_metadata_and_checks_revision(workspace):
     asset = call("asset_save", {**SKILL, "summary": "旧用途"})
     entry = root / asset["source"] / "SKILL.md"
     meta = entry.parent.parent / "meta.toml"
+    meta.write_text(
+        meta.read_text(encoding="utf-8").replace('imported_scope = ""\n', ""), encoding="utf-8"
+    )
     with meta.open("ab") as stream:
         stream.write('origin = "Codex 全局"\norigin_tags = ["全局"]\nextra = 42\n'.encode())
     ref = {"asset_id": "skill/demo"}
@@ -185,7 +188,8 @@ def test_metadata_patch_updates_only_metadata_and_checks_revision(workspace):
     assert result["category"] == fields["category"]
     assert result["tags"] == fields["tags"]
     assert result["summary"] == fields["summary"]
-    assert result["origin"] == "Codex 全局"
+    assert result["origin"] == "本地"
+    assert result["imported_scope"] == "Codex 全局"
     assert result["origin_tags"] == ["全局"]
     assert call("asset_detail", ref)["summary"] == result["summary"]
     assert info(call)["assets"] == [result]
@@ -193,5 +197,8 @@ def test_metadata_patch_updates_only_metadata_and_checks_revision(workspace):
         call("asset_labels", fields)
     with pytest.raises(ValueError, match="请求参数无效"):
         call("asset_labels", {**fields, "updated_at": result["updated_at"], "origin": "other"})
-    assert tomllib.loads(meta.read_text(encoding="utf-8"))["extra"] == 42
+    metadata = tomllib.loads(meta.read_text(encoding="utf-8"))
+    assert metadata["extra"] == 42
+    assert metadata["imported_scope"] == "Codex 全局"
+    assert "origin" not in metadata
     assert (entry.read_bytes(), entry.stat().st_mtime_ns, entry.stat().st_ino) == payload_before

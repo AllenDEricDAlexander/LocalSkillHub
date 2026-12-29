@@ -39,6 +39,13 @@ def client(tmp_path, monkeypatch):
 def test_bind_does_not_change_payload_or_tags(client):
     call, root, version = client
     local = catalog.save(root, "skill", "custom", FILE, "后端", ["文档"], True)
+    metadata = root / "library/skill/custom/meta.toml"
+    metadata.write_text(
+        metadata.read_text(encoding="utf-8").replace('imported_scope = ""', 'origin = "elderlywatch"'),
+        encoding="utf-8",
+    )
+    local = catalog.detail(root, local["id"])
+    assert local["origin"] == "本地" and local["imported_scope"] == "elderlywatch"
     before = root / local["source"] / "SKILL.md"
     original = before.read_bytes()
     attrs = before.stat()
@@ -47,6 +54,9 @@ def test_bind_does_not_change_payload_or_tags(client):
         call("upstream_bind", {**req, "path": "../src"})
     attached = call("upstream_bind", req)
     assert attached["upstream"]["modified"] is True
+    assert attached["origin"] == "GitHub" and attached["imported_scope"] == "elderlywatch"
+    stored = tomllib.loads(metadata.read_text(encoding="utf-8"))
+    assert stored["imported_scope"] == "elderlywatch" and "origin" not in stored
     payload = root / "library/github/author/demos/stock/skills/docs/SKILL.md"
     assert payload.read_bytes() == original and payload.stat().st_mtime_ns == attrs.st_mtime_ns
     assert not before.exists() and not payload.is_symlink()
@@ -63,6 +73,7 @@ def test_bind_does_not_change_payload_or_tags(client):
     assert any(p.read_bytes() == original for p in (root / result["backup"]).rglob("SKILL.md"))
     asset = call("asset_detail", {"asset_id": "skill/custom"})
     assert asset["tags"] == ["文档"] and asset["category"] == "后端"
+    assert asset["origin"] == "GitHub" and asset["imported_scope"] == "elderlywatch"
     assert not asset["upstream"]["modified"]
     assert call("workspace", {})["plan"] == []
 

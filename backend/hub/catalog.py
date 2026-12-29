@@ -23,7 +23,8 @@ import tomli_w
 import yaml
 
 KINDS = {"skill", "subagent"}
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+_ORIGINS = {"github": "GitHub", "skillhub": "SkillHub"}
 _RESERVED_NAMES = {
     "CON",
     "PRN",
@@ -199,33 +200,56 @@ def _read_upstream(value: dict, kind: str) -> dict | None:
 
 def _asset_metadata(value: dict, kind: str) -> dict:
     category, tags = _check_meta(value.get("category"), value.get("tags", []))
-    origin = _optional_text(value.get("origin", ""), "来源")
+    upstream = _read_upstream(value, kind)
+    legacy_origin = _optional_text(value.get("origin", ""), "来源")
     origin_tags = _check_tags(value.get("origin_tags", []))
     summary = _optional_text(value.get("summary", ""), "用途")
+    # Older metadata used the same field for an upstream repository and the
+    # location from which a resource was collected.
+    source_names = {"github", "skillhub", "本地"}
+    if upstream is not None:
+        source_names.add(upstream["repo"].casefold())
+    fallback_scope = "" if legacy_origin.casefold() in source_names else legacy_origin
+    imported_scope = _optional_text(value.get("imported_scope", fallback_scope), "历史作用域")
     # Older imported Codex subagents used category and tags for provenance.
     # Present their normalized metadata without rewriting any files on read.
     if (
         kind == "subagent"
+        and "imported_scope" not in value
         and "origin" not in value
         and "origin_tags" not in value
         and category == "Codex 全局"
         and tags == ["全局", ".codex/agents"]
     ):
-        origin, origin_tags = category, tags
+        imported_scope, origin_tags = category, tags
         category, tags = "未分类", []
     return {
         "category": category,
         "tags": tags,
-        "origin": origin,
+        "origin": _ORIGINS[upstream["provider"]] if upstream is not None else "本地",
         "origin_tags": origin_tags,
+        "imported_scope": imported_scope,
         "summary": summary,
-        "upstream": _read_upstream(value, kind),
+        "upstream": upstream,
     }
+
+
+def _canonical_metadata(value: dict, kind: str) -> dict:
+    """Convert legacy provenance on write while retaining unrelated metadata."""
+    existing = _asset_metadata(value, kind)
+    updated = dict(value)
+    updated.pop("origin", None)
+    updated.update(
+        category=existing["category"],
+        tags=existing["tags"],
+        imported_scope=existing["imported_scope"],
+    )
+    return updated
 
 
 def _meta_bytes(category: str, tags: list[str], summary: str | None = None) -> bytes:
     category, tags = _check_meta(category, tags)
-    value = {"category": category, "tags": tags}
+    value = {"category": category, "tags": tags, "imported_scope": ""}
     if summary is not None:
         value["summary"] = _optional_text(summary, "用途")
     return tomli_w.dumps(value).encode("utf-8")
@@ -241,16 +265,11 @@ def _updated_meta(
     mark_modified: bool = False,
 ) -> bytes | None:
     value = tomllib.loads(path.read_text(encoding="utf-8"))
-    existing = _asset_metadata(value, kind)
     category, tags = _check_meta(category, tags)
-    updated = {**value, "category": category, "tags": tags}
-    if existing["origin"]:
-        updated.setdefault("origin", existing["origin"])
-    if existing["origin_tags"]:
-        updated.setdefault("origin_tags", existing["origin_tags"])
+    updated = {**_canonical_metadata(value, kind), "category": category, "tags": tags}
     if summary is not None:
         updated["summary"] = _optional_text(summary, "用途")
-    if mark_modified and existing["upstream"] is not None:
+    if mark_modified and "upstream" in value:
         updated["upstream"] = {**value["upstream"], "modified": True}
     if updated == value:
         return None
@@ -826,7 +845,7 @@ def export_snapshot(root: Path, targets: list[dict], destination: Path, commit: 
                     name TEXT NOT NULL, description TEXT NOT NULL,
                     category TEXT NOT NULL REFERENCES categories(name),
                     tags TEXT NOT NULL, origin TEXT NOT NULL, origin_tags TEXT NOT NULL,
-                    summary TEXT NOT NULL, upstream TEXT NOT NULL,
+                    imported_scope TEXT NOT NULL, summary TEXT NOT NULL, upstream TEXT NOT NULL,
                     source TEXT NOT NULL, updated_at TEXT NOT NULL,
                     files INTEGER NOT NULL
                 );
@@ -851,7 +870,7 @@ def export_snapshot(root: Path, targets: list[dict], destination: Path, commit: 
             )
             db.executemany(
                 "INSERT INTO assets VALUES (:id, :kind, :slug, :name, :description, "
-                ":category, :tags, :origin, :origin_tags, :summary, :upstream, "
+                ":category, :tags, :origin, :origin_tags, :imported_scope, :summary, :upstream, "
                 ":source, :updated_at, :files)",
                 [
                     {

@@ -70,7 +70,7 @@ def attach(hub: Hub, item: Bind) -> dict:
         raise ValueError("该位置已有文件，无法关联")
     meta = root / "library" / asset["id"] / "meta.toml"
     original = meta.read_bytes()
-    data = tomllib.loads(original.decode())
+    data = catalog._canonical_metadata(tomllib.loads(original.decode()), "skill")
     data["upstream"] = coord
     dest.parent.mkdir(parents=True, exist_ok=True)
     catalog.upstream_path(root, coord)
