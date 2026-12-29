@@ -1,0 +1,17 @@
+import { createContext, useContext } from 'react'
+import type { GitInfo, Workspace } from './api'
+
+export type Page = 'library' | 'global' | 'projects' | 'plan' | 'git' | 'history' | 'settings'
+export interface AppState {
+  data: Workspace
+  git?: GitInfo
+  gitError: string
+  go: (page: Page, target?: string) => void
+  target: string
+  refresh: (msg?: string) => Promise<void>
+  notify: (message: string) => void
+}
+export const HubContext = createContext<AppState | null>(null)
+export function useHub() {
+  return useContext(HubContext)!
+}
