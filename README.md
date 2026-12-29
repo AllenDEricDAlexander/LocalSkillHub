@@ -22,9 +22,9 @@ LocalSkillHub 是一款纯 Rust + React 原生 Tauri 2 桌面应用。它用独�
 
 | 系统 | 安装和启动 |
 | --- | --- |
-| macOS | 解压后把 `LocalSkillHub.app` 放入「应用程序」，双击启动。当前构建使用本地临时签名。 |
+| macOS | 打开 `LocalSkillHub_*.dmg`，将 `LocalSkillHub.app` 拖入 `Applications`（已有旧版时点击系统「替换」），推出磁盘映像后启动。 |
 | Windows | 运行 `*-setup.exe` 安装到当前用户，随后从开始菜单打开。需要 WebView2。 |
-| Linux | Debian 或 Ubuntu 安装对应架构的 `.deb` 后从应用菜单打开，包管理器会处理 WebKitGTK 等依赖。 |
+| Linux | Debian / Ubuntu 安装 `.deb`，Fedora / RHEL 安装 `.rpm`，包管理器会自动处理 WebKitGTK 等依赖。 |
 
 安装包单二进制内置界面与原生 Rust 引擎，个人资源位于你独立的 Git 资源库（包含 `library/` 和 `targets/global.toml`）。首次使用请选择已克隆的资源库根目录，应用会记住这个位置，下次直接打开。在「本机设置」里可以随时切换资源库。使用 Git 同步时需要本机安装 Git 并配置好远端凭证。
 
@@ -57,12 +57,13 @@ Windows 应启用开发者模式，或使用有创建符号链接权限的账户
 开发机安装 Git、Node.js 22.12+（带 npm）及当前稳定版 Rust。按 [Tauri 2 环境要求](https://v2.tauri.app/start/prerequisites/) 准备 macOS 命令行开发工具、Windows C++ Build Tools 或 Linux 系统依赖。
 
 ```sh
-npm ci                     # 安装前端与 Tauri CLI 依赖
-npm run tauri dev          # 启动开发窗口
-npm run tauri build        # 构建当前平台的原生安装包
+npm ci                             # 安装前端与 Tauri CLI 依赖
+npm run tauri dev                  # 启动开发窗口
+npm run tauri build                # 构建当前平台的原生安装包（macOS 含 .dmg）
+./scripts/build-install-macos.sh   # macOS 本机一键构建并原子覆盖安装到 /Applications
 ```
 
-发布包位于 `src-tauri/target/release/bundle/` 下的 `macos/`、`nsis/` 或 `deb/`。
+发布包位于 `src-tauri/target/release/bundle/` 下的 `dmg/`、`nsis/`、`deb/` 或 `rpm/`。
 
 ### 测试与检查
 
