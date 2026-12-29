@@ -14,6 +14,9 @@ flowchart TB
         api --> app["资源管理与链接计划"]
         cli["Python CLI"] --> app
         api --> git["Git 同步"]
+        api --> sources["上游检查与差异预览"]
+        sources -->|查询和下载| upstream["公开 GitHub 仓库 / SkillHub 包"]
+        sources -->|确认后写入| files
         git <-->|检查、快进拉取、发布| main
         git <--> files["本机克隆 · library / targets"]
         app <--> files
@@ -30,6 +33,7 @@ flowchart TB
 | 浏览器 | `frontend/src/` | 资源卡片和列表、批量分配、项目绑定、计划确认、同步、历史和本机设置 |
 | 应用服务 | `backend/hub/api.py`、`core.py` | 验证请求、串行处理本机变更、组合文件和数据库状态 |
 | 资源库 | `catalog.py` | 解析 YAML 和 TOML、导入完整资源、编辑、移到回收目录、输出 SQLite 快照 |
+| 上游更新 | `source_routes.py`、`upstream.py`、`upstream_fetch.py` | 来源关联、远端版本查询、归档校验、分组预览、批量写入与备份 |
 | 配置 | `config.py` | 校验项目 ID、工具清单、本机绝对路径和保留文件名 |
 | 链接 | `links.py` | 生成计划、版本校验、创建或移除链接、接管、失败恢复、回滚 |
 | 同步 | `git_sync.py` | 本地状态、手动 fetch、快进拉取、限定资源范围的 Git 发布 |
@@ -40,7 +44,11 @@ flowchart TB
 
 ```text
 library/
+  github/<owner>/<repo>/<channel>/<原始相对目录>/SKILL.md
+  skillhub/<包名>/<channel>/<原始相对目录>/SKILL.md
   skill/
+    remotion-render/
+      meta.toml               # 已关联的 Skill，文件保存在上游分组下
     ui-review/
       meta.toml
       ui-review/
@@ -59,6 +67,8 @@ targets/
   device.toml
   state.sqlite
   backups/
+  upstream-preview/
+  upstream-backups/
   trash/
 ```
 
@@ -68,6 +78,28 @@ targets/
 # library/skill/ui-review/meta.toml
 category = "前端"
 tags = ["界面", "审查"]
+summary = "检查界面的布局、交互与可访问性"
+```
+
+资源 ID 与磁盘位置分开。已关联的资源在 `library/skill/<slug>/` 下仅保留元数据，正文保存在原仓库对应的相对路径下。上游根目录本身就是 Skill 时，`path` 为空。SkillHub 的命名空间作为包名的一部分保留，例如 `library/skillhub/@namespace/slug/default/`。本地资源沿用原布局。
+
+```toml
+# library/skill/remotion-render/meta.toml
+category = "视频"
+tags = ["Remotion", "渲染", "导出"]
+summary = "渲染并导出 Remotion 视频"
+origin = "Codex 全局"
+origin_tags = ["全局", ".agents/skills"]
+
+[upstream]
+provider = "github"
+repo = "remotion-dev/skills"
+channel = "default"
+path = "skills/remotion-render"
+ref = ""          # 跟踪默认分支
+revision = ""     # 未知的原始提交留空
+modified = false
+digest = ""       # 由程序记录文件清单和内容指纹，缺失时保护本地差异
 ```
 
 ```toml
@@ -97,6 +129,15 @@ claude = "/home/example/.claude"
 
 同一项目可在另一台设备绑定到不同路径。Windows 也可在 TOML 内用单引号书写含反斜线的路径。通过界面配置时由服务端负责转义。
 
+## 上游来源和更新
+
+按平台、仓库或包、组别识别一个更新组。组内使用相同的跟踪分支或版本，具体提交号或发布版本按 Skill 记录，允许只更新组内一部分。同一仓库的默认版和项目定制版可以独立更新。注册目录不允许重叠，且需要兼容 Windows 的文件名和大小写限制。
+
+- `POST /api/upstreams/bind` 关联尚未登记的本地 Skill。校验目标路径和资源版本，已建立受管链接的资源不能直接移动。
+- `POST /api/upstreams/check` 查询 GitHub 提交或 SkillHub 版本。`POST /api/upstreams/preview` 将指定版本下载到 `.local/upstream-preview/<token>/`，比对相对路径和文件内容。设置 `registered_only` 仅比对本组已登记的位置。未设置时还会发现新增 Skill。关闭弹窗时调用 `DELETE /api/upstreams/preview/{token}` 清理预览。
+- `POST /api/upstreams/apply` 校验一小时内的预览、勾选项、元数据和两侧文件指纹。新建或替换都使用已预览的文件。批处理前准备全部候选内容，原文件和元数据移至 `.local/upstream-backups/<token>/<slug>/`，任一项失败时按逆序恢复本批已操作的内容。回退失败则保留备份和暂存目录供手工检查。此流程不修改分配、安装目录或链接记录。
+- `PATCH /api/assets/{kind}/{slug}` 只更新用途、标签和摘要，要求携带上次读取的 `updated_at`。直接编辑 Skill 正文会标记本地定制，预览也会通过内容指纹识别外部修改。
+
 ## 分发与撤销
 
 程序读取本机的实际目录和 `state.sqlite` 中的安装记录，按工具、作用域、资源 ID 和目标路径比较。路径解析规则见 [链接位置](../README.md#链接位置)。
@@ -120,7 +161,9 @@ claude = "/home/example/.claude"
 
 日常读取以库内真实文件和 TOML 为准，绝对项目路径、链接记录和备份只留在本机。Git 默认不合并二进制数据库内部记录，因此只让 GitHub Actions 写入共享 SQLite 快照。[Git 二进制合并行为](https://git-scm.com/docs/gitattributes#_performing_a_three_way_merge)
 
-共享快照由 `.github/workflows/catalog.yml` 生成。它记录来源提交、格式版本、资源、分类、项目和分配关系，使用相对资源路径，不包含本机安装记录。生成后关闭文件，以只读方式检查完整性和来源提交，再将只含该文件的 Git tree 快进发布至 `catalog`。本机分发无需下载快照或等待 CI。
+`.gitattributes` 对 `library/**` 禁用文本换行转换，保留原始文件字节。这样即使两台设备的 Git 换行设置不同，内容指纹仍然一致，预览时不会把换行差异误判为本地定制。
+
+共享快照由 `.github/workflows/catalog.yml` 生成。格式版本 2 记录来源提交、资源、用途摘要、分类、标签、导入来源、上游坐标、项目和分配关系，使用相对资源路径，不包含本机安装记录。生成后关闭文件，以只读方式检查完整性和来源提交，再将只含该文件的 Git tree 快进发布至 `catalog`。本机分发无需下载快照或等待 CI。
 
 `.github/workflows/check.yml` 在 Ubuntu、macOS 和 Windows 上分别运行后端测试及前端构建。操作系统校验关注跨平台命名、中文和空格路径、符号链接权限、目录与文件链接、接管和恢复。工具是否实际加载资源仍取决于客户端版本和项目设置。
 
