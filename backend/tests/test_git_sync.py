@@ -1,0 +1,240 @@
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from hub import git_sync
+
+
+def git(directory: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", *args],
+        cwd=directory,
+        text=True,
+        capture_output=True,
+        check=True,
+    ).stdout.strip()
+
+
+def identity(directory: Path) -> None:
+    git(directory, "config", "user.name", "Test User")
+    git(directory, "config", "user.email", "test@example.invalid")
+
+
+def write(directory: Path, path: str, content: str = "example\n") -> Path:
+    dest = directory / path
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(content, encoding="utf-8")
+    return dest
+
+
+@pytest.fixture(autouse=True)
+def isolated_config(monkeypatch):
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_TERMINAL_PROMPT", "0")
+
+
+@pytest.fixture
+def clones(tmp_path):
+    origin = tmp_path / "origin.git"
+    origin.mkdir()
+    git(origin, "init", "--bare", "-b", "main")
+    first = tmp_path / "first"
+    git(tmp_path, "clone", str(origin), str(first))
+    identity(first)
+    write(first, "README.md", "# LocalSkillHub\n")
+    git(first, "add", "README.md")
+    git(first, "commit", "-m", "Application bootstrap")
+    git(first, "push", "-u", "origin", "main")
+    second = tmp_path / "second"
+    git(tmp_path, "clone", str(origin), str(second))
+    identity(second)
+    return first, second, origin
+
+
+def test_publish_then_fetch_and_fast_forward(clones):
+    first, second, origin = clones
+    asset = "library/skill/ui/ui/SKILL.md"
+    target = "targets/global.toml"
+    write(first, asset, "# UI\n")
+    write(first, target, 'assets = ["skill/ui"]\n')
+    initial = git_sync.status(first)
+    assert initial["can_push"] and not initial["can_pull"]
+    assert initial["branch"] == "main"
+    assert initial["other_changes"] == 0
+    assert {row["path"] for row in initial["changes"]} == {asset, target}
+
+    published = git_sync.publish(first, "Add UI skill")
+    assert not published["changes"] and published["ahead"] == 0
+    assert published["upstream"] == "origin/main"
+    assert git(first, "rev-parse", "HEAD") == git(origin, "rev-parse", "main")
+    assert git(second, "rev-parse", "HEAD") != git(first, "rev-parse", "HEAD")
+    # Status is offline and reflects the last fetched remote state.
+    assert git_sync.status(second)["behind"] == 0
+    refreshed = git_sync.fetch(second)
+    assert refreshed["behind"] == 1 and refreshed["can_pull"]
+    pulled = git_sync.pull(second)
+    assert pulled["behind"] == 0
+    assert (second / asset).read_text(encoding="utf-8") == "# UI\n"
+
+    (first / target).unlink()
+    git_sync.publish(first, "Remove obsolete target")
+    git_sync.pull(second)
+    assert not (second / target).exists()
+
+
+def test_nonmanaged_changes_and_commits_are_protected(clones):
+    first, _, origin = clones
+    remote_before = git(origin, "rev-parse", "main")
+    write(first, "library/skill/x/SKILL.md")
+    write(first, "README.md", "local code edit\n")
+    git(first, "add", "README.md")
+    state = git_sync.status(first)
+    assert state["other_changes"] == 1
+    assert not state["can_push"]
+    with pytest.raises(ValueError, match="资源库之外"):
+        git_sync.publish(first, "Do not include README")
+    assert git(first, "diff", "--cached", "--name-only") == "README.md"
+    assert git(origin, "rev-parse", "main") == remote_before
+    git(first, "commit", "-m", "Unpublished program code")
+    assert not git_sync.status(first)["can_push"]
+    with pytest.raises(ValueError, match="待推送提交包含"):
+        git_sync.publish(first, "Do not push code history")
+    assert git(origin, "rev-parse", "main") == remote_before
+
+
+def test_rename_across_scope_is_protected(clones):
+    first, _, _ = clones
+    write(first, "targets/global.toml")
+    git_sync.publish(first, "Create target")
+    git(first, "mv", "targets/global.toml", "global.toml")
+    state = git_sync.status(first)
+    assert state["other_changes"] == 1
+    assert not state["can_push"]
+    with pytest.raises(ValueError, match="资源库之外"):
+        git_sync.publish(first, "Move outside scope")
+
+
+def test_pull_dirty_and_publish_diverged(clones):
+    first, second, origin = clones
+    write(first, "targets/a.toml")
+    git_sync.publish(first, "Device A")
+    write(second, "targets/b.toml")
+    with pytest.raises(ValueError, match="未提交"):
+        git_sync.pull(second)
+    with pytest.raises(ValueError, match="远端包含新提交"):
+        git_sync.publish(second, "Device B")
+    assert git(second, "diff", "--cached", "--name-only") == ""
+    git(second, "add", "targets/b.toml")
+    git(second, "commit", "-m", "Device B offline")
+    state = git_sync.status(second)
+    assert state["ahead"] == 1 and state["behind"] == 1
+    with pytest.raises(ValueError, match="merge 失败"):
+        git_sync.pull(second)
+    with pytest.raises(ValueError, match="远端包含新提交"):
+        git_sync.publish(second, "Do not overwrite A")
+    assert git(origin, "rev-parse", "main") == git(first, "rev-parse", "HEAD")
+
+
+def test_unpublished_commit_can_retry_after_push_failure(clones, monkeypatch):
+    first, second, origin = clones
+    remote_before = git(origin, "rev-parse", "main")
+    write(first, "targets/b.toml")
+    execute = git_sync._git
+
+    def fail_push(root, *args, **kwargs):
+        if args[0] == "push":
+            raise ValueError("Git push 失败：连接中断")
+        return execute(root, *args, **kwargs)
+
+    monkeypatch.setattr(git_sync, "_git", fail_push)
+    with pytest.raises(ValueError, match="连接中断"):
+        git_sync.publish(first, "Queued change")
+    local_after = git(first, "rev-parse", "HEAD")
+    assert local_after != remote_before
+    assert git(origin, "rev-parse", "main") == remote_before
+    state = git_sync.status(first)
+    assert not state["changes"] and state["can_push"] and state["ahead"] == 1
+    monkeypatch.setattr(git_sync, "_git", execute)
+    git_sync.publish(first, "Retry")
+    assert git(origin, "rev-parse", "main") == local_after
+    git_sync.pull(second)
+    assert (second / "targets/b.toml").is_file()
+
+
+@pytest.mark.parametrize(
+    "path,content",
+    [
+        ("library/skill/a/.env.local", "TOKEN=test\n"),
+        ("library/subagent/a/a.toml", 'token = "ghp_' + "A" * 36 + '"\n'),
+        ("library/skill/a/key.txt", "-----BEGIN PRIVATE KEY-----\n" + "A" * 64 + "\n"),
+    ],
+)
+def test_sensitive_content_is_rejected(clones, path, content):
+    first, _, origin = clones
+    before = git(origin, "rev-parse", "main")
+    write(first, path, content)
+    with pytest.raises(ValueError, match="凭证或私钥") as caught:
+        git_sync.publish(first, "Credential candidate")
+    assert content.strip() not in str(caught.value)
+    assert git(origin, "rev-parse", "main") == before
+    assert git(first, "rev-parse", "HEAD") == before
+
+
+def test_secret_in_unpushed_history_remains_protected(clones):
+    first, _, origin = clones
+    before = git(origin, "rev-parse", "main")
+    path = write(first, "targets/.env", "TOKEN=secret\n")
+    git(first, "add", "targets/.env")
+    git(first, "commit", "-m", "Accidental secret")
+    path.unlink()
+    git(first, "add", "-u", "targets")
+    git(first, "commit", "-m", "Delete secret")
+    with pytest.raises(ValueError, match="凭证或私钥"):
+        git_sync.publish(first, "Do not publish secret history")
+    assert git(origin, "rev-parse", "main") == before
+
+
+def test_symlink_is_rejected(clones):
+    first, _, origin = clones
+    before = git(origin, "rev-parse", "main")
+    destination = first / "library/skill/external"
+    destination.parent.mkdir(parents=True)
+    try:
+        destination.symlink_to(first / "README.md")
+    except OSError:
+        pytest.skip("Operating system has not enabled symlink creation")
+    with pytest.raises(ValueError, match="软链接"):
+        git_sync.publish(first, "Invalid link")
+    assert git(origin, "rev-parse", "main") == before
+
+
+def test_new_data_only_repo_without_upstream(tmp_path):
+    origin = tmp_path / "origin.git"
+    origin.mkdir()
+    git(origin, "init", "--bare", "-b", "main")
+    first = tmp_path / "first"
+    first.mkdir()
+    git(first, "init", "-b", "main")
+    identity(first)
+    git(first, "remote", "add", "origin", str(origin))
+    write(first, "targets/global.toml")
+    assert git_sync.status(first)["can_push"]
+    result = git_sync.publish(first, "Initial resources")
+    assert result["upstream"] == "origin/main"
+    assert git(origin, "rev-parse", "main") == git(first, "rev-parse", "HEAD")
+
+
+def test_status_without_repository_or_remote_and_diagnostic_redaction(tmp_path):
+    assert not git_sync.status(tmp_path)["can_push"]
+    git(tmp_path, "init", "-b", "main")
+    assert not git_sync.status(tmp_path)["can_push"]
+    git(tmp_path, "remote", "add", "origin", "https://user:secret@example.invalid/repo?token=private")
+    state = git_sync.status(tmp_path)
+    assert state["remote"] == "https://example.invalid/repo"
+    diagnostic = git_sync._diagnostic(
+        b"Could not access https://user:secret@example.invalid/repo?token=private"
+    )
+    assert "secret" not in diagnostic and "private" not in diagnostic
