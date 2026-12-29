@@ -1,6 +1,0 @@
-category = "测试"
-tags = [
-    "质量检查",
-]
-summary = "验收页面、键盘操作和错误恢复行为"
-imported_scope = "Stellar-Enclosure"

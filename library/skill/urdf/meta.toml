@@ -1,6 +1,0 @@
-category = "机器人"
-tags = [
-    "仿真",
-]
-summary = "生成和校验机器人连杆、关节与碰撞模型"
-imported_scope = "Codex 全局"

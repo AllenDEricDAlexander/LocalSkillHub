@@ -1,6 +1,0 @@
-category = "研发工具"
-tags = [
-    "开发流程",
-]
-summary = "将任务清单转换为 GitHub Issues"
-imported_scope = "chatbot"

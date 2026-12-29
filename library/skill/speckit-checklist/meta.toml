@@ -1,6 +1,0 @@
-category = "研发工具"
-tags = [
-    "开发流程",
-]
-summary = "按功能需求生成检查清单"
-imported_scope = "chatbot"

@@ -1,4 +1,0 @@
-interface:
-  display_name: "Stellar Enclosure Coding Execute Plan"
-  short_description: "Execute Plans autonomously with verified Step commits"
-  default_prompt: "Use $stellar-enclosure-coding-execute-plan to choose and verify an authorized solution autonomously, record intent-preserving revisions, commit each completed Step, and ask only if no qualified path remains and my answer can unblock it."

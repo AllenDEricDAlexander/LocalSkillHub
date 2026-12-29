@@ -1,6 +1,0 @@
-category = "工程制造"
-tags = [
-    "三维建模",
-]
-summary = "用 build123d 创建并校验参数化零件和装配体"
-imported_scope = "Codex 全局"

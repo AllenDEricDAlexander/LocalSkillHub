@@ -1,6 +1,0 @@
-category = "工程制造"
-tags = [
-    "CAD",
-]
-summary = "检查 DXF 和 STEP 文件是否符合零件加工要求"
-imported_scope = "Codex 全局"

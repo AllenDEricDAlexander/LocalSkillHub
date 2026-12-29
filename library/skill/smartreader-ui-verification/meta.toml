@@ -1,6 +1,0 @@
-category = "测试"
-tags = [
-    "质量检查",
-]
-summary = "组合类型检查、组件单测、三主题与键盘无障碍检查及 Tauri 桌面端分层验收"
-imported_scope = "SmartReader"

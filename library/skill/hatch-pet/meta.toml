@@ -1,6 +1,0 @@
-category = "动效"
-tags = [
-    "交互动效",
-]
-summary = "制作、校验和打包可在 Codex 中使用的动态宠物"
-imported_scope = "Codex 全局"

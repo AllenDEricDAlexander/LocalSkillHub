@@ -3,7 +3,7 @@ tags = [
     "开发流程",
 ]
 summary = "按任务查找并选择 Superpowers 技能"
-imported_scope = "Claude Code 全局"
+imported_scope = ""
 
 [upstream]
 provider = "github"
@@ -11,6 +11,6 @@ repo = "obra/superpowers"
 channel = "default"
 ref = ""
 path = "skills/using-superpowers"
-revision = "bb92a77741419a4ab5f06e711a283343f1ada0c3"
+revision = "522986dabe61efd8bee711a6ffe30df679cf6195"
 modified = false
-digest = "76deb030fa31680725889dbf1c9fb2ce4488ee138dbc2a164189a31a6463419e"
+digest = "b4e5cbb46f6ed0db3a4d6150306a2614dca96ca11d79246e6a3b765ec64f9fa0"
