@@ -19,10 +19,11 @@ from datetime import UTC, datetime
 from functools import wraps
 from pathlib import Path
 
+import tomli_w
 import yaml
 
 KINDS = {"skill", "subagent"}
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 _RESERVED_NAMES = {
     "CON",
     "PRN",
@@ -115,22 +116,145 @@ def _asset_key(asset_id: str) -> tuple[str, str]:
     return _kind(kind), _slug(slug)
 
 
+def _check_tags(tags: list[str]) -> list[str]:
+    if not isinstance(tags, list) or any(not isinstance(tag, str) or not tag.strip() for tag in tags):
+        raise ValueError("请检查标签中是否存在空值")
+    return list(dict.fromkeys(tag.strip() for tag in tags))
+
+
 def _check_meta(category: str, tags: list[str]) -> tuple[str, list[str]]:
     if not isinstance(category, str) or not category.strip():
         raise ValueError("分类不能为空")
-    if not isinstance(tags, list) or any(not isinstance(tag, str) or not tag.strip() for tag in tags):
-        raise ValueError("请检查标签中是否存在空值")
-    return category.strip(), list(dict.fromkeys(tag.strip() for tag in tags))
+    return category.strip(), _check_tags(tags)
 
 
-def _meta_bytes(category: str, tags: list[str]) -> bytes:
+def _optional_text(value: str, field: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"{field}必须为字符串")  # noqa: TRY004 - invalid file metadata
+    return value.strip()
+
+
+def _upstream_parts(upstream: dict) -> tuple[str, ...]:
+    if not isinstance(upstream, dict):
+        raise ValueError("upstream 必须为键值表")  # noqa: TRY004 - invalid file metadata
+    provider = upstream.get("provider")
+    if not isinstance(provider, str) or provider not in ("github", "skillhub"):
+        raise ValueError("不支持的上游来源类型")
+    repo = upstream.get("repo")
+    if not isinstance(repo, str) or not repo:
+        raise ValueError("上游仓库不能为空")
+    repo_parts = repo.split("/")
+    if provider == "github":
+        if len(repo_parts) != 2:
+            raise ValueError("GitHub 仓库应为 owner/repo")
+        for part in repo_parts:
+            _portable_name(part)
+    elif len(repo_parts) == 1:
+        _portable_name(repo_parts[0])
+    elif len(repo_parts) == 2 and repo_parts[0].startswith("@"):
+        _portable_name(repo_parts[0][1:])
+        _portable_name(repo_parts[1])
+    else:
+        raise ValueError("SkillHub 仓库应为 slug 或 @org/slug")
+    channel = _slug(upstream.get("channel", "default"))
+    path = upstream.get("path", "")
+    if not isinstance(path, str):
+        raise ValueError("上游相对路径必须为字符串")  # noqa: TRY004 - invalid file metadata
+    parts = path.split("/") if path else []
+    if any(
+        part in ("", ".", "..")
+        or part.endswith((".", " "))
+        or part.split(".")[0].upper() in _RESERVED_NAMES
+        or any(ord(char) < 32 or char in '<>:"\\|?*' for char in part)
+        for part in parts
+    ):
+        raise ValueError("上游相对路径包含不安全的目录名")
+    all_parts = [*repo_parts, channel, *parts]
+    if any(_blocked(Path(part)) or _ignored(Path(part)) for part in all_parts):
+        raise ValueError("上游相对路径包含保留目录")
+    return ("library", provider, *all_parts)
+
+
+def _read_upstream(value: dict, kind: str) -> dict | None:
+    if "upstream" not in value:
+        return None
+    if kind != "skill":
+        raise ValueError("上游仓库仅支持 Skill")
+    upstream = value["upstream"]
+    _upstream_parts(upstream)
+    result = {
+        "provider": upstream["provider"],
+        "repo": upstream["repo"],
+        "channel": upstream.get("channel", "default"),
+        "path": upstream.get("path", ""),
+    }
+    for key in ("revision", "ref", "digest"):
+        result[key] = _optional_text(upstream.get(key, ""), key)
+    modified = upstream.get("modified", False)
+    if not isinstance(modified, bool):
+        raise ValueError("upstream.modified 必须为布尔值")  # noqa: TRY004 - invalid file metadata
+    result["modified"] = modified
+    return result
+
+
+def _asset_metadata(value: dict, kind: str) -> dict:
+    category, tags = _check_meta(value.get("category"), value.get("tags", []))
+    origin = _optional_text(value.get("origin", ""), "来源")
+    origin_tags = _check_tags(value.get("origin_tags", []))
+    summary = _optional_text(value.get("summary", ""), "用途")
+    # Older imported Codex subagents used category and tags for provenance.
+    # Present their normalized metadata without rewriting any files on read.
+    if (
+        kind == "subagent"
+        and "origin" not in value
+        and "origin_tags" not in value
+        and category == "Codex 全局"
+        and tags == ["全局", ".codex/agents"]
+    ):
+        origin, origin_tags = category, tags
+        category, tags = "未分类", []
+    return {
+        "category": category,
+        "tags": tags,
+        "origin": origin,
+        "origin_tags": origin_tags,
+        "summary": summary,
+        "upstream": _read_upstream(value, kind),
+    }
+
+
+def _meta_bytes(category: str, tags: list[str], summary: str | None = None) -> bytes:
     category, tags = _check_meta(category, tags)
-    text = (
-        f"category = {json.dumps(category, ensure_ascii=False)}\n"
-        f"tags = {json.dumps(tags, ensure_ascii=False)}\n"
-    )
-    tomllib.loads(text)
-    return text.encode("utf-8")
+    value = {"category": category, "tags": tags}
+    if summary is not None:
+        value["summary"] = _optional_text(summary, "用途")
+    return tomli_w.dumps(value).encode("utf-8")
+
+
+def _updated_meta(
+    path: Path,
+    kind: str,
+    category: str,
+    tags: list[str],
+    summary: str | None,
+    *,
+    mark_modified: bool = False,
+) -> bytes | None:
+    value = tomllib.loads(path.read_text(encoding="utf-8"))
+    existing = _asset_metadata(value, kind)
+    category, tags = _check_meta(category, tags)
+    updated = {**value, "category": category, "tags": tags}
+    if existing["origin"]:
+        updated.setdefault("origin", existing["origin"])
+    if existing["origin_tags"]:
+        updated.setdefault("origin_tags", existing["origin_tags"])
+    if summary is not None:
+        updated["summary"] = _optional_text(summary, "用途")
+    if mark_modified and existing["upstream"] is not None:
+        updated["upstream"] = {**value["upstream"], "modified": True}
+    if updated == value:
+        return None
+    return tomli_w.dumps(updated).encode("utf-8")
 
 
 def _check_stat(path: Path) -> os.stat_result:
@@ -171,6 +295,51 @@ def _repo_path(root: Path, *parts: str) -> Path:
         raise ValueError("资源路径超出仓库")
     _assert_real_path(path, missing_ok=True)
     return path
+
+
+@_user_errors
+def upstream_path(root: Path, upstream: dict) -> Path:
+    """Resolve a portable upstream payload coordinate under the repository."""
+    path = _repo_path(_root(root), *_upstream_parts(upstream))
+    if path.exists():
+        _require_directory(path)
+    return path
+
+
+def _path_identity(path: Path) -> tuple[str, ...]:
+    return tuple(unicodedata.normalize("NFC", part).casefold() for part in path.parts)
+
+
+def _upstream_conflicts(root: Path) -> dict[str, list[str]]:
+    """Find overlapping registered payloads even when other metadata is invalid."""
+    base = _repo_path(root, "library", "skill")
+    if not base.exists():
+        return {}
+    claims = {}
+    for item in base.iterdir():
+        if item.name.startswith("."):
+            continue
+        try:
+            slug = _slug(item.name)
+            meta = _repo_path(root, "library", "skill", slug, "meta.toml")
+            _require_file(meta)
+            value = tomllib.loads(meta.read_text(encoding="utf-8"))
+            if "upstream" in value:
+                claims[slug] = _path_identity(upstream_path(root, value["upstream"]))
+        except (ValueError, OSError, UnicodeError):
+            # Malformed entries are reported by inventory. Valid coordinates
+            # still reserve their paths even if their metadata fields differ.
+            continue
+    conflicts = {}
+    for slug, path in claims.items():
+        overlaps = [
+            other
+            for other, candidate in claims.items()
+            if slug != other and (path[: len(candidate)] == candidate or candidate[: len(path)] == path)
+        ]
+        if overlaps:
+            conflicts[slug] = sorted(overlaps)
+    return conflicts
 
 
 def _require_directory(path: Path) -> None:
@@ -265,6 +434,7 @@ def _entry(
     slug: str,
     *,
     check_slug: bool = True,
+    upstream_conflicts: dict[str, list[str]] | None = None,
 ) -> tuple[dict, str, list[str], Path]:
     asset_dir = _repo_path(root, "library", kind, slug)
     if check_slug and not asset_dir.exists():
@@ -279,11 +449,21 @@ def _entry(
     meta_file = asset_dir / "meta.toml"
     _require_file(meta_file)
     value = tomllib.loads(meta_file.read_text(encoding="utf-8"))
-    category, tags = _check_meta(value.get("category"), value.get("tags", []))
+    metadata = _asset_metadata(value, kind)
     children = [path for path in asset_dir.iterdir() if path != meta_file and not _ignored(path)]
-    if len(children) != 1:
-        raise ValueError("资源目录应只含 meta.toml 与一个资源文件或目录")
-    payload = children[0]
+    upstream = metadata["upstream"]
+    if upstream is not None:
+        if children:
+            raise ValueError("上游资源元数据目录应只含 meta.toml")
+        conflicts = _upstream_conflicts(root) if upstream_conflicts is None else upstream_conflicts
+        if slug in conflicts:
+            others = "、".join(f"skill/{other}" for other in conflicts[slug])
+            raise ValueError(f"上游资源路径与其他资源重叠：{others}")
+        payload = upstream_path(root, upstream)
+    else:
+        if len(children) != 1:
+            raise ValueError("资源目录应只含 meta.toml 与一个资源文件或目录")
+        payload = children[0]
     if kind == "skill":
         files, _ = _walk_payload(payload)
         entry = payload / "SKILL.md"
@@ -297,7 +477,7 @@ def _entry(
     content = entry.read_bytes().decode("utf-8")
     name, description = _parse_content(kind, content)
     expected = name if kind == "skill" else f"{name}.toml"
-    if payload.name != expected:
+    if upstream is None and payload.name != expected:
         raise ValueError(f"资源目录或文件名应与声明匹配，预期名称为 {expected!r}")
     modified = max(path.stat().st_mtime for path in [meta_file, *files])
     row = {
@@ -306,8 +486,7 @@ def _entry(
         "slug": slug,
         "name": name,
         "description": description,
-        "category": category,
-        "tags": tags,
+        **metadata,
         "source": payload.relative_to(root).as_posix(),
         "updated_at": datetime.fromtimestamp(modified, UTC).isoformat(),
         "files": len(files),
@@ -327,6 +506,7 @@ def inventory(root: Path) -> tuple[list[dict], list[str]]:
                 continue
             _require_directory(base)
             paths = sorted(path for path in base.iterdir() if not path.name.startswith("."))
+            conflicts = _upstream_conflicts(root) if kind == "skill" else {}
         except (ValueError, OSError) as exc:
             issues.append(f"{kind}: {exc}")
             continue
@@ -336,7 +516,7 @@ def inventory(root: Path) -> tuple[list[dict], list[str]]:
                 slug = _slug(path.name)
                 if names[slug.casefold()] > 1:
                     raise ValueError("资源 ID 存在大小写冲突")
-                row, _, _, _ = _entry(root, kind, slug, check_slug=False)
+                row, _, _, _ = _entry(root, kind, slug, check_slug=False, upstream_conflicts=conflicts)
                 assets.append(row)
             except (ValueError, OSError, yaml.YAMLError, UnicodeError) as exc:
                 issues.append(f"{kind}/{path.name}: {exc}")
@@ -360,7 +540,7 @@ def _new_asset_dir(root: Path, kind: str, slug: str) -> tuple[Path, Path]:
     return destination, staging
 
 
-def _atomic_write(path: Path, content: bytes) -> None:
+def _atomic_write(path: Path, content: bytes, *, newer_than: str | None = None) -> None:
     fd, temporary = tempfile.mkstemp(prefix=".write-", dir=path.parent)
     temp = Path(temporary)
     try:
@@ -370,6 +550,13 @@ def _atomic_write(path: Path, content: bytes) -> None:
             os.fsync(stream.fileno())
         if path.exists():
             shutil.copymode(path, temp)
+        # The asset timestamp includes all payload files. A future-dated
+        # imported file or coarse filesystem clock must not mask a new edit.
+        if newer_than is not None:
+            previous = datetime.fromisoformat(newer_than)
+            temp_stat = temp.stat()
+            if datetime.fromtimestamp(temp_stat.st_mtime, UTC) <= previous:
+                os.utime(temp, (temp_stat.st_atime, previous.timestamp() + 2))
         os.replace(temp, path)
     finally:
         temp.unlink(missing_ok=True)
@@ -384,13 +571,15 @@ def save(
     category: str,
     tags: list[str],
     create: bool,
+    *,
+    summary: str | None = None,
 ) -> dict:
     root = _root(root)
     kind, slug = _kind(kind), _slug(slug)
     name, _ = _parse_content(kind, content)
-    meta = _meta_bytes(category, tags)
     payload_data = content.encode("utf-8")
     if create:
+        meta = _meta_bytes(category, tags, summary)
         destination, staging = _new_asset_dir(root, kind, slug)
         try:
             if kind == "skill":
@@ -407,17 +596,45 @@ def save(
             if staging.exists():
                 shutil.rmtree(staging)
     else:
-        old, _, _, entry = _entry(root, kind, slug)
+        old, old_content, _, entry = _entry(root, kind, slug)
         if name != old["name"]:
             raise ValueError("修改 name 会导致已分配的链接失效，请创建新资源")
         meta_path = _repo_path(root, "library", kind, slug, "meta.toml")
-        previous = entry.read_bytes()
-        _atomic_write(entry, payload_data)
+        # Browser textareas normalize line endings, including on an unchanged
+        # CRLF file. Avoid replacing its inode or original bytes in that case.
+        original_text = old_content.replace("\r\n", "\n").replace("\r", "\n")
+        changed_content = content.replace("\r\n", "\n").replace("\r", "\n") != original_text
+        meta = _updated_meta(meta_path, kind, category, tags, summary, mark_modified=changed_content)
+        if changed_content:
+            _atomic_write(entry, payload_data, newer_than=old["updated_at"])
         try:
-            _atomic_write(meta_path, meta)
+            if meta is not None:
+                _atomic_write(meta_path, meta, newer_than=old["updated_at"])
         except OSError:
-            _atomic_write(entry, previous)
+            if changed_content:
+                _atomic_write(entry, old_content.encode("utf-8"))
             raise
+    return _entry(root, kind, slug)[0]
+
+
+@_user_errors
+def update_metadata(
+    root: Path,
+    asset_id: str,
+    category: str,
+    tags: list[str],
+    summary: str,
+    updated_at: str,
+) -> dict:
+    root = _root(root)
+    kind, slug = _asset_key(asset_id)
+    old, _, _, _ = _entry(root, kind, slug)
+    if old["updated_at"] != updated_at:
+        raise ValueError("资源已变更，请重新打开后编辑")
+    path = _repo_path(root, "library", kind, slug, "meta.toml")
+    meta = _updated_meta(path, kind, category, tags, summary)
+    if meta is not None:
+        _atomic_write(path, meta, newer_than=updated_at)
     return _entry(root, kind, slug)[0]
 
 
@@ -425,11 +642,30 @@ def save(
 def remove(root: Path, asset_id: str) -> None:
     root = _root(root)
     kind, slug = _asset_key(asset_id)
-    _entry(root, kind, slug)
+    row, _, _, _ = _entry(root, kind, slug)
     source = _repo_path(root, "library", kind, slug)
     trash = _repo_path(root, ".local", "trash")
     trash.mkdir(parents=True, exist_ok=True)
-    source.rename(trash / f"{kind}-{slug}-{uuid.uuid4().hex}")
+    backup = trash / f"{kind}-{slug}-{uuid.uuid4().hex}"
+    if row["upstream"] is None:
+        source.rename(backup)
+        return
+    payload = upstream_path(root, row["upstream"])
+    backup.mkdir()
+    moved_payload = backup / "payload"
+    try:
+        moved_payload = payload.rename(moved_payload)
+        try:
+            source.rename(backup / "metadata")
+        except OSError:
+            try:
+                moved_payload.rename(payload)
+            except OSError as exc:
+                raise ValueError(f"无法恢复上游资源，备份仍保存在 {backup}") from exc
+            raise
+    finally:
+        if not any(backup.iterdir()):
+            backup.rmdir()
 
 
 def _absolute_path(path: Path) -> Path:
@@ -519,11 +755,13 @@ def import_asset(
     slug: str,
     category: str,
     tags: list[str],
+    *,
+    summary: str | None = None,
 ) -> dict:
     root = _root(root)
     kind, slug = _kind(kind), _slug(slug)
     path = _external_path(path)
-    meta = _meta_bytes(category, tags)
+    meta = _meta_bytes(category, tags, summary)
     row = _scan_one(path, kind)
     if row["error"]:
         raise ValueError(row["error"])
@@ -587,7 +825,9 @@ def export_snapshot(root: Path, targets: list[dict], destination: Path, commit: 
                     id TEXT PRIMARY KEY, kind TEXT NOT NULL, slug TEXT NOT NULL,
                     name TEXT NOT NULL, description TEXT NOT NULL,
                     category TEXT NOT NULL REFERENCES categories(name),
-                    tags TEXT NOT NULL, source TEXT NOT NULL, updated_at TEXT NOT NULL,
+                    tags TEXT NOT NULL, origin TEXT NOT NULL, origin_tags TEXT NOT NULL,
+                    summary TEXT NOT NULL, upstream TEXT NOT NULL,
+                    source TEXT NOT NULL, updated_at TEXT NOT NULL,
                     files INTEGER NOT NULL
                 );
                 CREATE TABLE targets (id TEXT PRIMARY KEY, name TEXT NOT NULL);
@@ -611,8 +851,17 @@ def export_snapshot(root: Path, targets: list[dict], destination: Path, commit: 
             )
             db.executemany(
                 "INSERT INTO assets VALUES (:id, :kind, :slug, :name, :description, "
-                ":category, :tags, :source, :updated_at, :files)",
-                [{**asset, "tags": json.dumps(asset["tags"], ensure_ascii=False)} for asset in assets],
+                ":category, :tags, :origin, :origin_tags, :summary, :upstream, "
+                ":source, :updated_at, :files)",
+                [
+                    {
+                        **asset,
+                        "tags": json.dumps(asset["tags"], ensure_ascii=False),
+                        "origin_tags": json.dumps(asset["origin_tags"], ensure_ascii=False),
+                        "upstream": json.dumps(asset["upstream"], ensure_ascii=False),
+                    }
+                    for asset in assets
+                ],
             )
             for target in targets:
                 db.execute("INSERT INTO targets VALUES (?, ?)", (target["id"], target["name"]))
