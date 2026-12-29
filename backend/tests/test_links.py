@@ -1,4 +1,5 @@
 import errno
+import json
 import os
 import shutil
 import sqlite3
@@ -128,6 +129,32 @@ def test_project_paths_and_explicit_selection(hub):
     assert [row["action"] for row in rows].count("remove") == 2
     targets[1]["path"] = "relative/project"
     assert [row["action"] for row in _plan(hub)].count("conflict") == 2
+
+
+def test_restore_checks_historical_link_identity_and_uses_managed_spelling(hub):
+    db, root, targets, assets, homes = hub
+    _assign(hub)
+    assert _apply(hub)["applied"] == 1
+    targets[0]["assignments"]["codex"] = []
+    assert _apply(hub)["applied"] == 1
+    event_id = links.history(db)[0]["id"]
+    source = root / assets[0]["source"]
+    destination = homes["codex"] / "skills" / "example"
+
+    def stored_target(path):
+        with db:
+            db.execute(
+                "UPDATE events SET before_state = ? WHERE id = ?",
+                (json.dumps({"kind": "link", "source": str(path)}), event_id),
+            )
+
+    stored_target(root / "different")
+    with pytest.raises(ValueError, match="历史链接"):
+        links.rollback(*hub, event_id)
+    assert not destination.is_symlink()
+    stored_target(source.parent / "missing" / ".." / source.name)
+    assert links.rollback(*hub, event_id)["applied"] == 1
+    assert_link(destination, source)
 
 
 def test_unassigned_remove_and_rollback_preserves_source(hub):

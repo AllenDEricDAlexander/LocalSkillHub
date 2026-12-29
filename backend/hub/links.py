@@ -1099,6 +1099,14 @@ def rollback(
         before_state = json.loads(event["before_state"])
         after_state = json.loads(event["after_state"])
         record = before_record or after_record
+        if before_state["kind"] == "link":
+            # On Windows readlink can return a device-qualified path. Compare
+            # identities first, then validate and recreate the original managed
+            # path in the same namespace as the workspace root. Older events
+            # may already have persisted the device-qualified spelling.
+            if not before_record or not _same_path(before_state["source"], before_record["source"]):
+                raise ValueError("历史链接与原安装记录不一致，无法回滚")
+            before_state = _link_state(before_record)
         row = _row(record, "rollback", f"撤销链接操作 #{event_id}")
         restore_from = Path(event["backup_path"]) if before_state["kind"] in ("real", "alias") else None
         if restore_from is not None and not _inside(restore_from, root / ".local" / "backups"):

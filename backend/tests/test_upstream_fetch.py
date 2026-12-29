@@ -149,7 +149,13 @@ def test_source_validation_precedes_network(monkeypatch, provider, repo, ref):
     ],
 )
 def test_unsafe_archive_never_changes_destination(destination, monkeypatch, name):
+    # The Windows ZIP writer normalizes backslashes to slashes. Preserve the
+    # raw test name in both ZIP headers, as an external producer could do.
     archive = _archive({"repo/SKILL.md": b"valid", name: b"unsafe"})
+    if "\\" in name:
+        archive = archive.replace(name.replace("\\", "/").encode(), name.encode())
+    with zipfile.ZipFile(io.BytesIO(archive)) as source:
+        assert name in {entry.orig_filename for entry in source.infolist()}
     _fake_transport(monkeypatch, archive)
     with pytest.raises(ValueError):
         upstream_fetch.fetch("github", "user/repo", _SHA, destination)
