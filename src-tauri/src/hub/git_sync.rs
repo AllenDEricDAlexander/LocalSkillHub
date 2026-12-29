@@ -12,7 +12,6 @@ use url::Url;
 use super::catalog::is_symlink_meta;
 use super::config::write_toml_table;
 
-const MANAGED: &[&str] = &["library", "targets"];
 const DEVICES_PATH: &str = "targets/devices.toml";
 
 const CACHE_NAMES: &[&str] = &[
@@ -279,22 +278,19 @@ fn is_cache_path(path: &str) -> bool {
 }
 
 fn ignored_payloads(root: &Path) -> Result<Vec<String>, String> {
-    let out = run_git(
-        root,
-        &[
-            "ls-files",
-            "--others",
-            "--ignored",
-            "--exclude-standard",
-            "-z",
-            "--",
-            "library",
-            "targets",
-        ],
-        false,
-        false,
-        None,
-    )?;
+    let mut args = vec![
+        "ls-files",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "-z",
+        "--",
+        "library",
+    ];
+    if root.join("targets").exists() {
+        args.push("targets");
+    }
+    let out = run_git(root, &args, false, false, None)?;
     let mut list = Vec::new();
     for entry in out.stdout.split(|&b| b == 0) {
         if entry.is_empty() {
@@ -962,6 +958,5 @@ pub fn publish(root: &Path, message: &str) -> Result<serde_json::Value, String> 
             );
         }
     }
-    let _ = MANAGED;
     Ok(status(root))
 }

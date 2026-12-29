@@ -896,7 +896,7 @@ impl Config {
                     return Err(format!("同名项目已存在：{key}"));
                 }
             }
-            let data = read_toml_table(&path, false)?;
+            let data = read_toml_table(&path, key == "global")?;
             let name = if key == "global" {
                 "全局".to_string()
             } else {
@@ -1473,7 +1473,7 @@ impl Config {
             return Err("作用域不存在".into());
         }
         let items: HashMap<&str, &Asset> = assets.iter().map(|a| (a.id.as_str(), a)).collect();
-        let data = read_toml_table(&file, false)?;
+        let data = read_toml_table(&file, key == "global")?;
         let raw_existing_groups = if data.contains_key("group_assignments") {
             Some(parse_string_list_table(
                 data.get("group_assignments"),

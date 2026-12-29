@@ -6,14 +6,9 @@ fn setup_workspace() -> (tempfile::TempDir, Operations, PathBuf, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("带 空格的资源库");
     let home = tmp.path().join("home");
+    // A fresh workspace only requires `library/`; `targets/` is created on demand.
     fs::create_dir_all(root.join("library")).unwrap();
-    fs::create_dir_all(root.join("targets")).unwrap();
     fs::create_dir_all(&home).unwrap();
-    fs::write(
-        root.join("targets/global.toml"),
-        "[assignments]\ncodex = []\nclaude = []\n",
-    )
-    .unwrap();
     let ops = Operations::new(&root, Some(home.clone()));
     (tmp, ops, root, home)
 }

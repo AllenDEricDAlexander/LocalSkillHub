@@ -387,7 +387,10 @@ fn resolve_root(explicit: Option<&Path>, app_identifier: &str) -> Result<PathBuf
         env::current_exe().ok().and_then(|exe| {
             exe.ancestors()
                 .skip(1)
-                .find(|p| p.join("targets/global.toml").is_file())
+                .find(|p| {
+                    p.join("targets/global.toml").is_file()
+                        || p.join("src-tauri/Cargo.toml").is_file()
+                })
                 .map(Path::to_path_buf)
         })
     };
@@ -396,18 +399,28 @@ fn resolve_root(explicit: Option<&Path>, app_identifier: &str) -> Result<PathBuf
         return Err("请用 --root 指定资源库，或先在应用中选择资源库".into());
     };
     let root = dunce::canonicalize(&raw_root)
-        .map_err(|_| "请指定含真实 library 目录和 targets/global.toml 的资源库根目录".to_string())?;
+        .map_err(|_| "请指定含真实 library 目录的资源库根目录".to_string())?;
+    if root.parent().is_none() {
+        return Err("请指定含真实 library 目录的资源库根目录".into());
+    }
     let library = root.join("library");
     let targets = root.join("targets");
     let global_toml = targets.join("global.toml");
     let local = root.join(".local");
+    let exact_library = fs::read_dir(&root)
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| entry.file_name() == "library" && entry.path().is_dir());
     if [&library, &targets, &global_toml, &local]
         .iter()
         .any(|p| is_link(p))
-        || !library.is_dir()
-        || !global_toml.is_file()
+        || !exact_library
+        || (targets.exists() && !targets.is_dir())
+        || (global_toml.exists() && !global_toml.is_file())
     {
-        return Err("请指定含真实 library 目录和 targets/global.toml 的资源库根目录".into());
+        return Err("请指定含真实 library 目录的资源库根目录".into());
     }
     Ok(root)
 }

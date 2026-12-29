@@ -5,23 +5,39 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 const SELECT: &str =
-    "尚未选择资源库，请选择含有 library 和 targets/global.toml 的 LocalSkillHub 目录。";
+    "尚未选择资源库，请选择含有 library 目录的 LocalSkillHub 资源库根目录。";
+
+pub fn has_exact_dir(root: &Path, expected: &str) -> bool {
+    fs::read_dir(root)
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| entry.file_name() == expected && entry.path().is_dir())
+}
 
 pub fn validate(root: &Path) -> Result<PathBuf, String> {
     if !root.is_absolute() {
         return Err(SELECT.to_owned());
     }
     let root = dunce::canonicalize(root).map_err(|_| SELECT.to_owned())?;
+    if root.parent().is_none() {
+        return Err(SELECT.to_owned());
+    }
     let library = root.join("library");
     let targets = root.join("targets");
     let global = targets.join("global.toml");
-    if !library.is_dir() || !targets.is_dir() || !global.is_file() {
-        return Err(SELECT.to_owned());
-    }
-    for path in [library, targets, global, root.join(".local")] {
+    let local = root.join(".local");
+    for path in [&library, &targets, &global, &local] {
         if path.is_symlink() {
             return Err("资源库的管理目录和全局清单不能是符号链接".into());
         }
+    }
+    if !has_exact_dir(&root, "library")
+        || (targets.exists() && !targets.is_dir())
+        || (global.exists() && !global.is_file())
+    {
+        return Err(SELECT.to_owned());
     }
     Ok(root)
 }
@@ -61,7 +77,17 @@ impl Workspace {
             // scan the user's home, sibling projects or a caller-provided CWD.
             std::env::current_exe()
                 .ok()
-                .and_then(|exe| exe.ancestors().skip(1).find_map(|p| validate(p).ok()))
+                .and_then(|exe| {
+                    exe.ancestors().skip(1).find_map(|p| {
+                        if p.join("targets/global.toml").is_file()
+                            || p.join("src-tauri/Cargo.toml").is_file()
+                        {
+                            validate(p).ok()
+                        } else {
+                            None
+                        }
+                    })
+                })
                 .ok_or_else(|| SELECT.to_owned())
         };
         Self {
@@ -114,26 +140,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn remembers_valid_folders_and_rejects_unrelated_locations() {
+    fn remembers_valid_folders_without_requiring_precreated_targets_and_rejects_invalid_locations() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("技能 库");
+        let upper_case = temp.path().join("FakeHome");
         let preferences = temp.path().join("config/last.json");
         fs::create_dir_all(root.join("library/skill")).unwrap();
-        fs::create_dir_all(root.join("targets")).unwrap();
-        fs::write(root.join("targets/global.toml"), "[assignments]\n").unwrap();
+        fs::create_dir_all(upper_case.join("Library")).unwrap();
+
         let mut session = Workspace::load(preferences.clone(), Some(root.clone()));
         assert!(session.choose(temp.path()).is_err());
+        assert!(session.choose(&upper_case).is_err());
         let canonical = session.choose(&root).unwrap();
         assert_eq!(
             session.folder(Path::new("library/skill")).unwrap(),
             canonical.join("library/skill")
         );
-        assert!(session.folder(Path::new("targets/global.toml")).is_err());
         assert!(session.folder(temp.path()).is_err());
         assert!(session.folder(Path::new("..")).is_err());
         let stored = Workspace::load(preferences.clone(), None);
         assert_eq!(stored.root.unwrap(), canonical);
-        fs::remove_file(root.join("targets/global.toml")).unwrap();
+
+        fs::remove_dir_all(root.join("library")).unwrap();
         assert!(Workspace::load(preferences, None).root.is_err());
     }
 }
