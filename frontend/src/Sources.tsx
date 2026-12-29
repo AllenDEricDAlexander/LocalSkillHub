@@ -10,7 +10,7 @@ import {
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react'
-import { api, errorText, type Asset, type Provider, type Upstream } from './api'
+import { hub, errorText, openSource, type Asset, type Provider, type Upstream } from './api'
 import { Alert, DialogButtons, Empty, Modal, SearchBox, useTask } from './ui'
 import { useHub } from './state'
 
@@ -113,12 +113,12 @@ function Compare({ preview, onClose }: { preview: Preview; onClose: () => void }
   const pickedAll = !!safe.length && safe.every((a) => checked.includes(a.key))
   function close() {
     if (busy) return
-    void api('/upstreams/preview/' + preview.token, 'DELETE').catch(() => {})
+    void hub('upstream_discard', { token: preview.token }).catch(() => {})
     onClose()
   }
   function apply() {
     void run(async () => {
-      const result = await api<{ applied: number; backup: string }>('/upstreams/apply', 'POST', {
+      const result = await hub<{ applied: number; backup: string }>('upstream_apply', {
         token: preview.token,
         keys: checked,
         allow_modified: modified && approve,
@@ -274,7 +274,7 @@ function SourceForm({
           void run(async () => {
             const source = parseCoordinate(provider, repo, ref, channel)
             if (asset) {
-              await api('/upstreams/bind', 'POST', {
+              await hub('upstream_bind', {
                 ...source,
                 asset_id: asset.id,
                 updated_at: asset.updated_at,
@@ -282,7 +282,7 @@ function SourceForm({
               })
               onClose()
               await refresh('已关联上游，保留本地内容')
-            } else onPreview(await api<Preview>('/upstreams/preview', 'POST', source))
+            } else onPreview(await hub<Preview>('upstream_preview', source))
           })
         }}
       >
@@ -389,6 +389,7 @@ export function Sources() {
   const [checks, setChecks] = useState<Record<string, Check>>({})
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [checking, setChecking] = useState(false)
+  const external = useTask()
   const search = filter.trim().toLowerCase()
   const repositories = byRepo(groups)
   const shown = repositories.filter((r) =>
@@ -407,7 +408,7 @@ export function Sources() {
     setChecks((c) => ({ ...c, [releaseKey(group.source)]: { busy: true } }))
     let result: Check
     try {
-      result = await api<Check>('/upstreams/check', 'POST', group.source)
+      result = await hub<Check>('upstream_check', group.source)
     } catch (e) {
       result = { error: errorText(e) }
     }
@@ -432,7 +433,7 @@ export function Sources() {
     setPending(group.id)
     setErrors((err) => ({ ...err, [group.id]: '' }))
     try {
-      const next = await api<Preview>('/upstreams/preview', 'POST', {
+      const next = await hub<Preview>('upstream_preview', {
         ...group.source,
         registered_only: only,
       })
@@ -467,6 +468,7 @@ export function Sources() {
           </button>
         </div>
       </div>
+      <Alert>{external.error}</Alert>
       <div className="catalog-switch">
         <div className="type-tabs">
           <button
@@ -519,10 +521,16 @@ export function Sources() {
                 <div className="group-name">
                   {github ? <FolderGit2 /> : <Box />}
                   <div>
-                    <a href={addr} target="_blank" rel="noreferrer">
+                    <button
+                      className="source-link"
+                      type="button"
+                      title={'在浏览器中打开 ' + source.repo}
+                      disabled={external.busy}
+                      onClick={() => external.run(() => openSource(addr))}
+                    >
                       <strong>{source.repo}</strong>
                       <ExternalLink />
-                    </a>
+                    </button>
                     <small>
                       {platforms[source.provider]} · {channels.length} 组 · {count} 个 Skill
                     </small>

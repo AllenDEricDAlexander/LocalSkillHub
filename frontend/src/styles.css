@@ -64,6 +64,7 @@
   box-sizing: border-box;
 }
 body {
+  margin: 0;
   background: var(--bg);
   color: var(--ink);
   line-height: 1.55;
@@ -306,6 +307,29 @@ label:has(> input[type='checkbox']) {
   align-items: center;
   gap: 9px;
   cursor: pointer;
+}
+.path-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  width: 100%;
+}
+.path-field-control {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+  flex-wrap: wrap;
+}
+.path-field-control input {
+  flex: 1 1 180px;
+}
+.path-field-control button {
+  flex-shrink: 0;
+}
+.path-field .alert,
+.workspace-picker .alert {
+  margin-top: 3px;
 }
 summary {
   font-size: 13px;
@@ -603,6 +627,45 @@ main {
   padding: 34px clamp(26px, 3.2vw, 54px) 54px;
   max-width: 1250px;
   margin: auto;
+}
+.workspace-start {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 32px;
+}
+.workspace-start .panel {
+  width: min(100%, 460px);
+  gap: 16px;
+  margin: 0;
+  padding: 32px;
+}
+.setup-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 9px;
+  font-size: 17px;
+}
+.setup-brand img {
+  width: 34px;
+  height: 34px;
+}
+.workspace-start .loading {
+  padding: 21px 0;
+  width: 100%;
+}
+.workspace-picker {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+.workspace-actions {
+  margin-top: 12px;
+}
+.recovery-link {
+  margin-inline-start: 12px;
 }
 .page-heading {
   display: flex;
@@ -1181,6 +1244,15 @@ button.project-row:hover:not(:disabled) {
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+.path-container {
+  min-width: 0;
+  max-width: 100%;
+}
+.path-error {
+  display: block;
+  color: var(--red);
+  overflow-wrap: anywhere;
 }
 .path code {
   white-space: normal;

@@ -21,8 +21,8 @@ import {
 } from 'lucide-react'
 import '@fontsource-variable/inter'
 import '@fontsource/jetbrains-mono/latin-400.css'
-import { api, actionable, errorText, type GitInfo, type Workspace } from './api'
-import { Alert, Loading } from './ui'
+import { hub, actionable, errorText, type GitInfo, type Workspace } from './api'
+import { Alert, Loading, WorkspaceChooser } from './ui'
 import { HubContext, type Page } from './state'
 import { Library } from './Library'
 import { Sources } from './Sources'
@@ -70,7 +70,7 @@ function App() {
   async function refresh(msg?: string) {
     const id = ++request.current
     setBusy(true)
-    const gitRequest = api<GitInfo>('/git')
+    const gitRequest = hub<GitInfo>('git_status')
       .then((info) => {
         if (id === request.current) {
           setGit(info)
@@ -84,14 +84,14 @@ function App() {
         }
       })
     try {
-      const response = await api<Workspace>('/workspace')
+      const response = await hub<Workspace>('workspace')
       if (id === request.current) {
         setData(response)
         setError('')
         if (msg) notify(msg)
       }
     } catch (err) {
-      setError(errorText(err))
+      if (id === request.current) setError(errorText(err))
     }
     await gitRequest
     if (id === request.current) setBusy(false)
@@ -113,6 +113,30 @@ function App() {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
     localStorage.setItem('lsh-theme', dark ? 'dark' : 'light')
   }, [dark])
+  useEffect(() => {
+    function shortcuts(event: KeyboardEvent) {
+      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.repeat) return
+      const modal = document.querySelector('dialog[open]')
+      switch (event.key.toLowerCase()) {
+        case 'r':
+          event.preventDefault()
+          // Refreshing underneath a form could invalidate its pending edits.
+          if (!busy && !modal) void refresh()
+          break
+        case 'f': {
+          event.preventDefault()
+          const search = (modal || document.querySelector('main'))?.querySelector<HTMLInputElement>(
+            'input[type="search"]:not([disabled])',
+          )
+          search?.focus()
+          search?.select()
+          break
+        }
+      }
+    }
+    window.addEventListener('keydown', shortcuts)
+    return () => window.removeEventListener('keydown', shortcuts)
+  }, [busy, refresh])
   function nav(key: Page) {
     const { title, icon: Icon } = navigation[key]
     const count = key === 'plan' ? data?.plan.filter(actionable).length : 0
@@ -131,7 +155,36 @@ function App() {
       </a>
     )
   }
-  const targetName = page === 'projects' && data?.targets.find((t) => t.id === target)?.name
+  if (!data) {
+    const needsWorkspace = error.includes('尚未选择资源库')
+    return (
+      <main className="workspace-start">
+        <section className="panel">
+          <div className="setup-brand">
+            <img src="/mark.svg" alt="" />
+            <strong>LocalSkillHub</strong>
+          </div>
+          {error ? (
+            <>
+              <h1>打开资源库</h1>
+              <p>选择已克隆的 LocalSkillHub 仓库目录。目录中应包含 library 和 targets/global.toml。</p>
+              {!needsWorkspace && <Alert>{error}</Alert>}
+              <WorkspaceChooser disabled={busy} />
+              {!needsWorkspace && (
+                <button className="link" disabled={busy} onClick={() => refresh()}>
+                  <RefreshCw />
+                  重新加载
+                </button>
+              )}
+            </>
+          ) : (
+            <Loading />
+          )}
+        </section>
+      </main>
+    )
+  }
+  const targetName = page === 'projects' && data.targets.find((t) => t.id === target)?.name
   return (
     <div className={'shell' + (small ? ' compact' : '') + (mobile ? ' mobile-open' : '')}>
       {mobile && <button aria-label="关闭侧栏" className="scrim" onClick={() => setMobile(false)} />}
@@ -156,11 +209,11 @@ function App() {
           <div className="device">
             <div className="device-icon">
               <Monitor />
-              <i className={data && !error ? 'online' : ''} />
+              <i className={!error ? 'online' : ''} />
             </div>
             <div>
-              <strong>{data?.platform || '本机'}</strong>
-              <span>{error ? '服务连接异常' : data ? '本地服务在线' : '连接中…'}</span>
+              <strong>{data.platform}</strong>
+              <span>{error ? '资源库读取失败' : busy ? '正在同步状态…' : '本机资源库'}</span>
             </div>
           </div>
         </div>
@@ -200,7 +253,7 @@ function App() {
             <span className="divider" />
             <button
               aria-label="刷新工作区"
-              title="刷新工作区"
+              title={'刷新工作区 (' + (data.platform === 'macOS' ? '⌘R' : 'Ctrl+R') + ')'}
               className="icon-btn"
               disabled={busy}
               onClick={() => refresh('已刷新工作区')}
@@ -221,32 +274,32 @@ function App() {
           {error && (
             <Alert>
               {error}{' '}
-              <button className="link" onClick={() => refresh()}>
+              <button className="link" disabled={busy} onClick={() => refresh()}>
                 重新加载
+              </button>
+              <button className="link recovery-link" onClick={() => go('settings')}>
+                资源库设置
               </button>
             </Alert>
           )}
-          {!data && !error && <Loading />}
-          {data && (
-            <HubContext.Provider value={{ data, git, gitError, go, target, refresh, notify }}>
-              {data.issues.length > 0 && (
-                <details className="issues">
-                  <summary>{data.issues.length} 项资源未通过校验</summary>
-                  {data.issues.map((issue, i) => (
-                    <p key={i}>{issue}</p>
-                  ))}
-                </details>
-              )}
-              {page === 'library' && <Library />}
-              {page === 'global' && <Assignments project={data.targets[0]} />}
-              {page === 'projects' && <Projects key={target} />}
-              {page === 'plan' && <Plan key={data.revision} />}
-              {page === 'sources' && <Sources />}
-              {page === 'git' && <GitPage />}
-              {page === 'history' && <HistoryPage />}
-              {page === 'settings' && <Settings key={JSON.stringify(data.homes)} />}
-            </HubContext.Provider>
-          )}
+          <HubContext.Provider value={{ data, git, gitError, go, target, refresh, notify }}>
+            {data.issues.length > 0 && (
+              <details className="issues">
+                <summary>{data.issues.length} 项资源未通过校验</summary>
+                {data.issues.map((issue, i) => (
+                  <p key={i}>{issue}</p>
+                ))}
+              </details>
+            )}
+            {page === 'library' && <Library />}
+            {page === 'global' && <Assignments project={data.targets[0]} />}
+            {page === 'projects' && <Projects key={target} />}
+            {page === 'plan' && <Plan key={data.revision} />}
+            {page === 'sources' && <Sources />}
+            {page === 'git' && <GitPage />}
+            {page === 'history' && <HistoryPage />}
+            {page === 'settings' && <Settings key={JSON.stringify(data.homes)} />}
+          </HubContext.Provider>
         </main>
       </div>
       {toast && (

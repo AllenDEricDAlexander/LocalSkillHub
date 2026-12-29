@@ -1,6 +1,18 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { AlertCircle, Bot, Check, ChevronDown, Copy, FileCode2, LoaderCircle, Search, X } from 'lucide-react'
-import { errorText, type Kind } from './api'
+import {
+  AlertCircle,
+  Bot,
+  Check,
+  ChevronDown,
+  Copy,
+  FileCode2,
+  FileText,
+  FolderOpen,
+  LoaderCircle,
+  Search,
+  X,
+} from 'lucide-react'
+import { copyText, errorText, pickPath, selectWorkspace, showFolder, type Kind } from './api'
 
 export function ResourceIcon({ kind }: { kind: Kind }) {
   return <span className={'resource-icon ' + kind}>{kind === 'skill' ? <FileCode2 /> : <Bot />}</span>
@@ -16,7 +28,7 @@ export function Alert({ children }: { children: ReactNode }) {
 }
 export function Loading() {
   return (
-    <div className="loading">
+    <div className="loading" role="status">
       <LoaderCircle className="spin" size={21} /> 载入中
     </div>
   )
@@ -41,30 +53,145 @@ export function Empty({
     </div>
   )
 }
-export function CopyPath({ text }: { text: string }) {
+export function CopyPath({ text, directory }: { text: string; directory?: string }) {
   const [done, setDone] = useState(false)
+  const { busy, error, run } = useTask()
   return (
-    <div className="path">
-      <code dir="ltr" title={text}>
-        {text}
-      </code>
-      <button
-        className="icon-btn small"
-        title={done ? '已复制' : '复制路径'}
-        aria-label="复制路径"
-        type="button"
-        onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(text)
-            setDone(true)
-            setTimeout(() => setDone(false), 1600)
-          } catch {
-            window.prompt('请复制路径', text)
+    <div className="path-container">
+      <div className="path">
+        <code dir="ltr" title={text}>
+          {text}
+        </code>
+        <button
+          className="icon-btn small"
+          title={done ? '已复制' : '复制路径'}
+          aria-label={done ? '已复制路径' : '复制路径'}
+          type="button"
+          disabled={busy}
+          onClick={() =>
+            run(async () => {
+              await copyText(text)
+              setDone(true)
+              window.setTimeout(() => setDone(false), 1600)
+            })
           }
-        }}
+        >
+          {done ? <Check /> : <Copy />}
+        </button>
+        {directory && (
+          <button
+            className="icon-btn small"
+            type="button"
+            aria-label="在文件管理器中打开目录"
+            title="在文件管理器中打开目录"
+            disabled={busy}
+            onClick={() => run(() => showFolder(directory))}
+          >
+            <FolderOpen />
+          </button>
+        )}
+      </div>
+      {error && (
+        <small className="path-error" role="alert">
+          {error}
+        </small>
+      )}
+    </div>
+  )
+}
+
+export function PathField({
+  label,
+  value,
+  onChange,
+  placeholder,
+  required,
+  disabled,
+  autoFocus,
+  allowToml = false,
+  hint,
+}: {
+  label: string
+  value: string
+  onChange: (s: string) => void
+  placeholder?: string
+  required?: boolean
+  disabled?: boolean
+  autoFocus?: boolean
+  allowToml?: boolean
+  hint?: string
+}) {
+  const id = useId()
+  const { run, error, busy } = useTask()
+  function choose(kind: 'folder' | 'toml') {
+    void run(async () => {
+      const path = await pickPath(kind)
+      if (path !== null) onChange(path)
+    })
+  }
+  return (
+    <div className="path-field">
+      <label htmlFor={id}>{label}</label>
+      <div className="path-field-control">
+        <input
+          id={id}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={placeholder}
+          required={required}
+          disabled={disabled || busy}
+          autoFocus={autoFocus}
+          spellCheck={false}
+          autoComplete="off"
+          aria-describedby={hint ? id + '-hint' : undefined}
+        />
+        <button
+          type="button"
+          disabled={disabled || busy}
+          onClick={() => choose('folder')}
+          aria-label={label + ' · 选择目录'}
+        >
+          <FolderOpen />
+          选择目录
+        </button>
+        {allowToml && (
+          <button
+            type="button"
+            disabled={disabled || busy}
+            onClick={() => choose('toml')}
+            aria-label={label + ' · 选择 TOML 文件'}
+          >
+            <FileText />
+            选择 TOML
+          </button>
+        )}
+      </div>
+      {hint && <small id={id + '-hint'}>{hint}</small>}
+      <Alert>{error}</Alert>
+    </div>
+  )
+}
+
+export function WorkspaceChooser({
+  switching = false,
+  disabled = false,
+}: {
+  switching?: boolean
+  disabled?: boolean
+}) {
+  const { run, busy, error } = useTask()
+  return (
+    <div className="workspace-picker">
+      <button
+        type="button"
+        className={switching ? undefined : 'primary'}
+        disabled={disabled || busy}
+        onClick={() => run(selectWorkspace)}
       >
-        {done ? <Check /> : <Copy />}
+        {busy ? <LoaderCircle className="spin" /> : <FolderOpen />}
+        {switching ? '切换资源库' : '选择资源库目录'}
       </button>
+      <Alert>{error}</Alert>
     </div>
   )
 }
@@ -181,8 +308,10 @@ export function Select({
 export function useTask() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const pending = useRef(false)
   async function run(task: () => Promise<unknown>) {
-    if (busy) return
+    if (pending.current) return
+    pending.current = true
     setError('')
     setBusy(true)
     try {
@@ -190,6 +319,7 @@ export function useTask() {
     } catch (err) {
       setError(errorText(err))
     } finally {
+      pending.current = false
       setBusy(false)
     }
   }

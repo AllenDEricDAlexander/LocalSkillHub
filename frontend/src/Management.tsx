@@ -13,7 +13,7 @@ import {
   Save,
 } from 'lucide-react'
 import {
-  api,
+  hub,
   actionable,
   actionLabels,
   errorText,
@@ -25,7 +25,18 @@ import {
   type LinkRow,
 } from './api'
 import { useHub } from './state'
-import { Alert, CopyPath, DialogButtons, Empty, Loading, Modal, Select, useTask } from './ui'
+import {
+  Alert,
+  CopyPath,
+  DialogButtons,
+  Empty,
+  Loading,
+  Modal,
+  PathField,
+  Select,
+  WorkspaceChooser,
+  useTask,
+} from './ui'
 
 const label = (key: string) => (key === 'rollback' ? '回滚' : actionLabels[key as LinkRow['action']] || key)
 export function Plan() {
@@ -152,7 +163,7 @@ export function Plan() {
             onSubmit={(e) => {
               e.preventDefault()
               void run(async () => {
-                const response = await api<ActionResult>('/apply', 'POST', {
+                const response = await hub<ActionResult>('apply', {
                   revision: data.revision,
                   keys: chosen.map((r) => r.key),
                 })
@@ -227,7 +238,7 @@ export function HistoryPage() {
   const [events, setEvents] = useState<HistoryRow[]>()
   const [selected, setSelected] = useState<HistoryRow>()
   useEffect(() => {
-    api<HistoryRow[]>('/history')
+    hub<HistoryRow[]>('history')
       .then(setEvents)
       .catch((e) => setError(errorText(e)))
   }, [data])
@@ -287,7 +298,7 @@ export function HistoryPage() {
             onSubmit={(e) => {
               e.preventDefault()
               void run(async () => {
-                const response = await api<ActionResult>('/rollback/' + selected.id, 'POST')
+                const response = await hub<ActionResult>('rollback', { event_id: selected.id })
                 if (response.errors.length) throw new Error(response.errors.join('\n'))
                 setSelected(undefined)
                 await refresh('已回滚链接操作')
@@ -329,7 +340,7 @@ export function GitPage() {
           disabled={busy || !git.remote}
           onClick={() =>
             run(async () => {
-              await api('/git/fetch', 'POST')
+              await hub('git_fetch')
               await refresh('远端状态已更新')
             })
           }
@@ -399,7 +410,8 @@ export function GitPage() {
               e.preventDefault()
               void run(async () => {
                 try {
-                  await api('/git/' + mode, 'POST', mode === 'publish' ? { message } : undefined)
+                  if (mode === 'publish') await hub('git_publish', { message })
+                  else await hub('git_pull')
                 } catch (err) {
                   await refresh()
                   throw err
@@ -458,23 +470,22 @@ export function Settings() {
         onSubmit={(e) => {
           e.preventDefault()
           void run(async () => {
-            await api('/settings', 'PUT', homes)
+            await hub('settings', homes)
             await refresh('本机配置已保存，请检查链接计划')
           })
         }}
       >
         <h2>全局配置目录</h2>
         {tools.map((tool) => (
-          <label key={tool}>
-            {toolNames[tool]}
-            <input
-              required
-              spellCheck={false}
-              value={homes[tool]}
-              onChange={(e) => setHomes({ ...homes, [tool]: e.target.value })}
-            />
-            <small>Skill → skills/{tool === 'codex' && '　·　Subagent → agents/'}</small>
-          </label>
+          <PathField
+            key={tool}
+            label={toolNames[tool]}
+            required
+            disabled={busy}
+            value={homes[tool]}
+            onChange={(path) => setHomes((current) => ({ ...current, [tool]: path }))}
+            hint={'Skill → skills/' + (tool === 'codex' ? '　·　Subagent → agents/' : '')}
+          />
         ))}
         <div className="buttons">
           <button className="primary" disabled={busy} type="submit">
@@ -491,7 +502,10 @@ export function Settings() {
         <h2>本机存储</h2>
         <div>
           <small>仓库根目录</small>
-          <CopyPath text={data.root} />
+          <CopyPath text={data.root} directory={data.root} />
+          <div className="workspace-actions">
+            <WorkspaceChooser switching disabled={busy} />
+          </div>
         </div>
         <div>
           <small>设备路径与安装记录</small>

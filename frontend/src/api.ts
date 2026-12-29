@@ -1,3 +1,5 @@
+import { invoke } from '@tauri-apps/api/core'
+
 export type Provider = 'github' | 'skillhub'
 export interface Upstream {
   provider: Provider
@@ -107,24 +109,63 @@ export function time(iso: string) {
   })
 }
 export function errorText(err: unknown) {
-  return err instanceof Error ? err.message : '操作失败，请重试'
+  if (typeof err === 'string' && err.trim()) return err
+  if (err instanceof Error && err.message) return err.message
+  return '操作失败，请重试'
 }
 
-let session: string
-export async function api<T>(path: string, method = 'GET', data?: unknown): Promise<T> {
-  const headers: Record<string, string> = {}
-  if (method !== 'GET') {
-    if (!session) session = (await api<{ token: string }>('/session')).token
-    headers['X-Hub-Token'] = session
-    headers['Content-Type'] = 'application/json'
-  }
-  const response = await fetch('/api' + path, { method, headers, body: JSON.stringify(data) })
-  if (response.status === 403) session = ''
-  const result = await response.json().catch(() => null)
-  if (!result) throw new Error('本机 API 未响应，请检查 FastAPI 是否正在运行。')
-  if (!response.ok) {
-    const detail = result.detail
-    throw new Error(Array.isArray(detail) ? detail.map((x) => x.msg).join(' · ') : detail || '请求失败')
-  }
-  return result
+type HubOperation =
+  | 'workspace'
+  | 'scan'
+  | 'import_asset'
+  | 'asset_detail'
+  | 'asset_save'
+  | 'asset_labels'
+  | 'asset_remove'
+  | 'project_create'
+  | 'project_edit'
+  | 'project_remove'
+  | 'assign'
+  | 'settings'
+  | 'apply'
+  | 'history'
+  | 'rollback'
+  | 'git_status'
+  | 'git_fetch'
+  | 'git_pull'
+  | 'git_publish'
+  | 'upstream_check'
+  | 'upstream_preview'
+  | 'upstream_apply'
+  | 'upstream_bind'
+  | 'upstream_discard'
+
+export function hub<T>(operation: HubOperation, data: Record<string, unknown> = {}): Promise<T> {
+  return invoke<T>('hub', { operation, data })
+}
+
+export function pickPath(kind: 'folder' | 'toml') {
+  return invoke<string | null>('pick_path', { kind })
+}
+
+export function showFolder(path: string) {
+  return invoke<void>('show_folder', { path })
+}
+
+export function openSource(url: string) {
+  return invoke<void>('open_source', { url })
+}
+
+export function copyText(text: string) {
+  return invoke<void>('copy_text', { text })
+}
+
+export async function selectWorkspace() {
+  const root = await invoke<string | null>('choose_workspace')
+  if (root === null) return
+  sessionStorage.removeItem('lsh-search')
+  // The worker now serves a different repository. Discard all former selections,
+  // in-flight React state and workspace-specific filters before rendering it.
+  window.history.replaceState(null, '', '#/library')
+  window.location.reload()
 }

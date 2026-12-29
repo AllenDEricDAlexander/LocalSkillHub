@@ -15,7 +15,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import {
-  api,
+  hub,
   errorText,
   kindNames,
   toolNames,
@@ -26,7 +26,7 @@ import {
   type Kind,
 } from './api'
 import { useHub } from './state'
-import { Alert, CopyPath, DialogButtons, Loading, Modal, ResourceIcon, useTask } from './ui'
+import { Alert, CopyPath, DialogButtons, Loading, Modal, PathField, ResourceIcon, useTask } from './ui'
 import { CatalogView, readFilters } from './CatalogView'
 import { AssignPicker } from './Assignments'
 
@@ -103,7 +103,7 @@ function Editor({ existing, initial, close }: { existing?: Detail; initial: Kind
         onSubmit={(e) => {
           e.preventDefault()
           void run(async () => {
-            await api('/assets', 'POST', {
+            await hub('asset_save', {
               kind,
               slug,
               category: category.trim() || '未分类',
@@ -184,7 +184,8 @@ function LabelEditor({ asset, close }: { asset: Asset; close: () => void }) {
         onSubmit={(event) => {
           event.preventDefault()
           void run(async () => {
-            await api('/assets/' + asset.id, 'PATCH', {
+            await hub('asset_labels', {
+              asset_id: asset.id,
               category: category.trim() || '未分类',
               tags: metadata(tags),
               summary: summary.trim(),
@@ -251,7 +252,7 @@ function AssetDetails({
   const [detail, setDetail] = useState<Detail>()
   const [confirm, setConfirm] = useState(false)
   useEffect(() => {
-    api<Detail>('/assets/' + asset.id)
+    hub<Detail>('asset_detail', { asset_id: asset.id })
       .then(setDetail)
       .catch((err) => setError(errorText(err)))
   }, [asset.id])
@@ -300,7 +301,12 @@ function AssetDetails({
           )}
           <div>
             <small>仓库路径</small>
-            <CopyPath text={asset.source} />
+            <CopyPath
+              text={asset.source}
+              directory={
+                asset.kind === 'skill' ? asset.source : asset.source.slice(0, asset.source.lastIndexOf('/'))
+              }
+            />
           </div>
         </div>
         <div className="chips">
@@ -339,7 +345,7 @@ function AssetDetails({
               disabled={busy}
               onClick={() =>
                 run(async () => {
-                  await api('/assets/' + asset.id, 'DELETE')
+                  await hub('asset_remove', { asset_id: asset.id })
                   await refresh('已移至本机回收目录')
                   close()
                 })
@@ -398,7 +404,7 @@ function ImportDialog({ close, initial }: { close: () => void; initial: Kind }) 
   function scan() {
     clear()
     return run(async () => {
-      const found = await api<Candidate[]>('/scan', 'POST', { path: folder, kind })
+      const found = await hub<Candidate[]>('scan', { path: folder, kind })
       setItems(found)
       if (found.length === 1 && !found[0].error) setSelected({ [found[0].path]: found[0].name })
     })
@@ -412,7 +418,7 @@ function ImportDialog({ close, initial }: { close: () => void; initial: Kind }) 
       for (const [path, slug] of Object.entries(selected)) {
         setProgress('正在导入 ' + ++i + ' / ' + amount)
         try {
-          await api('/import', 'POST', {
+          await hub('import_asset', {
             path,
             kind,
             slug,
@@ -458,21 +464,18 @@ function ImportDialog({ close, initial }: { close: () => void; initial: Kind }) 
               </button>
             ))}
           </div>
-          <label>
-            本机路径
-            <input
-              required
-              disabled={busy}
-              value={folder}
-              onChange={(e) => change(e.target.value)}
-              autoFocus
-              placeholder={
-                kind === 'skill'
-                  ? '输入 Skill 文件夹或其上级目录的绝对路径'
-                  : '输入 TOML 文件或其上级目录的绝对路径'
-              }
-            />
-          </label>
+          <PathField
+            label="本机路径"
+            required
+            disabled={busy}
+            value={folder}
+            onChange={change}
+            autoFocus
+            allowToml={kind === 'subagent'}
+            placeholder={
+              kind === 'skill' ? '选择 Skill 文件夹或其上级目录' : '选择 TOML 文件或其上级目录'
+            }
+          />
           <div className="shortcuts">
             <small>快捷填入</small>
             {tools

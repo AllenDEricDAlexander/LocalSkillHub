@@ -11,10 +11,10 @@ import {
   Save,
   Trash2,
 } from 'lucide-react'
-import { api, kindNames, toolNames, tools, type Assignment, type Project, type Tool } from './api'
+import { hub, kindNames, toolNames, tools, type Assignment, type Project, type Tool } from './api'
 import { textMatch, categories } from './catalog'
 import { useHub } from './state'
-import { Alert, DialogButtons, Empty, Modal, ResourceIcon, SearchBox, Select, useTask } from './ui'
+import { Alert, DialogButtons, Empty, Modal, PathField, ResourceIcon, SearchBox, Select, useTask } from './ui'
 
 function updated(value: Assignment, tool: Tool, ids: string[], selected: boolean): Assignment {
   return {
@@ -23,7 +23,7 @@ function updated(value: Assignment, tool: Tool, ids: string[], selected: boolean
   }
 }
 function save(project: Project, value: Assignment) {
-  return api('/targets/' + project.id, 'PUT', { ...value, previous: project.assignments })
+  return hub('assign', { key: project.id, ...value, previous: project.assignments })
 }
 function same(a: Assignment, b: Assignment) {
   return tools.every((t) => a[t].length === b[t].length && a[t].every((id) => b[t].includes(id)))
@@ -169,12 +169,12 @@ function ProjectForm({ existing, close }: { existing?: Project; close: () => voi
           e.preventDefault()
           void run(async () => {
             if (confirm) {
-              await api('/projects/' + id, 'DELETE')
+              await hub('project_remove', { key: id })
               await refresh('已移除项目配置')
               close()
               go('projects')
             } else {
-              await api('/projects', existing ? 'PUT' : 'POST', {
+              await hub(existing ? 'project_edit' : 'project_create', {
                 id,
                 name: name.trim() || id,
                 path: path.trim() || null,
@@ -215,19 +215,16 @@ function ProjectForm({ existing, close }: { existing?: Project; close: () => voi
                   />
                 </label>
               </div>
-              <label>
-                本机项目路径
-                <input
-                  value={path}
-                  onChange={(e) => setPath(e.target.value)}
-                  placeholder={
-                    data.platform === 'Windows' ? 'C:\\Projects\\my-project' : '~/Projects/my-project'
-                  }
-                />
-              </label>
-              <span className="form-hint">
-                路径只保存在本机。留空时可以编辑分配清单，绑定已有目录后再创建链接。
-              </span>
+              <PathField
+                label="本机项目路径"
+                value={path}
+                onChange={setPath}
+                disabled={busy}
+                placeholder={
+                  data.platform === 'Windows' ? 'C:\\Projects\\my-project' : '~/Projects/my-project'
+                }
+                hint="路径只保存在本机。留空时可以编辑分配清单，绑定已有目录后再创建链接。"
+              />
               {existing && (
                 <button className="danger-text link" type="button" onClick={() => setConfirm(true)}>
                   <Trash2 />
