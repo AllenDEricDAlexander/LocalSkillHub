@@ -1,29 +1,27 @@
 # LocalSkillHub
 
-用一个 Git 仓库管理个人的 Skill 和 Codex Subagent。在浏览器里选择资源、工具和作用域，确认计划后在本机创建符号链接。所有已分发的 Skill 都指向当前克隆里的源目录。
+LocalSkillHub 是一款 Tauri 2 桌面应用。它用 Git 仓库统一管理 Skill 和 Codex Subagent，用原生目录选择窗口绑定项目，用链接计划控制分发。日常使用只需打开应用，无需启动服务器或浏览器。
 
-## 启动
+## 打开应用
 
-本机需要 Git、uv、Python 3.11 或更高版本，以及带 npm 的 Node.js 22.12 或更高版本。在仓库根目录运行下列命令。
+| 系统 | 安装和启动 |
+| --- | --- |
+| macOS | 解压后把 `LocalSkillHub.app` 放入「应用程序」，双击启动。当前构建使用本地临时签名。 |
+| Windows | 运行 `*-setup.exe` 安装到当前用户，随后从开始菜单打开。需要 WebView2。 |
+| Linux | Debian 或 Ubuntu 安装对应架构的 `.deb` 后从应用菜单打开，包管理器会处理 WebKitGTK 等依赖。 |
 
-```sh
-# macOS / Linux
-python3 run.py
-```
+安装包包含界面和本地引擎，个人资源仍然位于仓库。首次使用请选择已克隆的仓库根目录，其中包含 `library/` 和 `targets/global.toml`。应用记住这个位置，下次直接打开。在「本机设置」里可以切换资源库。使用 Git 同步时需要本机安装 Git 并配置好远端凭证。
 
-```powershell
-# Windows
-py -3 run.py
-```
-
-首次启动会按锁文件安装依赖，后端默认使用 uv 管理的 Python 3.13。访问 [管理页面](http://127.0.0.1:5187/) 或 [FastAPI 接口文档](http://127.0.0.1:8731/docs)。按 Ctrl+C 可一起停止两个服务。停止服务后，已经创建的软链接仍可使用。
+- 在「资源库」按 `⌘F` 或 `Ctrl+F` 搜索。按 `⌘R` 或 `Ctrl+R` 刷新工作区。
+- 导入时用系统窗口选择目录或 Subagent TOML。资源详情中的文件夹按钮可直接定位到库内目录。
+- 打开、切换或退出应用均不会执行链接计划。已创建的链接在应用退出后仍可使用。
 
 Windows 应启用开发者模式，或使用有创建符号链接权限的账户。文件系统也需要支持符号链接。创建失败时程序会报告错误并尝试恢复该项原状，不会改成复制文件。参见 [Python 的 Windows 符号链接说明](https://docs.python.org/3/library/os.html#os.symlink)。
 
 ## 第一次使用
 
 1. 在「本机设置」确认 Codex 和 Claude Code 的配置根目录。默认读取 `CODEX_HOME` 和 `CLAUDE_CONFIG_DIR`，未设置时分别使用 `~/.codex` 和 `~/.claude`。
-2. 打开「资源库」，从模板新建，或填写本机目录并点击「扫描资源」。可导入一个含 `SKILL.md` 的目录、单个 Subagent TOML，也可选择上一级目录批量导入。原件保持不变。
+2. 打开「资源库」，从模板新建，或选择本机文件夹并点击「扫描资源」。可导入一个含 `SKILL.md` 的目录、单个 Subagent TOML，也可选择上一级目录批量导入。原件保持不变。
 3. 在「全局分配」勾选目标工具，或先到「项目管理」创建项目并绑定已存在的根目录。资源库也可批量选择资源，直接在同一个窗口里给多个项目分配。
 4. 选择「保存并预览」，检查「链接计划」中的目标位置、源路径和操作类型，勾选希望执行的项目，再确认应用。
 5. 在「操作记录」检查结果。可回滚的记录允许还原链接或取回接管前的原件。回滚仅影响本机，分配清单保持原样。
@@ -57,32 +55,37 @@ Skill 使用目录链接，Subagent 使用文件链接。Claude Code 的自定�
 
 ## GitHub 与换机
 
-- 建议使用私有仓库。首次发布程序代码需单独通过 Git 完成，例如在核对 `origin` 和提交内容后运行 `git push -u origin main`。管理页会拒绝夹带未发布的程序代码。
+- 建议使用私有仓库。首次发布程序代码需单独通过 Git 完成，例如在核对 `origin` 和提交内容后运行 `git push -u origin main`。桌面应用会拒绝夹带未发布的程序代码。
 - 「Git 同步」会显示待上传的 `library/`、`targets/` 文件。点击「检查远端」刷新分支状态，确认后可提交并推送共享资源。拉取只允许快进，若本地有未提交变更或分支分叉，请先在 Git 中处理。
-- 另一台设备克隆仓库后启动，给已存在的项目 ID 绑定本机目录，再应用链接计划。未绑定的项目不会自动创建。**无需迁移旧设备的 `.local/`。**
+- 另一台设备克隆仓库后，从应用中选择该目录，给已存在的项目 ID 绑定本机目录，再应用链接计划。未绑定的项目不会自动创建。**无需迁移旧设备的 `.local/`。**
 - 当源文件路径不变时，Git 拉取的内容会立即通过已创建的软链接生效。新增、取消分配或更换路径后，需要重新预览并应用链接计划。
 - GitHub Actions 会根据 `main` 生成只含共享数据的 `catalog.sqlite`，发布到独立的 `catalog` 分支。需要仓库允许 Actions 写入该分支。工作流未启用时，本机仍可从资源文件和 TOML 正常工作。
 - 删除未分配且未链接的资源会把本机文件移到 `.local/trash/`。发布前请检查凭证、隐私内容和第三方许可，程序只拦截常见风险文件及部分凭证格式。
 
+## 从源码构建
+
+开发机安装 Git、uv、Python 3.11+、Node.js 22.12+（带 npm）及当前稳定版 Rust。按 [Tauri 2 环境要求](https://v2.tauri.app/start/prerequisites/) 准备 macOS 命令行开发工具、Windows C++ Build Tools 或 Linux 系统依赖。进入本仓库根目录执行以下命令，Windows 下可以把 `python3` 换成 `py -3`。
+
+```sh
+python3 run.py             # 首次构建并打开当前仓库，之后复用已构建的程序
+python3 run.py --rebuild   # 更新源码后重新构建并启动
+python3 run.py --build     # 仅构建当前平台的安装包
+```
+
+脚本使用锁文件准备依赖，使用 uv 的 Python 3.13 和 PyInstaller 打包内置引擎，然后执行隔离自检、TypeScript 检查和 Tauri 发布构建。程序包位于 `frontend/src-tauri/target/release/bundle/` 下的 `macos/`、`nsis/` 或 `deb/`。更新安装包前请退出运行中的旧版本。CI 在三个系统上分别构建，安装包可在对应工作流运行的 Artifacts 中下载。
+
 ## 开发与验证
 
-前端和后端可分别启动。以下两组命令分别从仓库根目录开始。
+从仓库根目录开始。完整 Python 测试会在临时目录内验证创建与回滚链接。
 
 ```sh
-cd backend
-uv run --frozen pytest -q
-uv run --frozen ruff check hub tests
-uv run --frozen python -m uvicorn hub.api:app --host 127.0.0.1 --port 8731
+uv run --project backend --frozen pytest backend/tests
+uv run --project backend --frozen ruff check backend/hub backend/tests run.py
+python3 run.py --build
+cargo test --manifest-path frontend/src-tauri/Cargo.toml --release --locked --features tauri/custom-protocol
 ```
 
-```sh
-cd frontend
-npm ci
-npm run build
-npm run dev
-```
-
-后端目录下也可以使用 CLI。将示例参数替换成预览返回的版本号和操作键。可重复指定 `--key`。
+在 `backend/` 目录下也可以使用 CLI。将示例参数替换成预览返回的版本号和操作键。可重复指定 `--key`。
 
 ```sh
 uv run --frozen python -m hub plan
