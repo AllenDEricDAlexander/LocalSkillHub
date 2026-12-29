@@ -1,0 +1,16 @@
+category = "前端"
+tags = [
+    "表格",
+]
+summary = "表格模型、数据与列类型"
+imported_scope = "SmartReader"
+
+[upstream]
+provider = "github"
+repo = "TanStack/table"
+path = "packages/table-core/skills/core"
+channel = "smartreader"
+ref = ""
+revision = "1c9b27536fba1a39c809392a47a0554dbcabbf9e"
+modified = true
+digest = "08abdb6ba0d949d7254079bfa9af159f69b38f1511fa8717b55b25c5fa6c43d3"

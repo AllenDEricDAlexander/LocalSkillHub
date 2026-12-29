@@ -1,0 +1,6 @@
+category = "研发工具"
+tags = [
+    "开发流程",
+]
+summary = "识别并澄清规格中的歧义"
+imported_scope = "chatbot"

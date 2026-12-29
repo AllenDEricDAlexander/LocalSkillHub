@@ -1,0 +1,16 @@
+category = "设计"
+tags = [
+    "UI/UX",
+]
+summary = "审查及优化层级、密度、易用性和视觉细节"
+imported_scope = "SmartReader"
+
+[upstream]
+provider = "github"
+repo = "pbakaus/impeccable"
+path = ".agents/skills/impeccable"
+channel = "smartreader"
+ref = ""
+revision = "4216d6b1d942f86182a098b63badabaff4019138"
+modified = true
+digest = "f7b4ab91fca79f0de3d206947c8672410bd142ac03f769c7c42e43997a9022d7"

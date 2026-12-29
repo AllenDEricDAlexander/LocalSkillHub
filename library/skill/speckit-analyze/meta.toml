@@ -1,0 +1,6 @@
+category = "研发工具"
+tags = [
+    "开发流程",
+]
+summary = "核查规格、计划和任务清单的一致性"
+imported_scope = "chatbot"

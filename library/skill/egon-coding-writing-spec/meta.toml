@@ -1,0 +1,16 @@
+category = "后端"
+tags = [
+    "Java",
+]
+summary = "编写 Egon-COLA 需求规格"
+imported_scope = "enjoyshop"
+
+[upstream]
+provider = "github"
+repo = "AllenDEricDAlexander/Egon-COLA"
+path = ".agents/skills/egon-coding-writing-spec"
+channel = "default"
+ref = ""
+revision = "52e407ee3be892200aafadb19ad912189f5ada1c"
+modified = false
+digest = "98e45c3c14e8da05c67a60c5ea87d67eef26e6c1322cbd011141f8294a2e69d6"

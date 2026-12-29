@@ -1,0 +1,16 @@
+category = "前端"
+tags = [
+    "表格",
+]
+summary = "模糊匹配评分与排序"
+imported_scope = "SmartReader"
+
+[upstream]
+provider = "github"
+repo = "TanStack/table"
+path = "packages/match-sorter-utils/skills/fuzzy-ranking"
+channel = "smartreader"
+ref = ""
+revision = "1c9b27536fba1a39c809392a47a0554dbcabbf9e"
+modified = true
+digest = "12425f9d26c80668720b345f20fdc3ddd046c0c27bf606f6670eb0f7c2ec3ba0"

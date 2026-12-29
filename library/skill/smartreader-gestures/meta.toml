@@ -1,0 +1,16 @@
+category = "动效"
+tags = [
+    "交互动效",
+]
+summary = "拖拽、轻扫、惯性与吸附"
+imported_scope = "SmartReader"
+
+[upstream]
+provider = "github"
+repo = "emilkowalski/skills"
+path = "skills/gestures"
+channel = "smartreader"
+ref = ""
+revision = "3ee2f065beba5b627beba0217d79d17b9c2a8423"
+modified = true
+digest = "1581127316d9f342d94e3789860a4ea74f2db3b58e1a93fd5ef01c72a09850d1"

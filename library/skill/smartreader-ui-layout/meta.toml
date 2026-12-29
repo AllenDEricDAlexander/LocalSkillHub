@@ -1,0 +1,6 @@
+category = "设计"
+tags = [
+    "UI/UX",
+]
+summary = "工作区布局、三主题变量、多栏分屏、窄窗适配与视觉验收"
+imported_scope = "SmartReader"

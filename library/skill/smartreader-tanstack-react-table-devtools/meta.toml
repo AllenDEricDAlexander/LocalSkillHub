@@ -1,0 +1,16 @@
+category = "前端"
+tags = [
+    "表格",
+]
+summary = "React 开发工具接入"
+imported_scope = "SmartReader"
+
+[upstream]
+provider = "github"
+repo = "TanStack/table"
+path = "packages/react-table-devtools/skills/devtools"
+channel = "smartreader"
+ref = ""
+revision = "1c9b27536fba1a39c809392a47a0554dbcabbf9e"
+modified = true
+digest = "76c75e680e568814587f9f317ba9e2745d1143acafe06537f2df90cf7c47c799"

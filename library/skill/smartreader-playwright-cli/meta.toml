@@ -1,0 +1,16 @@
+category = "测试"
+tags = [
+    "Playwright",
+]
+summary = "通过项目已有 CLI 操作浏览器"
+imported_scope = "SmartReader"
+
+[upstream]
+provider = "github"
+repo = "microsoft/playwright"
+path = "packages/playwright-core/src/tools/skills/playwright-cli"
+channel = "smartreader"
+ref = ""
+revision = "854ed017757ddb4c8f064fbc8360e1f6e2c8921e"
+modified = true
+digest = "4fd9ad34ce5e74f15e9e2a7885701d76b3efb6c9b84f7a8ded0c43cbe3628927"

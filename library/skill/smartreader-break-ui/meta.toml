@@ -1,0 +1,16 @@
+category = "测试"
+tags = [
+    "质量检查",
+]
+summary = "用极端数据和空状态验证布局"
+imported_scope = "SmartReader"
+
+[upstream]
+provider = "github"
+repo = "emilkowalski/skills"
+path = "skills/break-ui"
+channel = "smartreader"
+ref = ""
+revision = "3ee2f065beba5b627beba0217d79d17b9c2a8423"
+modified = true
+digest = "cca5942e8fa09d42ea131c8233b2ea952b58893dd866188676d2851935ad1718"

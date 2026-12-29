@@ -1,0 +1,16 @@
+category = "前端"
+tags = [
+    "UI/UX",
+]
+summary = "定位加载及交互时的布局跳动"
+imported_scope = "SmartReader"
+
+[upstream]
+provider = "github"
+repo = "emilkowalski/skills"
+path = "skills/fix-layout-shift"
+channel = "smartreader"
+ref = ""
+revision = "3ee2f065beba5b627beba0217d79d17b9c2a8423"
+modified = true
+digest = "0475682929302f3fd06480424ff4e9d5e9b12a5a5dcb685a4d3ffad6bd469cbb"

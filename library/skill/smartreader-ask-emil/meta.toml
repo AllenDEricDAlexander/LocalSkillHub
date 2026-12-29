@@ -1,0 +1,16 @@
+category = "设计"
+tags = [
+    "UI/UX",
+]
+summary = "根据问题选择 Emil 的技能与操作顺序"
+imported_scope = "SmartReader"
+
+[upstream]
+provider = "github"
+repo = "emilkowalski/skills"
+path = "skills/ask-emil"
+channel = "smartreader"
+ref = ""
+revision = "3ee2f065beba5b627beba0217d79d17b9c2a8423"
+modified = true
+digest = "586f635e4e32b79b038fec4e9a130b80e6a9af5b2c40d58a48353714f626e1ee"

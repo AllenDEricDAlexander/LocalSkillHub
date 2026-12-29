@@ -1,0 +1,16 @@
+category = "视频"
+tags = [
+    "Remotion",
+]
+summary = "查阅授权与使用范围"
+imported_scope = "SmartReader"
+
+[upstream]
+provider = "github"
+repo = "remotion-dev/skills"
+path = "skills/remotion-license"
+channel = "smartreader"
+ref = ""
+revision = "2d814248b8204fd4ee081ec67a8d334f020a3b88"
+modified = true
+digest = "934d5c95cbe4179dfd0d4efc52856dad0317a15a725ac7941a1ffb9d848e7c48"

@@ -1,0 +1,16 @@
+category = "设计"
+tags = [
+    "UI/UX",
+]
+summary = "网页、官网和仪表盘的视觉方向与响应式检查"
+imported_scope = "SmartReader"
+
+[upstream]
+provider = "github"
+repo = "Leonxlnx/taste-skill"
+path = "skills/taste-skill"
+channel = "smartreader"
+ref = ""
+revision = "033b4aa63209158a6a8dd90c8a20bc2e782efbca"
+modified = true
+digest = "a12c11942bfc1e6dcb40f5fa5c1ca5d93577f70161d7ab25d914a3da13ea25dc"

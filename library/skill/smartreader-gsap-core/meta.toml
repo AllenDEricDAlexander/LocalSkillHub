@@ -1,0 +1,16 @@
+category = "动效"
+tags = [
+    "GSAP",
+]
+summary = "基础补间、缓动与响应式动效"
+imported_scope = "SmartReader"
+
+[upstream]
+provider = "github"
+repo = "greensock/gsap-skills"
+path = "skills/gsap-core"
+channel = "smartreader"
+ref = ""
+revision = "aed9cfd3277740755f6bfc1155c7aa645403b760"
+modified = true
+digest = "81df29cca7f06689fafc9019886f469300efcde436605b304c062d7c9a08f6c9"

@@ -1,0 +1,6 @@
+category = "研发工具"
+tags = [
+    "开发流程",
+]
+summary = "根据规格生成技术实施计划"
+imported_scope = "chatbot"

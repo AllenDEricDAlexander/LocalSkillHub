@@ -1,0 +1,16 @@
+category = "后端"
+tags = [
+    "Java",
+]
+summary = "按 Egon-COLA 计划执行功能开发"
+imported_scope = "enjoyshop"
+
+[upstream]
+provider = "github"
+repo = "AllenDEricDAlexander/Egon-COLA"
+path = ".agents/skills/egon-coding-executing-plan"
+channel = "default"
+ref = ""
+revision = "52e407ee3be892200aafadb19ad912189f5ada1c"
+modified = false
+digest = "73a9b74babae17ce0c0ad5aefcd232b4378c3238f591d99096a4ddaba1038b5b"

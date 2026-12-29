@@ -1,0 +1,16 @@
+category = "后端"
+tags = [
+    "Java",
+]
+summary = "按 Egon-COLA 约定生成新的 Java 模块"
+imported_scope = "enjoyshop"
+
+[upstream]
+provider = "github"
+repo = "AllenDEricDAlexander/Egon-COLA"
+path = ".agents/skills/egon-coding-create-new-module"
+channel = "default"
+ref = ""
+revision = "52e407ee3be892200aafadb19ad912189f5ada1c"
+modified = false
+digest = "6bb22c68e206bd9d43abc5f035d3a674577cd9ebc476dcde7a5025a0fbdf72d3"
