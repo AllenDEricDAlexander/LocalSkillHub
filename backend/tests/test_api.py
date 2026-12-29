@@ -2,6 +2,7 @@
 
 import os
 import sqlite3
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -165,3 +166,43 @@ def test_loopback_guards(workspace):
     assert client.get("/api/session", headers={"Origin": "http://example.com"}).status_code == 403
     assert client.get("/api/session", headers={"Host": "example.com"}).status_code == 400
     assert client.get("/api/session", headers={"Origin": "http://127.0.0.1:5187"}).is_success
+
+
+def test_metadata_patch_updates_only_metadata_and_checks_revision(workspace):
+    root, client = workspace
+    asset = post(client, "assets", {**SKILL, "summary": "旧用途"})
+    entry = root / asset["source"] / "SKILL.md"
+    meta = entry.parent.parent / "meta.toml"
+    with meta.open("ab") as stream:
+        stream.write('origin = "Codex 全局"\norigin_tags = ["全局"]\nextra = 42\n'.encode())
+    url = "/api/assets/skill/demo"
+    old = client.get(url).json()
+    payload_before = entry.read_bytes(), entry.stat().st_mtime_ns, entry.stat().st_ino
+    fields = {
+        "category": "硬件",
+        "tags": ["KiCad"],
+        "summary": "电路板设计与检查",
+        "updated_at": old["updated_at"],
+    }
+    assert client.patch(url, json={**fields, "content": "rewritten"}).status_code == 422
+    res = client.patch(url, json=fields)
+    assert res.status_code == 200
+    result = res.json()
+    assert result["category"] == fields["category"]
+    assert result["tags"] == fields["tags"]
+    assert result["summary"] == fields["summary"]
+    assert result["origin"] == "Codex 全局"
+    assert result["origin_tags"] == ["全局"]
+    assert client.get(url).json()["summary"] == result["summary"]
+    assert info(client)["assets"] == [result]
+    assert client.patch(url, json=fields).status_code == 409
+    assert (
+        client.patch(
+            url, json={**fields, "updated_at": result["updated_at"], "origin": "other"}
+        ).status_code
+        == 422
+    )
+    client.headers.pop("X-Hub-Token")
+    assert client.patch(url, json={**fields, "updated_at": result["updated_at"]}).status_code == 403
+    assert tomllib.loads(meta.read_text(encoding="utf-8"))["extra"] == 42
+    assert (entry.read_bytes(), entry.stat().st_mtime_ns, entry.stat().st_ino) == payload_before

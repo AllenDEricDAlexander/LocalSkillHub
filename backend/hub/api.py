@@ -14,6 +14,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import catalog, git_sync, links
 from .core import ROOT, Hub
+from .source_routes import router as upstream_router
 
 Kind = Literal["skill", "subagent"]
 Slug = Annotated[str, Field(min_length=1, max_length=64)]
@@ -33,6 +34,7 @@ class ImportAsset(Source):
     slug: Slug
     category: Text = "未分类"
     tags: list[Text] = []
+    summary: str | None = None
 
 
 class Asset(Body):
@@ -40,8 +42,16 @@ class Asset(Body):
     slug: Slug
     category: Text = "未分类"
     tags: list[Text] = []
+    summary: str | None = None
     content: Annotated[str, Field(min_length=1, max_length=5_000_000)]
     updated_at: str | None = None
+
+
+class Metadata(Body):
+    category: Text
+    tags: list[Text]
+    summary: str
+    updated_at: Annotated[str, Field(min_length=1)]
 
 
 class Project(Body):
@@ -82,6 +92,7 @@ def create_app(root: Path = ROOT, home: Path | None = None):
     root = hub.root
     cfg = hub.config
     app = FastAPI(title="LocalSkillHub", version="0.1.0")
+    app.include_router(upstream_router(hub))
     token = secrets.token_urlsafe(32)
 
     @app.middleware("http")
@@ -127,7 +138,13 @@ def create_app(root: Path = ROOT, home: Path | None = None):
     def import_asset(item: ImportAsset):
         with hub.lock:
             return catalog.import_asset(
-                root, source_path(item.path), item.kind, item.slug, item.category, item.tags
+                root,
+                source_path(item.path),
+                item.kind,
+                item.slug,
+                item.category,
+                item.tags,
+                summary=item.summary,
             )
 
     @app.get("/api/assets/{kind}/{slug}")
@@ -138,7 +155,7 @@ def create_app(root: Path = ROOT, home: Path | None = None):
     @app.post("/api/assets")
     def save(data: Asset):
         with hub.lock:
-            if data.updated_at:
+            if data.updated_at is not None:
                 old = catalog.detail(root, f"{data.kind}/{data.slug}")
                 if data.updated_at != old["updated_at"]:
                     raise ValueError("资源已变更，请重新打开后编辑")
@@ -150,6 +167,14 @@ def create_app(root: Path = ROOT, home: Path | None = None):
                 data.category,
                 data.tags,
                 data.updated_at is None,
+                summary=data.summary,
+            )
+
+    @app.patch("/api/assets/{kind}/{slug}")
+    def update_metadata(kind: Kind, slug: Slug, data: Metadata):
+        with hub.lock:
+            return catalog.update_metadata(
+                root, f"{kind}/{slug}", data.category, data.tags, data.summary, data.updated_at
             )
 
     @app.delete("/api/assets/{kind}/{slug}")
