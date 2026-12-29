@@ -286,3 +286,48 @@ def test_status_without_repository_or_remote_and_diagnostic_redaction(tmp_path):
         b"Could not access https://user:secret@example.invalid/repo?token=private"
     )
     assert "secret" not in diagnostic and "private" not in diagnostic
+
+
+def test_new_device_restores_project_and_sees_updates_from_git(clones):
+    """Exercise two isolated checkouts, independent homes and real links."""
+    from hub import catalog
+    from hub.core import Hub
+
+    first, second, _ = clones
+    a = Hub(first, first.parent.resolve() / "user-a")
+    b = Hub(second, second.parent.resolve() / "user-b")
+    work_a = first.parent / "work-a"
+    work_b = second.parent / "work-b"
+    work_a.mkdir()
+    work_b.mkdir()
+    if os.name == "nt":
+        try:
+            (work_a / "probe").symlink_to(work_b, target_is_directory=True)
+            (work_a / "probe").unlink()
+        except OSError:
+            pytest.skip("Developer Mode or permission required")
+    write(first, ".gitignore", ".local/\n")
+    git(first, "add", ".gitignore")
+    git(first, "commit", "-m", "Ignore device state")
+    git(first, "push", "origin", "main")
+    write(first, "targets/global.toml", "[assignments]\ncodex = []\nclaude = []\n")
+    content = "---\nname: demo\ndescription: test\n---\n# Version 1\n"
+    asset = catalog.save(first, "skill", "demo", content, "Test", [], True)
+    a.config.set_project("shared", "Shared", str(work_a), True)
+    a.config.assign("shared", {"codex": [asset["id"]], "claude": []}, [asset])
+    git_sync.publish(first, "Add shared configuration")
+    git_sync.pull(second)
+    assert b.workspace()["plan"][0]["action"] == "unbound"
+    b.config.set_project("shared", "Shared", str(work_b), False)
+    for device, folder in ((a, work_a), (b, work_b)):
+        state = device.workspace()
+        assert device.apply(state["revision"], [state["plan"][0]["key"]])["applied"] == 1
+        link = folder / ".agents/skills/demo"
+        assert link.is_symlink() and link.samefile(device.root / asset["source"])
+    catalog.save(first, "skill", "demo", content + "Version 2\n", "Test", [], False)
+    git_sync.publish(first, "Update skill")
+    git_sync.pull(second)
+    assert b.workspace()["plan"][0]["action"] == "keep"
+    assert "Version 2" in (work_b / ".agents/skills/demo/SKILL.md").read_text(encoding="utf-8")
+    assert git(second, "status", "--porcelain") == ""
+    assert not (second / ".local" / "device.toml").samefile(first / ".local" / "device.toml")

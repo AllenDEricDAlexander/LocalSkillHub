@@ -24,21 +24,52 @@ import yaml
 KINDS = {"skill", "subagent"}
 SCHEMA_VERSION = 1
 _RESERVED_NAMES = {
-    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    "CONIN$",
+    "CONOUT$",
     *(f"COM{i}" for i in range(1, 10)),
     *(f"LPT{i}" for i in range(1, 10)),
     *(f"{prefix}{i}" for prefix in ("COM", "LPT") for i in "¹²³"),
 }
 _IGNORED_NAMES = {
-    ".cache", ".venv", "venv", "node_modules",
-    "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
-    ".ds_store", "thumbs.db",
+    ".cache",
+    ".venv",
+    "venv",
+    "node_modules",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".ds_store",
+    "thumbs.db",
 }
 _BLOCKED_NAMES = {
-    ".git", ".svn", ".hg", ".env", ".credentials", "credentials.json",
-    ".npmrc", ".pypirc", ".netrc", ".ssh", "id_rsa", "id_ed25519", "id_dsa", "id_ecdsa",
-    ".aws", ".kube", ".gnupg", ".gitconfig", "auth.json", "token.json",
-    "credentials.toml", "secrets.json", "secrets.toml",
+    ".git",
+    ".svn",
+    ".hg",
+    ".env",
+    ".credentials",
+    "credentials.json",
+    ".npmrc",
+    ".pypirc",
+    ".netrc",
+    ".ssh",
+    "id_rsa",
+    "id_ed25519",
+    "id_dsa",
+    "id_ecdsa",
+    ".aws",
+    ".kube",
+    ".gnupg",
+    ".gitconfig",
+    "auth.json",
+    "token.json",
+    "credentials.toml",
+    "secrets.json",
+    "secrets.toml",
 }
 
 
@@ -49,12 +80,13 @@ def _user_errors(func):
             return func(*args, **kwargs)
         except (OSError, UnicodeError, yaml.YAMLError) as exc:
             raise ValueError(str(exc)) from exc
+
     return wrapped
 
 
 def _kind(kind: str) -> str:
     if kind not in KINDS:
-        raise ValueError(f"Unsupported resource type: {kind}")
+        raise ValueError(f"不支持的资源类型：{kind}")
     return kind
 
 
@@ -65,31 +97,29 @@ def _portable_name(value: str) -> str:
         or value.endswith(".")
         or value.split(".")[0].upper() in _RESERVED_NAMES
     ):
-        raise ValueError(f"Unsafe resource name or ID: {value!r}")
+        raise ValueError(f"资源名或 ID 无效，请使用跨平台安全名称：{value!r}")
     return value
 
 
 def _slug(value: str) -> str:
     value = _portable_name(value)
     if len(value) > 64:
-        raise ValueError("Resource slug must contain at most 64 characters")
+        raise ValueError("资源 ID 最多 64 个字符")
     return value
 
 
 def _asset_key(asset_id: str) -> tuple[str, str]:
     if not isinstance(asset_id, str) or asset_id.count("/") != 1:
-        raise ValueError("Invalid resource ID (expected kind/slug)")
+        raise ValueError("资源 ID 应为 类型/标识")
     kind, slug = asset_id.split("/")
     return _kind(kind), _slug(slug)
 
 
 def _check_meta(category: str, tags: list[str]) -> tuple[str, list[str]]:
     if not isinstance(category, str) or not category.strip():
-        raise ValueError("Category must be a non-empty string")
-    if not isinstance(tags, list) or any(
-        not isinstance(tag, str) or not tag.strip() for tag in tags
-    ):
-        raise ValueError("Tags must be a list of non-empty strings")
+        raise ValueError("分类不能为空")
+    if not isinstance(tags, list) or any(not isinstance(tag, str) or not tag.strip() for tag in tags):
+        raise ValueError("请检查标签中是否存在空值")
     return category.strip(), list(dict.fromkeys(tag.strip() for tag in tags))
 
 
@@ -106,19 +136,18 @@ def _meta_bytes(category: str, tags: list[str]) -> bytes:
 def _check_stat(path: Path) -> os.stat_result:
     info = path.lstat()
     if stat.S_ISLNK(info.st_mode) or (
-        getattr(info, "st_file_attributes", 0)
-        & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+        getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
     ):
-        raise ValueError(f"Symbolic link or reparse point is not allowed: {path}")
+        raise ValueError(f"不支持符号链接或重解析点，请选择真实路径：{path}")
     if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
-        raise ValueError(f"Unsupported filesystem entry: {path}")
+        raise ValueError(f"不支持的文件类型：{path}")
     return info
 
 
 def _assert_real_path(path: Path, *, missing_ok: bool = False) -> None:
     """Check every ancestor, including Windows directory junctions."""
     if ".." in path.parts or not path.is_absolute():
-        raise ValueError(f"Expected an absolute path without traversal: {path}")
+        raise ValueError(f"请填写不含上级引用的绝对路径：{path}")
     for part in [*reversed(path.parents), path]:
         try:
             _check_stat(part)
@@ -132,26 +161,26 @@ def _root(root: Path) -> Path:
     # before access instead of resolving an untrusted child through symlinks.
     path = Path(root).resolve(strict=True)
     if not path.is_dir():
-        raise ValueError("Repository root must be a directory")
+        raise ValueError("仓库根路径必须是目录")
     return path
 
 
 def _repo_path(root: Path, *parts: str) -> Path:
     path = root.joinpath(*parts)
     if not path.is_relative_to(root) or ".." in path.parts:
-        raise ValueError("Resource path escapes repository")
+        raise ValueError("资源路径超出仓库")
     _assert_real_path(path, missing_ok=True)
     return path
 
 
 def _require_directory(path: Path) -> None:
     if not stat.S_ISDIR(_check_stat(path).st_mode):
-        raise ValueError(f"Expected a directory: {path}")
+        raise ValueError(f"找不到目录：{path}")
 
 
 def _require_file(path: Path) -> None:
     if not stat.S_ISREG(_check_stat(path).st_mode):
-        raise ValueError(f"Expected a regular file: {path}")
+        raise ValueError(f"需要普通文件：{path}")
 
 
 def _blocked(path: Path) -> bool:
@@ -183,7 +212,7 @@ def _walk_payload(folder: Path) -> tuple[list[Path], list[Path]]:
         names = [name for name in names if not _ignored(base / name)]
         all_names = dirs + names
         if len({unicodedata.normalize("NFC", name).casefold() for name in all_names}) != len(all_names):
-            raise ValueError(f"Case-insensitive path collision: {base}")
+            raise ValueError(f"存在仅大小写不同的重复路径：{base}")
         for name in sorted(all_names):
             child = base / name
             if (
@@ -191,9 +220,9 @@ def _walk_payload(folder: Path) -> tuple[list[Path], list[Path]]:
                 or name.split(".")[0].upper() in _RESERVED_NAMES
                 or any(ord(char) < 32 or char in '<>:"/\\|?*' for char in name)
             ):
-                raise ValueError(f"Non-portable filename: {child}")
+                raise ValueError(f"文件名不兼容其他系统：{child}")
             if _blocked(child):
-                raise ValueError(f"Credential, cache or nested repository entry is excluded: {child}")
+                raise ValueError(f"不能导入凭证文件或嵌套仓库：{child}")
             info = _check_stat(child)
             if stat.S_ISDIR(info.st_mode):
                 directories.append(child)
@@ -208,11 +237,11 @@ def _parse_content(kind: str, content: str) -> tuple[str, str]:
     if kind == "skill":
         lines = content.lstrip("\ufeff").splitlines()
         if not lines or lines[0].strip() != "---":
-            raise ValueError("SKILL.md requires YAML front matter")
+            raise ValueError("SKILL.md 需要以 --- 开始的 YAML 元数据")
         try:
             end = next(i for i, line in enumerate(lines[1:], 1) if line.strip() == "---")
         except StopIteration as exc:
-            raise ValueError("SKILL.md front matter is missing its closing delimiter") from exc
+            raise ValueError("SKILL.md 的 YAML 元数据缺少结束分隔符 ---") from exc
         value = yaml.safe_load("\n".join(lines[1:end]))
     else:
         value = tomllib.loads(content)
@@ -221,35 +250,39 @@ def _parse_content(kind: str, content: str) -> tuple[str, str]:
     name = _portable_name(value.get("name"))
     payload_name = name if kind == "skill" else f"{name}.toml"
     if payload_name.casefold() == "meta.toml":
-        raise ValueError("Resource name is reserved for library metadata")
+        raise ValueError("这是资源元数据的保留名称")
     if _ignored(Path(payload_name)) or _blocked(Path(payload_name)):
-        raise ValueError("Resource name is reserved for excluded filesystem entries")
-    for field in (
-        ("description", "developer_instructions") if kind == "subagent" else ("description",)
-    ):
+        raise ValueError("请避免使用系统保留名称")
+    for field in ("description", "developer_instructions") if kind == "subagent" else ("description",):
         if not isinstance(value.get(field), str) or not value[field].strip():
-            raise ValueError(f"Resource requires non-empty {field!r}")
+            raise ValueError(f"以下字段不能为空：{field!r}")
     return name, value["description"].strip()
 
 
 def _entry(
-    root: Path, kind: str, slug: str, *, check_slug: bool = True,
+    root: Path,
+    kind: str,
+    slug: str,
+    *,
+    check_slug: bool = True,
 ) -> tuple[dict, str, list[str], Path]:
     asset_dir = _repo_path(root, "library", kind, slug)
+    if check_slug and not asset_dir.exists():
+        raise ValueError("资源 ID 对应的目录不存在")
     _require_directory(asset_dir)
     if check_slug:
         siblings = [path.name for path in asset_dir.parent.iterdir()]
         if slug not in siblings:
-            raise ValueError("Resource ID does not match the library directory")
+            raise ValueError("资源 ID 与目录名大小写不一致")
         if sum(sibling.casefold() == slug.casefold() for sibling in siblings) > 1:
-            raise ValueError("Case-insensitive resource ID collision")
+            raise ValueError("资源 ID 存在大小写冲突")
     meta_file = asset_dir / "meta.toml"
     _require_file(meta_file)
     value = tomllib.loads(meta_file.read_text(encoding="utf-8"))
     category, tags = _check_meta(value.get("category"), value.get("tags", []))
     children = [path for path in asset_dir.iterdir() if path != meta_file and not _ignored(path)]
     if len(children) != 1:
-        raise ValueError("Resource directory must contain meta.toml and exactly one payload")
+        raise ValueError("资源目录应只含 meta.toml 与一个资源文件或目录")
     payload = children[0]
     if kind == "skill":
         files, _ = _walk_payload(payload)
@@ -265,7 +298,7 @@ def _entry(
     name, description = _parse_content(kind, content)
     expected = name if kind == "skill" else f"{name}.toml"
     if payload.name != expected:
-        raise ValueError(f"Payload must be named {expected!r} to match its declared name")
+        raise ValueError(f"资源目录或文件名应与声明匹配，预期名称为 {expected!r}")
     modified = max(path.stat().st_mtime for path in [meta_file, *files])
     row = {
         "id": f"{kind}/{slug}",
@@ -302,7 +335,7 @@ def inventory(root: Path) -> tuple[list[dict], list[str]]:
             try:
                 slug = _slug(path.name)
                 if names[slug.casefold()] > 1:
-                    raise ValueError("Case-insensitive resource ID collision")
+                    raise ValueError("资源 ID 存在大小写冲突")
                 row, _, _, _ = _entry(root, kind, slug, check_slug=False)
                 assets.append(row)
             except (ValueError, OSError, yaml.YAMLError, UnicodeError) as exc:
@@ -322,7 +355,7 @@ def _new_asset_dir(root: Path, kind: str, slug: str) -> tuple[Path, Path]:
     base.mkdir(parents=True, exist_ok=True)
     destination = base / slug
     if any(path.name.casefold() == slug.casefold() for path in base.iterdir()):
-        raise ValueError(f"Resource already exists: {kind}/{slug}")
+        raise ValueError(f"资源已存在，请改用其他 ID：{kind}/{slug}")
     staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=base))
     return destination, staging
 
@@ -344,8 +377,13 @@ def _atomic_write(path: Path, content: bytes) -> None:
 
 @_user_errors
 def save(
-    root: Path, kind: str, slug: str, content: str, category: str,
-    tags: list[str], create: bool,
+    root: Path,
+    kind: str,
+    slug: str,
+    content: str,
+    category: str,
+    tags: list[str],
+    create: bool,
 ) -> dict:
     root = _root(root)
     kind, slug = _kind(kind), _slug(slug)
@@ -363,7 +401,7 @@ def save(
             entry.write_bytes(payload_data)
             (staging / "meta.toml").write_bytes(meta)
             if destination.exists() or destination.is_symlink():
-                raise ValueError(f"Resource already exists: {kind}/{slug}")
+                raise ValueError(f"资源已存在，请改用其他 ID：{kind}/{slug}")
             staging.rename(destination)
         finally:
             if staging.exists():
@@ -371,7 +409,7 @@ def save(
     else:
         old, _, _, entry = _entry(root, kind, slug)
         if name != old["name"]:
-            raise ValueError("Changing the resource name would invalidate existing links")
+            raise ValueError("修改 name 会导致已分配的链接失效，请创建新资源")
         meta_path = _repo_path(root, "library", kind, slug, "meta.toml")
         previous = entry.read_bytes()
         _atomic_write(entry, payload_data)
@@ -416,19 +454,22 @@ def _external_path(path: Path) -> Path:
 
 def _scan_one(path: Path, kind: str) -> dict:
     row = {
-        "path": str(path), "name": path.name if kind == "skill" else path.stem,
-        "kind": kind, "description": "", "error": "",
+        "path": str(path),
+        "name": path.name if kind == "skill" else path.stem,
+        "kind": kind,
+        "description": "",
+        "error": "",
     }
     try:
         _assert_real_path(path)
         if _blocked(path) or _ignored(path):
-            raise ValueError(f"Excluded source: {path}")
+            raise ValueError(f"不能导入此文件：{path}")
         if kind == "skill":
             _walk_payload(path)
             entry = path / "SKILL.md"
         else:
             if path.suffix.lower() != ".toml":
-                raise ValueError("Subagent source must be a TOML file")
+                raise ValueError("请为 Subagent 选择 TOML 文件")
             entry = path
         _require_file(entry)
         row["name"], row["description"] = _parse_content(kind, entry.read_bytes().decode("utf-8"))
@@ -472,7 +513,12 @@ def scan(folder: Path, kind: str) -> list[dict]:
 
 @_user_errors
 def import_asset(
-    root: Path, path: Path, kind: str, slug: str, category: str, tags: list[str],
+    root: Path,
+    path: Path,
+    kind: str,
+    slug: str,
+    category: str,
+    tags: list[str],
 ) -> dict:
     root = _root(root)
     kind, slug = _kind(kind), _slug(slug)
@@ -486,7 +532,7 @@ def import_asset(
         name = row["name"]
         if kind == "skill":
             if staging.is_relative_to(path):
-                raise ValueError("Cannot import a directory that contains the destination library")
+                raise ValueError("导入目录不能包含资源库本身")
             files, directories = _walk_payload(path)
             payload = staging / name
             payload.mkdir()
@@ -506,10 +552,10 @@ def import_asset(
             _require_file(entry)
         copied_name, _ = _parse_content(kind, entry.read_bytes().decode("utf-8"))
         if copied_name != name:
-            raise ValueError("Resource changed during import")
+            raise ValueError("导入时资源已发生变化")
         (staging / "meta.toml").write_bytes(meta)
         if destination.exists() or destination.is_symlink():
-            raise ValueError(f"Resource already exists: {kind}/{slug}")
+            raise ValueError(f"资源已存在，请改用其他 ID：{kind}/{slug}")
         staging.rename(destination)
     finally:
         if staging.exists():
@@ -521,7 +567,7 @@ def import_asset(
 def export_snapshot(root: Path, targets: list[dict], destination: Path, commit: str) -> None:
     assets, issues = inventory(root)
     if issues:
-        raise ValueError("Catalog contains invalid resources: " + "; ".join(issues))
+        raise ValueError("资源库包含无效资源：" + "; ".join(issues))
     destination = _absolute_path(destination)
     _assert_real_path(destination, missing_ok=True)
     if destination.exists():
@@ -552,12 +598,17 @@ def export_snapshot(root: Path, targets: list[dict], destination: Path, commit: 
                     PRIMARY KEY(target_id, tool, asset_id)
                 );
             """)
-            db.executemany("INSERT INTO metadata VALUES (?, ?)", [
-                ("schema_version", str(SCHEMA_VERSION)), ("commit", commit),
-            ])
-            db.executemany("INSERT INTO categories VALUES (?)", [
-                (category,) for category in sorted({asset["category"] for asset in assets})
-            ])
+            db.executemany(
+                "INSERT INTO metadata VALUES (?, ?)",
+                [
+                    ("schema_version", str(SCHEMA_VERSION)),
+                    ("commit", commit),
+                ],
+            )
+            db.executemany(
+                "INSERT INTO categories VALUES (?)",
+                [(category,) for category in sorted({asset["category"] for asset in assets})],
+            )
             db.executemany(
                 "INSERT INTO assets VALUES (:id, :kind, :slug, :name, :description, "
                 ":category, :tags, :source, :updated_at, :files)",
@@ -566,13 +617,14 @@ def export_snapshot(root: Path, targets: list[dict], destination: Path, commit: 
             for target in targets:
                 db.execute("INSERT INTO targets VALUES (?, ?)", (target["id"], target["name"]))
                 for tool, assigned in target["assignments"].items():
-                    db.executemany("INSERT INTO assignments VALUES (?, ?, ?)", [
-                        (target["id"], tool, asset_id) for asset_id in assigned
-                    ])
+                    db.executemany(
+                        "INSERT INTO assignments VALUES (?, ?, ?)",
+                        [(target["id"], tool, asset_id) for asset_id in assigned],
+                    )
         # Close the database before publication. Every snapshot is generated
         # anew from the shared files, with no local installation state.
         os.replace(temp, destination)
     except (sqlite3.Error, KeyError, TypeError) as exc:
-        raise ValueError(f"Cannot generate catalog snapshot: {exc}") from exc
+        raise ValueError(f"无法生成目录快照：{exc}") from exc
     finally:
         temp.unlink(missing_ok=True)

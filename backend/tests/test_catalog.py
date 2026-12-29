@@ -74,18 +74,24 @@ def test_reject_unsafe_names(root, slug):
 
 def test_reject_duplicate_slug_rename_metadata_collision_and_bad_content(root):
     catalog.save(root, "skill", "writer", SKILL, "Test", [], True)
-    with pytest.raises(ValueError, match="already exists"):
+    with pytest.raises(ValueError, match="资源已存在"):
         catalog.save(root, "skill", "Writer", SKILL, "Test", [], True)
-    with pytest.raises(ValueError, match="directory"):
+    with pytest.raises(ValueError, match="目录"):
         catalog.detail(root, "skill/Writer")
-    with pytest.raises(ValueError, match="invalidate"):
-        catalog.save(root, "skill", "writer", SKILL.replace("name: writing", "name: other"), "Test", [], False)
-    with pytest.raises(ValueError, match="front matter"):
+    with pytest.raises(ValueError, match="失效"):
+        catalog.save(
+            root, "skill", "writer", SKILL.replace("name: writing", "name: other"), "Test", [], False
+        )
+    with pytest.raises(ValueError, match="元数据"):
         catalog.save(root, "skill", "invalid", "# no metadata", "Test", [], True)
     with pytest.raises(ValueError, match="developer_instructions"):
-        catalog.save(root, "subagent", "broken", 'name = "broken"\ndescription = "x"\n', "Test", [], True)
-    with pytest.raises(ValueError, match="reserved"):
-        catalog.save(root, "subagent", "collision", AGENT.replace('"reviewer"', '"meta"'), "Test", [], True)
+        catalog.save(
+            root, "subagent", "broken", 'name = "broken"\ndescription = "x"\n', "Test", [], True
+        )
+    with pytest.raises(ValueError, match="保留名称"):
+        catalog.save(
+            root, "subagent", "collision", AGENT.replace('"reviewer"', '"meta"'), "Test", [], True
+        )
     assert len(catalog.inventory(root)[0]) == 1
 
 
@@ -126,7 +132,7 @@ def test_import_rejects_blocked_entries(root, tmp_path, blocked):
     (skill / blocked).write_bytes(b"blocked")
     candidate = catalog.scan(skill, "skill")[0]
     assert candidate["error"]
-    with pytest.raises(ValueError, match="excluded"):
+    with pytest.raises(ValueError, match="不能导入"):
         catalog.import_asset(root, skill, "skill", "writer", "Test", [])
     assert catalog.inventory(root) == ([], [])
     assert (skill / blocked).exists()
@@ -165,15 +171,15 @@ def test_reject_source_links_and_managed_parent_links(root, tmp_path):
     alias = tmp_path.resolve() / "alias"
     symlink(alias, external, directory=True)
     assert catalog.scan(alias, "skill")[0]["error"]
-    with pytest.raises(ValueError, match="Symbolic link"):
+    with pytest.raises(ValueError, match="符号链接"):
         catalog.import_asset(root, alias, "skill", "writer", "Test", [])
 
     symlink(external / "recursive-link", external, directory=True)
-    with pytest.raises(ValueError, match="Symbolic link"):
+    with pytest.raises(ValueError, match="符号链接"):
         catalog.import_asset(root, external, "skill", "writer", "Test", [])
 
     symlink(root / "library", external, directory=True)
-    with pytest.raises(ValueError, match="Symbolic link"):
+    with pytest.raises(ValueError, match="符号链接"):
         catalog.save(root, "skill", "writer", SKILL, "Test", [], True)
     assert not (external / "skill").exists()
     assets, issues = catalog.inventory(root)
@@ -190,7 +196,7 @@ def test_invalid_library_entry_reported_without_hiding_valid_ones(root):
     assets, issues = catalog.inventory(root)
     assert [row["id"] for row in assets] == ["skill/writer"]
     assert len(issues) == 1 and issues[0].startswith("skill/broken:")
-    with pytest.raises(ValueError, match="invalid resources"):
+    with pytest.raises(ValueError, match="无效资源"):
         catalog.export_snapshot(root, [], root / "catalog.sqlite", "commit")
 
 
@@ -199,7 +205,12 @@ def test_snapshot_contains_shared_catalog_and_omits_device_paths(root, tmp_path)
     target_path = str(tmp_path.resolve() / "instance-private-device")
     targets = [
         {"id": "global", "name": "Global", "path": None, "assignments": {"codex": [asset["id"]]}},
-        {"id": "project", "name": "Project", "path": target_path, "assignments": {"claude": [asset["id"]]}},
+        {
+            "id": "project",
+            "name": "Project",
+            "path": target_path,
+            "assignments": {"claude": [asset["id"]]},
+        },
     ]
     destination = root / "snapshot" / "catalog.sqlite"
     catalog.export_snapshot(root, targets, destination, "abc123")
@@ -213,14 +224,17 @@ def test_snapshot_contains_shared_catalog_and_omits_device_paths(root, tmp_path)
         stored, tags = db.execute("SELECT source, tags FROM assets").fetchone()
         assert stored == asset["source"]
         assert json.loads(tags) == ["draft"]
-        assert db.execute("SELECT target_id, tool, asset_id FROM assignments ORDER BY target_id").fetchall() == [
-            ("global", "codex", asset["id"]), ("project", "claude", asset["id"]),
+        assert db.execute(
+            "SELECT target_id, tool, asset_id FROM assignments ORDER BY target_id"
+        ).fetchall() == [
+            ("global", "codex", asset["id"]),
+            ("project", "claude", asset["id"]),
         ]
         assert [info[1] for info in db.execute("PRAGMA table_info(targets)")] == ["id", "name"]
     finally:
         db.close()
     original = destination.read_bytes()
     targets[0]["assignments"]["codex"] = ["skill/not-present"]
-    with pytest.raises(ValueError, match="snapshot"):
+    with pytest.raises(ValueError, match="快照"):
         catalog.export_snapshot(root, targets, destination, "broken")
     assert destination.read_bytes() == original

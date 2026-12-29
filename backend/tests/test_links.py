@@ -1,4 +1,5 @@
 import errno
+import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -20,8 +21,18 @@ def hub(tmp_path):
     agent.parent.mkdir()
     agent.write_text('name = "reviewer"\n')
     assets = [
-        {"id": "skill/example", "kind": "skill", "name": "example", "source": skill.relative_to(root).as_posix()},
-        {"id": "subagent/reviewer", "kind": "subagent", "name": "reviewer", "source": agent.relative_to(root).as_posix()},
+        {
+            "id": "skill/example",
+            "kind": "skill",
+            "name": "example",
+            "source": skill.relative_to(root).as_posix(),
+        },
+        {
+            "id": "subagent/reviewer",
+            "kind": "subagent",
+            "name": "reviewer",
+            "source": agent.relative_to(root).as_posix(),
+        },
     ]
     project = tmp_path.resolve() / "project"
     project.mkdir()
@@ -31,7 +42,12 @@ def hub(tmp_path):
     }
     targets = [
         {"id": "global", "name": "Global", "path": None, "assignments": {"codex": [], "claude": []}},
-        {"id": "project", "name": "Project", "path": str(project), "assignments": {"codex": [], "claude": []}},
+        {
+            "id": "project",
+            "name": "Project",
+            "path": str(project),
+            "assignments": {"codex": [], "claude": []},
+        },
     ]
     db = sqlite3.connect(":memory:")
     db.row_factory = sqlite3.Row
@@ -49,7 +65,8 @@ def _apply(hub, rows=None, selected=None):
     if rows is None:
         rows = _plan(hub)
     keys = [
-        row["key"] for row in rows
+        row["key"]
+        for row in rows
         if row["action"] in links.ACTIONS and (selected is None or selected(row))
     ]
     return links.apply(*hub, links.revision(rows), keys)
@@ -57,6 +74,11 @@ def _apply(hub, rows=None, selected=None):
 
 def _assign(hub, target=0, tool="codex", *ids):
     hub[2][target]["assignments"][tool] = list(ids or ("skill/example",))
+
+
+def assert_link(path, expected):
+    # Windows readlink may use a device namespace prefix.
+    assert path.is_symlink() and path.samefile(expected)
 
 
 def test_multi_tool_scope_inheritance_and_idempotency(hub):
@@ -72,10 +94,10 @@ def test_multi_tool_scope_inheritance_and_idempotency(hub):
     assert _apply(hub, rows) == {"applied": 3, "failed": 0, "errors": []}
     skill = root / assets[0]["source"]
     agent = root / assets[1]["source"]
-    assert (homes["codex"] / "skills" / "example").readlink() == skill
-    assert (homes["codex"] / "agents" / "reviewer.toml").readlink() == agent
+    assert_link(homes["codex"] / "skills" / "example", skill)
+    assert_link(homes["codex"] / "agents" / "reviewer.toml", agent)
     project = Path(targets[1]["path"])
-    assert (project / ".claude" / "skills" / "example").readlink() == skill
+    assert_link(project / ".claude" / "skills" / "example", skill)
     assert not (project / ".agents").exists()
     assert not (project / ".codex").exists()
     assert not (project / ".claude" / "agents").exists()
@@ -125,7 +147,7 @@ def test_unassigned_remove_and_rollback_preserves_source(hub):
     assert history[0]["can_rollback"]
     assert not history[1]["can_rollback"]
     assert links.rollback(*hub, history[0]["id"])["applied"] == 1
-    assert destination.readlink() == source
+    assert_link(destination, source)
     assert links.is_linked(db, "skill/example")
     assert not links.history(db)[0]["can_rollback"]
     with pytest.raises(ValueError, match="不可回滚"):
@@ -170,12 +192,12 @@ def test_moved_path_and_changed_source_relink(hub):
     rows = _plan(hub)
     assert rows[0]["action"] == "relink"
     assert _apply(hub, rows)["applied"] == 1
-    assert destination.readlink() == moved
+    assert_link(destination, moved)
     original.mkdir()
     (original / "SKILL.md").write_text("original source restored")
     last_event = links.history(db)[0]
     assert links.rollback(*hub, last_event["id"])["applied"] == 1
-    assert destination.readlink() == original
+    assert_link(destination, original)
 
 
 def test_missing_source_force_no_overwrite_and_dangling_remove(hub):
@@ -215,7 +237,7 @@ def test_unmanaged_link_and_managed_link_tampering(hub):
     targets[0]["assignments"]["codex"] = []
     assert _plan(hub)[0]["action"] == "conflict"
     assert _apply(hub)["applied"] == 0
-    assert destination.readlink() == external
+    assert_link(destination, external)
     assert not links.history(db)[0]["can_rollback"]
 
 
@@ -305,7 +327,7 @@ def test_adopt_and_rollback_real_directory(hub):
     assert links.apply(*hub, links.revision(rows), [])["applied"] == 0
     assert not destination.is_symlink()
     assert _apply(hub, rows)["applied"] == 1
-    assert destination.readlink() == source
+    assert_link(destination, source)
     backup = db.execute("SELECT backup_path FROM events").fetchone()[0]
     assert Path(backup).stat().st_ino == inode
     assert Path(backup).is_relative_to(root / ".local" / "backups")
@@ -314,7 +336,9 @@ def test_adopt_and_rollback_real_directory(hub):
     assert links.rollback(*hub, last_event["id"])["applied"] == 1
     assert not destination.is_symlink()
     assert destination.stat().st_ino == inode
-    assert (destination / "scripts" / "demo.py").read_bytes() == (source / "scripts" / "demo.py").read_bytes()
+    assert (destination / "scripts" / "demo.py").read_bytes() == (
+        source / "scripts" / "demo.py"
+    ).read_bytes()
     assert not Path(backup).exists()
     assert not links.is_linked(db, "skill/example")
 
@@ -377,7 +401,7 @@ def test_failed_relink_restores_original(hub, monkeypatch):
     monkeypatch.setattr(links, "_symlink", failed_symlink)
     result = _apply(hub, rows)
     assert result["applied"] == 0 and result["failed"] == 1
-    assert destination.readlink() == original
+    assert_link(destination, original)
     assert not list(destination.parent.glob(".localskillhub-*"))
     assert _plan(hub)[0]["action"] == "relink"
     assert links.history(db)[0]["status"] == "error"
@@ -410,3 +434,19 @@ def test_plan_change_requires_fresh_revision(hub):
     with pytest.raises(ValueError, match="计划已变更"):
         _apply(hub, rows)
     assert destination.is_symlink()
+
+
+def test_symlink_permission_error_does_not_fall_back_to_copy(hub, monkeypatch):
+    _, root, _, assets, homes = hub
+    _assign(hub)
+
+    def deny(*args, **kwargs):
+        raise PermissionError(errno.EACCES, "Denied")
+
+    monkeypatch.setattr(os, "symlink", deny)
+    result = _apply(hub)
+    assert result["failed"] == 1 and not result["applied"]
+    assert not (homes["codex"] / "skills" / "example").exists()
+    assert (root / assets[0]["source"] / "SKILL.md").is_file()
+    if os.name == "nt":
+        assert "开发者模式" in result["errors"][0]

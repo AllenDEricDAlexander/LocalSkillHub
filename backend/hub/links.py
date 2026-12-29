@@ -1,4 +1,5 @@
 """Plan and apply explicitly selected, locally owned symbolic links."""
+
 from __future__ import annotations
 
 import errno
@@ -17,8 +18,14 @@ from typing import Any
 TOOLS = ("codex", "claude")
 ACTIONS = ("create", "remove", "relink", "adopt")
 RECORD_FIELDS = (
-    "key", "target_id", "target_name", "tool", "asset_id", "name",
-    "source", "destination",
+    "key",
+    "target_id",
+    "target_name",
+    "tool",
+    "asset_id",
+    "name",
+    "source",
+    "destination",
 )
 
 
@@ -103,8 +110,7 @@ def _lstat(path: Path) -> os.stat_result | None:
 
 def _is_link(st: os.stat_result) -> bool:
     return stat.S_ISLNK(st.st_mode) or bool(
-        getattr(st, "st_file_attributes", 0)
-        & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+        getattr(st, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
     )
 
 
@@ -141,7 +147,9 @@ def _inside(path: Path, directory: Path) -> bool:
 def _source_path(root: Path, source: str) -> Path:
     relative = PurePosixPath(source)
     if (
-        not source or relative.is_absolute() or "\\" in source
+        not source
+        or relative.is_absolute()
+        or "\\" in source
         or any(part in ("", ".", "..") for part in source.split("/"))
         or PureWindowsPath(source).drive
     ):
@@ -252,9 +260,11 @@ def _digest(path: Path) -> str:
                     size += len(chunk)
             after = _lstat(entry)
             if (
-                after is None or size != st.st_size
+                after is None
+                or size != st.st_size
                 or after.st_mtime_ns != st.st_mtime_ns
-                or after.st_ino != st.st_ino or _is_link(after)
+                or after.st_ino != st.st_ino
+                or _is_link(after)
             ):
                 raise ValueError(f"文件在校验时发生修改：{entry}")
         else:
@@ -319,19 +329,25 @@ def _get_record(db: sqlite3.Connection, key: str) -> dict | None:
 
 def _records_at(db: sqlite3.Connection, destination: str) -> list[dict]:
     return [
-        dict(row) for row in db.execute("SELECT * FROM links")
+        dict(row)
+        for row in db.execute("SELECT * FROM links")
         if _path_key(row["destination"]) == _path_key(destination)
     ]
 
 
 def is_linked(db: sqlite3.Connection, asset_id: str) -> bool:
     _init(db)
-    return db.execute("SELECT 1 FROM links WHERE asset_id = ? LIMIT 1", (asset_id,)).fetchone() is not None
+    return (
+        db.execute("SELECT 1 FROM links WHERE asset_id = ? LIMIT 1", (asset_id,)).fetchone() is not None
+    )
 
 
 def target_linked(db: sqlite3.Connection, target_id: str) -> bool:
     _init(db)
-    return db.execute("SELECT 1 FROM links WHERE target_id = ? LIMIT 1", (target_id,)).fetchone() is not None
+    return (
+        db.execute("SELECT 1 FROM links WHERE target_id = ? LIMIT 1", (target_id,)).fetchone()
+        is not None
+    )
 
 
 @dataclass
@@ -378,9 +394,11 @@ def _assignments(
                 asset = asset_by_id.get(asset_id)
                 if asset is None:
                     stub = {"id": asset_id, "name": asset_id.rsplit("/", 1)[-1]}
-                    results.append(_Assignment(
-                        _record(target, tool, stub, "", ""), "conflict", "已分配的资源不存在"
-                    ))
+                    results.append(
+                        _Assignment(
+                            _record(target, tool, stub, "", ""), "conflict", "已分配的资源不存在"
+                        )
+                    )
                     continue
                 source = destination = ""
                 error = None
@@ -402,9 +420,8 @@ def _assignments(
                         action, reason = "conflict", error
                     elif target["id"] != "global" and asset_id in global_assignments.get(tool, []):
                         action, reason = "inherited", "已配置同一工具的全局分发"
-                    elif (
-                        target["id"] != "global"
-                        and global_names.get((tool, asset["kind"], asset["name"].casefold()))
+                    elif target["id"] != "global" and global_names.get(
+                        (tool, asset["kind"], asset["name"].casefold())
                     ):
                         action, reason = "conflict", "项目分配与全局分配使用同一名称的不同资源"
                     else:
@@ -416,8 +433,7 @@ def _assignments(
 
 
 def _build_plan(
-    db: sqlite3.Connection, root: Path, targets: list[dict],
-    assets: list[dict], homes: dict[str, Path]
+    db: sqlite3.Connection, root: Path, targets: list[dict], assets: list[dict], homes: dict[str, Path]
 ) -> tuple[list[dict], dict[str, _Operation]]:
     _init(db)
     root = _absolute(root)
@@ -500,9 +516,7 @@ def _build_plan(
         row = _row(record, action, reason, digest=adoption_digest)
         rows.append(row)
         if action in ACTIONS:
-            operations[row["key"]] = _Operation(
-                row, old, record, actual, _link_state(record)
-            )
+            operations[row["key"]] = _Operation(row, old, record, actual, _link_state(record))
 
     for key, old in existing.items():
         if key in wanted or (old["target_id"], old["tool"], old["asset_id"]) in protected_assignments:
@@ -523,16 +537,21 @@ def _build_plan(
             row = _row(record, "conflict", str(exc), digest="stale")
         rows.append(row)
 
-    rows.sort(key=lambda row: (
-        row["target_id"] != "global", row["target_id"], row["tool"], row["asset_id"],
-        row["destination"], row["action"],
-    ))
+    rows.sort(
+        key=lambda row: (
+            row["target_id"] != "global",
+            row["target_id"],
+            row["tool"],
+            row["asset_id"],
+            row["destination"],
+            row["action"],
+        )
+    )
     return rows, operations
 
 
 def plan(
-    db: sqlite3.Connection, root: Path, targets: list[dict], assets: list[dict],
-    homes: dict[str, Path]
+    db: sqlite3.Connection, root: Path, targets: list[dict], assets: list[dict], homes: dict[str, Path]
 ) -> list[dict]:
     return _build_plan(db, root, targets, assets, homes)[0]
 
@@ -670,34 +689,48 @@ class _FileChange:
 
 
 def _event(
-    db: sqlite3.Connection, operation: _Operation, status: str,
-    message: str, backup: Path | None = None
+    db: sqlite3.Connection, operation: _Operation, status: str, message: str, backup: Path | None = None
 ) -> None:
     row = operation.row
-    db.execute("""
+    db.execute(
+        """
         INSERT INTO events (
             created_at, action, target_id, tool, asset_id, destination, status,
             message, before_record, after_record, before_state, after_state,
             backup_path, rollback_of
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (
-        datetime.now(UTC).isoformat(), row["action"], row["target_id"],
-        row["tool"], row["asset_id"], row["destination"], status, message,
-        json.dumps(operation.before), json.dumps(operation.after),
-        json.dumps(operation.before_state), json.dumps(operation.after_state),
-        str(backup) if backup else None, operation.rollback_of,
-    ))
+    """,
+        (
+            datetime.now(UTC).isoformat(),
+            row["action"],
+            row["target_id"],
+            row["tool"],
+            row["asset_id"],
+            row["destination"],
+            status,
+            message,
+            json.dumps(operation.before),
+            json.dumps(operation.after),
+            json.dumps(operation.before_state),
+            json.dumps(operation.after_state),
+            str(backup) if backup else None,
+            operation.rollback_of,
+        ),
+    )
 
 
 def _update_record(db: sqlite3.Connection, operation: _Operation) -> None:
     if operation.before is not None:
         db.execute("DELETE FROM links WHERE key = ?", (operation.before["key"],))
     if operation.after is not None:
-        db.execute("""
+        db.execute(
+            """
             INSERT INTO links (
                 key, target_id, target_name, tool, asset_id, name, source, destination
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """, tuple(operation.after[field] for field in RECORD_FIELDS))
+        """,
+            tuple(operation.after[field] for field in RECORD_FIELDS),
+        )
 
 
 def _verify_record(db: sqlite3.Connection, operation: _Operation) -> None:
@@ -707,9 +740,7 @@ def _verify_record(db: sqlite3.Connection, operation: _Operation) -> None:
         raise ValueError("安装记录已变更，请重新生成分发计划")
 
 
-def _run(
-    db: sqlite3.Connection, root: Path, operations: list[_Operation]
-) -> dict:
+def _run(db: sqlite3.Connection, root: Path, operations: list[_Operation]) -> dict:
     """Execute under the caller's IMMEDIATE transaction, compensating failed writes."""
     completed: list[_FileChange] = []
     errors: list[str] = []
@@ -733,7 +764,7 @@ def _run(
                     change.undo()
                 except (OSError, ValueError) as undo_error:
                     message += f"；{undo_error}"
-                detail = f'{operation.row["destination"]}：{message}'
+                detail = f"{operation.row['destination']}：{message}"
                 failed += 1
                 errors.append(detail)
                 _event(db, operation, "error", message)
@@ -771,8 +802,13 @@ def _begin(db: sqlite3.Connection) -> None:
 
 
 def apply(
-    db: sqlite3.Connection, root: Path, targets: list[dict], assets: list[dict],
-    homes: dict[str, Path], revision: str, keys: list[str],
+    db: sqlite3.Connection,
+    root: Path,
+    targets: list[dict],
+    assets: list[dict],
+    homes: dict[str, Path],
+    revision: str,
+    keys: list[str],
 ) -> dict:
     root = _absolute(root)
     _begin(db)
@@ -798,14 +834,17 @@ def _rollback_eligible(db: sqlite3.Connection, event: sqlite3.Row) -> bool:
     if before_state == after_state:
         return False
     # The latest still-active original operation on a path owns its post-state.
-    latest = db.execute("""
+    latest = db.execute(
+        """
         SELECT e.id FROM events e
         WHERE e.destination = ? AND e.status = 'success' AND e.rollback_of IS NULL
           AND NOT EXISTS (
             SELECT 1 FROM events r WHERE r.rollback_of = e.id AND r.status = 'success'
           )
         ORDER BY e.id DESC LIMIT 1
-    """, (event["destination"],)).fetchone()
+    """,
+        (event["destination"],),
+    ).fetchone()
     if latest is None or latest["id"] != event["id"]:
         return False
     after_record = json.loads(event["after_record"])
@@ -830,18 +869,32 @@ def history(db: sqlite3.Connection) -> list[dict]:
     _init(db)
     result = []
     for event in db.execute("SELECT * FROM events ORDER BY id DESC LIMIT 100").fetchall():
-        row = {field: event[field] for field in (
-            "id", "created_at", "action", "target_id", "tool", "asset_id",
-            "destination", "status", "message",
-        )}
+        row = {
+            field: event[field]
+            for field in (
+                "id",
+                "created_at",
+                "action",
+                "target_id",
+                "tool",
+                "asset_id",
+                "destination",
+                "status",
+                "message",
+            )
+        }
         row["can_rollback"] = _rollback_eligible(db, event)
         result.append(row)
     return result
 
 
 def rollback(
-    db: sqlite3.Connection, root: Path, targets: list[dict], assets: list[dict],
-    homes: dict[str, Path], event_id: int,
+    db: sqlite3.Connection,
+    root: Path,
+    targets: list[dict],
+    assets: list[dict],
+    homes: dict[str, Path],
+    event_id: int,
 ) -> dict:
     root = _absolute(root)
     _begin(db)
@@ -859,8 +912,13 @@ def rollback(
         if restore_from is not None and not _inside(restore_from, root / ".local" / "backups"):
             raise ValueError("备份路径越界")
         operation = _Operation(
-            row, after_record, before_record, after_state, before_state,
-            restore_from=restore_from, rollback_of=event_id,
+            row,
+            after_record,
+            before_record,
+            after_state,
+            before_state,
+            restore_from=restore_from,
+            rollback_of=event_id,
         )
         # Rollback operates on the original link destination, even if the user
         # has since changed its assignment or the project's bound path.
