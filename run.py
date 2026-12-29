@@ -180,6 +180,11 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    # Windows runners can use a legacy code page for pipes. Emit UTF-8 for
+    # redirected build logs, including messages containing non-ASCII paths.
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and not stream.isatty():
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     try:
         main()
     except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
