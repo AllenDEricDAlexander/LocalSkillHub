@@ -46,6 +46,8 @@ export type Asset = {
   origin_tags: string[]
   imported_scope?: string
   summary: string
+  group?: string
+  managed_source?: Upstream | null
   upstream?: Upstream | null
   tags: string[]
   description: string
@@ -105,6 +107,20 @@ export type HistoryRow = {
   message: string
   can_rollback: boolean
 }
+export type HistoryFacets = {
+  total: number
+  actions: Record<string, number>
+  targets: Record<string, number>
+  tools: Record<string, number>
+  statuses: Record<string, number>
+}
+export type HistoryPageResponse = {
+  items: HistoryRow[]
+  total: number
+  page: number
+  page_size: number
+  facets: HistoryFacets
+}
 export type UsageDailyRow = {
   date: string
   asset_id: string
@@ -116,6 +132,8 @@ export type UsageDailyRow = {
 }
 export type UsageReport = {
   daily: UsageDailyRow[]
+  /** One deduplicated observation per row, covering both today and the trailing 24 hours. */
+  recent: UsageDailyRow[]
   updated_at: string | null
   files: number
   skipped: number
@@ -141,7 +159,10 @@ export function assignedIds(assignment: Assignment, tool: Tool) {
 }
 
 export function normalizeAssignment(assignment: Assignment): Record<Tool, string[]> {
-  return Object.fromEntries(tools.map((tool) => [tool, assignedIds(assignment, tool)])) as Record<Tool, string[]>
+  return Object.fromEntries(tools.map((tool) => [tool, assignedIds(assignment, tool)])) as Record<
+    Tool,
+    string[]
+  >
 }
 
 export function supportsKind(tool: Tool, kind: Kind) {
@@ -153,7 +174,9 @@ export function linkTools(row: { tool: Tool; tools?: Tool[] }) {
 }
 
 export function linkedToolNames(row: { tool: Tool; tools?: Tool[] }) {
-  return linkTools(row).map((tool) => toolNames[tool]).join('、')
+  return linkTools(row)
+    .map((tool) => toolNames[tool])
+    .join('、')
 }
 export function actionable(row: LinkRow) {
   return ['create', 'remove', 'adopt', 'relink'].includes(row.action)
@@ -180,6 +203,7 @@ type HubOperation =
   | 'import_asset'
   | 'asset_detail'
   | 'asset_save'
+  | 'asset_create_batch'
   | 'asset_labels'
   | 'asset_remove'
   | 'project_create'
@@ -195,6 +219,8 @@ type HubOperation =
   | 'git_fetch'
   | 'git_pull'
   | 'git_publish'
+  | 'resource_group'
+  | 'upstream_batch'
   | 'upstream_check'
   | 'upstream_preview'
   | 'upstream_apply'
@@ -225,6 +251,15 @@ export async function selectWorkspace() {
   const root = await invoke<string | null>('choose_workspace')
   if (root === null) return
   sessionStorage.removeItem('lsh-search')
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      for (const key of Object.keys(window.localStorage)) {
+        if (key.startsWith('lsh-collapsed:')) window.localStorage.removeItem(key)
+      }
+    }
+  } catch {
+    // Ignore storage access errors
+  }
   // The worker now serves a different repository. Discard all former selections,
   // in-flight React state and workspace-specific filters before rendering it.
   window.history.replaceState(null, '', '#/library')

@@ -202,3 +202,72 @@ def test_metadata_patch_updates_only_metadata_and_checks_revision(workspace):
     assert metadata["imported_scope"] == "Codex 全局"
     assert "origin" not in metadata
     assert (entry.read_bytes(), entry.stat().st_mtime_ns, entry.stat().st_ino) == payload_before
+
+
+def test_history_pagination_and_multidimensional_filters(workspace):
+    root, call = workspace
+    check_links(root)
+    repo = root.parent / "proj-a"
+    repo.mkdir()
+    call("project_create", {"id": "proja", "name": "Project A", "path": str(repo)})
+    for i in range(6):
+        slug = f"skill-{i}"
+        call(
+            "asset_save",
+            {
+                "kind": "skill",
+                "slug": slug,
+                "content": f"---\nname: {slug}\ndescription: Demo {i}\n---\n# Test\n",
+            },
+        )
+    # Assign 3 skills to global codex, 3 skills to proja claude
+    assign(call, "global", [f"skill/skill-{i}" for i in range(3)], [])
+    assign(call, "proja", [], [f"skill/skill-{i}" for i in range(3, 6)])
+    assert execute(call, info(call))["applied"] == 6
+
+    # Unassign skill-0 from global so we also get a 'remove' event
+    assign(call, "global", ["skill/skill-1", "skill/skill-2"], [])
+    assert execute(call, info(call))["applied"] == 1
+
+    # Legacy unpaginated call still returns a list
+    legacy = call("history", {})
+    assert isinstance(legacy, list) and len(legacy) == 7
+
+    # Paginated query: page 1 & page 2 with page_size=3
+    page1 = call("history", {"page": 1, "page_size": 3})
+    assert page1["total"] == 7
+    assert page1["page"] == 1
+    assert page1["page_size"] == 3
+    assert len(page1["items"]) == 3
+    assert page1["facets"]["total"] == 7
+    assert page1["facets"]["actions"] == {"create": 6, "remove": 1}
+    assert page1["facets"]["targets"] == {"global": 4, "proja": 3}
+    assert page1["facets"]["tools"] == {"codex": 4, "claude": 3}
+
+    page3 = call("history", {"page": 3, "page_size": 3})
+    assert page3["page"] == 3 and len(page3["items"]) == 1
+
+    # Out-of-range page clamps cleanly to max page
+    clamped = call("history", {"page": 99, "page_size": 3})
+    assert clamped["page"] == 3 and len(clamped["items"]) == 1
+
+    # Filter by target_id, tool, action, query, and rollbackable status
+    proja_only = call("history", {"page": 1, "page_size": 20, "target_id": "proja"})
+    assert proja_only["total"] == 3
+    assert all(r["target_id"] == "proja" for r in proja_only["items"])
+
+    claude_only = call("history", {"page": 1, "page_size": 20, "tool": "claude"})
+    assert claude_only["total"] == 3
+    assert all(r["tool"] == "claude" for r in claude_only["items"])
+
+    removes = call("history", {"page": 1, "page_size": 20, "action": "remove"})
+    assert removes["total"] == 1 and removes["items"][0]["asset_id"] == "skill/skill-0"
+
+    queried = call("history", {"page": 1, "page_size": 20, "query": "skill-4"})
+    assert queried["total"] == 1 and queried["items"][0]["asset_id"] == "skill/skill-4"
+
+    # Active latest operations across the 6 destinations are rollbackable (6 items, since skill-0's create was superseded by remove)
+    rollbackable = call("history", {"page": 1, "page_size": 20, "status": "rollbackable"})
+    assert rollbackable["total"] == 6
+    assert all(r["can_rollback"] for r in rollbackable["items"])
+

@@ -13,7 +13,7 @@ export function ToolSelect({
   change: (tool: Tool) => void
   label?: string
   available?: Tool[]
-  count?: (tool: Tool) => number
+  count?: (tool: Tool) => number | string
   disabled?: boolean
 }) {
   return (

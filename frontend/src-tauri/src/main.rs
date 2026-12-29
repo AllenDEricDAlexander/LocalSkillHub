@@ -99,6 +99,18 @@ fn copy_text(app: AppHandle, text: String) -> Result<(), String> {
 }
 
 fn main() {
+    let context = tauri::generate_context!();
+    // Dispatch before single-instance handling. A CLI call must not focus or
+    // start a desktop window, even when the same bundle is already running.
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "cli") {
+        match engine::cli(&context.config().identifier) {
+            Ok(code) => std::process::exit(code),
+            Err(error) => {
+                eprintln!("{}", serde_json::json!({ "error": error }));
+                std::process::exit(1);
+            }
+        }
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(window) = app.get_webview_window("main") {
@@ -132,7 +144,7 @@ fn main() {
             open_source,
             copy_text
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("无法启动 LocalSkillHub");
 
     app.run(|app, event| {

@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+"""Run the repository CLI without changing the caller's working directory."""
+
+import os
+import shutil
+import sys
+from pathlib import Path
+
+backend = Path(__file__).resolve().parent / "backend"
+python = backend / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+if python.is_file():
+    launch = [str(python)]
+elif shutil.which("uv"):
+    launch = ["uv", "run", "--project", str(backend), "--frozen", "python"]
+else:
+    sys.exit('{"error":"请安装 uv 或通过桌面程序的 cli 命令运行。"}')
+os.execvp(
+    launch[0],
+    [
+        *launch,
+        "-I",
+        "-c",
+        "import runpy, sys; sys.path.insert(0,sys.argv.pop(1)); runpy.run_module('hub',run_name='__main__')",
+        str(backend),
+        *sys.argv[1:],
+    ],
+)

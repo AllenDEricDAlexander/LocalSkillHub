@@ -1057,27 +1057,138 @@ def _rollback_eligible(db: sqlite3.Connection, event: sqlite3.Row) -> bool:
         return False
 
 
+def _event_row(db: sqlite3.Connection, event: sqlite3.Row, can_rollback: bool | None = None) -> dict:
+    row = {
+        field: event[field]
+        for field in (
+            "id",
+            "created_at",
+            "action",
+            "target_id",
+            "tool",
+            "asset_id",
+            "destination",
+            "status",
+            "message",
+        )
+    }
+    row["can_rollback"] = _rollback_eligible(db, event) if can_rollback is None else can_rollback
+    return row
+
+
 def history(db: sqlite3.Connection) -> list[dict]:
     _init(db)
-    result = []
-    for event in db.execute("SELECT * FROM events ORDER BY id DESC LIMIT 100").fetchall():
-        row = {
-            field: event[field]
-            for field in (
-                "id",
-                "created_at",
-                "action",
-                "target_id",
-                "tool",
-                "asset_id",
-                "destination",
-                "status",
-                "message",
-            )
-        }
-        row["can_rollback"] = _rollback_eligible(db, event)
-        result.append(row)
-    return result
+    return [
+        _event_row(db, event)
+        for event in db.execute("SELECT * FROM events ORDER BY id DESC LIMIT 100").fetchall()
+    ]
+
+
+def history_page(
+    db: sqlite3.Connection,
+    *,
+    page: int = 1,
+    page_size: int = 20,
+    target_id: str = "",
+    tool: str = "",
+    action: str = "",
+    status: str = "",
+    query: str = "",
+) -> dict:
+    _init(db)
+    action_counts: dict[str, int] = {}
+    target_counts: dict[str, int] = {}
+    tool_counts: dict[str, int] = {}
+    status_counts: dict[str, int] = {"success": 0, "error": 0}
+    total_all = 0
+    for row in db.execute(
+        "SELECT action, target_id, tool, status, COUNT(*) AS cnt FROM events GROUP BY action, target_id, tool, status"
+    ).fetchall():
+        cnt = int(row["cnt"])
+        total_all += cnt
+        action_counts[row["action"]] = action_counts.get(row["action"], 0) + cnt
+        target_counts[row["target_id"]] = target_counts.get(row["target_id"], 0) + cnt
+        if row["tool"]:
+            tool_counts[row["tool"]] = tool_counts.get(row["tool"], 0) + cnt
+        status_counts[row["status"]] = status_counts.get(row["status"], 0) + cnt
+
+    clauses: list[str] = []
+    params: list[Any] = []
+    if target_id:
+        clauses.append("e.target_id = ?")
+        params.append(target_id)
+    if tool:
+        clauses.append("e.tool = ?")
+        params.append(tool)
+    if action:
+        clauses.append("e.action = ?")
+        params.append(action)
+    if status in ("success", "error"):
+        clauses.append("e.status = ?")
+        params.append(status)
+    elif status == "rollbackable":
+        placeholders = ",".join("?" for _ in ACTIONS)
+        clauses.append(f"e.status = 'success' AND e.action IN ({placeholders})")
+        params.extend(ACTIONS)
+        clauses.append(
+            """e.id IN (
+                SELECT MAX(e2.id)
+                FROM events e2
+                WHERE e2.status = 'success'
+                  AND e2.rollback_of IS NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM events r WHERE r.rollback_of = e2.id AND r.status = 'success'
+                  )
+                GROUP BY e2.destination
+            )"""
+        )
+    search = query.strip().lower()
+    if search:
+        escaped = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
+        clauses.append(
+            "(LOWER(e.asset_id) LIKE ? ESCAPE '\\' OR LOWER(e.destination) LIKE ? ESCAPE '\\' "
+            "OR LOWER(e.message) LIKE ? ESCAPE '\\' OR LOWER(e.target_id) LIKE ? ESCAPE '\\')"
+        )
+        params.extend([pattern, pattern, pattern, pattern])
+
+    where_sql = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+    if status == "rollbackable":
+        candidates = db.execute(
+            f"SELECT e.* FROM events e{where_sql} ORDER BY e.id DESC", params
+        ).fetchall()
+        eligible = [event for event in candidates if _rollback_eligible(db, event)]
+        total = len(eligible)
+        max_page = max(1, (total + page_size - 1) // page_size)
+        actual_page = min(max(1, page), max_page)
+        start = (actual_page - 1) * page_size
+        items = [_event_row(db, event, True) for event in eligible[start : start + page_size]]
+    else:
+        total = int(
+            db.execute(f"SELECT COUNT(*) FROM events e{where_sql}", params).fetchone()[0]
+        )
+        max_page = max(1, (total + page_size - 1) // page_size)
+        actual_page = min(max(1, page), max_page)
+        offset = (actual_page - 1) * page_size
+        events = db.execute(
+            f"SELECT e.* FROM events e{where_sql} ORDER BY e.id DESC LIMIT ? OFFSET ?",
+            [*params, page_size, offset],
+        ).fetchall()
+        items = [_event_row(db, event) for event in events]
+
+    return {
+        "items": items,
+        "total": total,
+        "page": actual_page,
+        "page_size": page_size,
+        "facets": {
+            "total": total_all,
+            "actions": action_counts,
+            "targets": target_counts,
+            "tools": tool_counts,
+            "statuses": status_counts,
+        },
+    }
 
 
 def rollback(

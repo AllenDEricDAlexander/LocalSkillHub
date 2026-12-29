@@ -1,7 +1,9 @@
 """End-to-end usage reporting with synthetic CLI logs and a private home."""
 
 import json
-from datetime import datetime
+import shutil
+import time
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -21,6 +23,12 @@ def app(tmp_path):
     engine = Operations(root, base / "home")
     create_skill(engine, "demo")
     return engine
+
+
+def install_legacy_duplicate(app, slug):
+    # Old libraries could register the same installation name under multiple IDs.
+    base = app.root / "library/skill"
+    shutil.copytree(base / "demo", base / slug)
 
 
 def create_skill(app, slug):
@@ -79,6 +87,116 @@ def invoke(name="demo"):
 
 def refresh(app):
     return app.dispatch("usage", {"refresh": True})
+
+
+def freeze_time(monkeypatch, now):
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            if tz is None:
+                return now.astimezone().replace(tzinfo=None)
+            return now.astimezone(tz)
+
+    monkeypatch.setattr(usage, "datetime", FrozenDatetime)
+
+
+def test_recent_usage_is_exact_deduplicated_and_excludes_future(app, monkeypatch):
+    now = datetime(2026, 1, 3, 12).astimezone(UTC)
+    midnight = datetime(2026, 1, 3).astimezone(UTC)
+    cutoff = now - timedelta(hours=24)
+    freeze_time(monkeypatch, now)
+    assign(app, "global", "demo")
+    active = app.cfg.home / ".codex/sessions/active.jsonl"
+    archived = app.cfg.home / ".codex/archived_sessions/copy.jsonl"
+    start = {"type": "session_meta", "payload": {"id": "private-session", "cwd": str(app.root)}}
+    read = command("~/.codex/skills/demo/SKILL.md")
+
+    def at(stamp, row):
+        return {**row, "timestamp": stamp.isoformat()}
+
+    put(
+        active,
+        start,
+        turn("outside"),
+        at(cutoff - timedelta(microseconds=1), invoke()),
+        turn("boundary"),
+        at(cutoff, read),
+        at(cutoff, invoke()),
+        turn("yesterday"),
+        at(midnight - timedelta(microseconds=1), read),
+        turn("midnight"),
+        at(midnight, invoke()),
+        turn("now"),
+        at(now, invoke()),
+        turn("future"),
+        at(now + timedelta(hours=1), invoke()),
+    )
+    put(archived, start, turn("boundary"), at(cutoff, read))
+    assert app.dispatch("usage", {})["recent"] == []
+
+    first = refresh(app)
+    recent = first["recent"]
+    expected = [
+        (cutoff, 1, 0),
+        (midnight - timedelta(microseconds=1), 0, 1),
+        (midnight, 1, 0),
+        (now, 1, 0),
+    ]
+    assert recent == [
+        {
+            "date": stamp.astimezone().date().isoformat(),
+            "asset_id": "skill/demo",
+            "tool": "codex",
+            "target_id": "@workspace",
+            "calls": calls,
+            "reads": reads,
+            "last_used": stamp.isoformat(),
+        }
+        for stamp, calls, reads in expected
+    ]
+    assert sum(row["calls"] for row in first["daily"]) == 5
+    assert sum(row["reads"] for row in first["daily"]) == 1
+    assert "private-session" not in json.dumps(recent)
+    assert "SKILL.md" not in json.dumps(recent)
+
+    # Cached facts still use the current reporting window without a rescan.
+    freeze_time(monkeypatch, now + timedelta(seconds=1))
+    cached = app.dispatch("usage", {})
+    assert cached["recent"] == recent[1:]
+    assert cached["daily"] == first["daily"]
+    assert cached["updated_at"] == first["updated_at"]
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="Local timezone control unavailable")
+def test_recent_includes_full_local_day_when_day_is_25_hours(app, monkeypatch):
+    # Fall back one hour. At 23:30 local time, the first 30 minutes of the
+    # local day are older than 24 hours and still belong to today's report.
+    try:
+        with monkeypatch.context() as local:
+            local.setenv("TZ", "EST5EDT,M3.2.0/2,M11.1.0/2")
+            time.tzset()
+            midnight = datetime(2026, 11, 1).astimezone(UTC)
+            now = datetime(2026, 11, 1, 23, 30).astimezone(UTC)
+            assert now - midnight == timedelta(hours=24, minutes=30)
+            freeze_time(local, now)
+            assign(app, "global", "demo")
+            put(
+                app.cfg.home / ".codex/sessions/test.jsonl",
+                turn("earlier"),
+                {**invoke(), "timestamp": (midnight - timedelta(seconds=1)).isoformat()},
+                turn("midnight"),
+                {**invoke(), "timestamp": midnight.isoformat()},
+                turn("within24h"),
+                {**invoke(), "timestamp": (now - timedelta(hours=24)).isoformat()},
+            )
+            recent = refresh(app)["recent"]
+            assert [row["last_used"] for row in recent] == [
+                midnight.isoformat(),
+                (now - timedelta(hours=24)).isoformat(),
+            ]
+            assert {row["date"] for row in recent} == {"2026-11-01"}
+    finally:
+        time.tzset()
 
 
 def test_archived_duplicates_incremental_refresh_and_no_prompts(app, monkeypatch):
@@ -151,7 +269,7 @@ def test_archived_duplicates_incremental_refresh_and_no_prompts(app, monkeypatch
 
 
 def test_nested_project_and_global_versions_are_not_merged(app):
-    create_skill(app, "project-demo")
+    install_legacy_duplicate(app, "project-demo")
     project = app.root.parent / "Nested" / "Child"
     project.mkdir(parents=True)
     for name, p in (("top", project.parent), ("child", project)):
@@ -180,7 +298,7 @@ def test_nested_project_and_global_versions_are_not_merged(app):
 
 
 def test_unmatched_names_reindex_when_mapping_changes(app):
-    create_skill(app, "other")
+    install_legacy_duplicate(app, "other")
     put(app.cfg.home / ".codex/sessions/log.jsonl", turn("t"), invoke(), invoke("unknown:demo"))
     result = refresh(app)
     assert result["unmatched"] == 2 and result["daily"] == []

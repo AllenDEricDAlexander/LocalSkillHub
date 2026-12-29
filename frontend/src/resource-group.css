@@ -1,0 +1,136 @@
+.resource-group-body {
+  gap: 14px;
+}
+
+.resource-group-selection {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: var(--side);
+}
+
+.resource-group-selection-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+  font-size: 13px;
+}
+
+.resource-group-members {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  max-height: 180px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.resource-group-members li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 0 0;
+  font-size: 13px;
+}
+
+.resource-group-members li + li {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.resource-group-members li > div {
+  min-width: 0;
+}
+
+.resource-group-members small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.resource-group-members .resource-icon {
+  flex-shrink: 0;
+}
+
+.resource-group-selection details {
+  margin-top: 7px;
+}
+
+.resource-group-selection summary {
+  color: var(--blue);
+  font-size: 12px;
+}
+
+.resource-group-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.resource-group-actions button {
+  white-space: normal;
+  justify-content: center;
+  gap: 8px;
+  font-size: 13px;
+  min-height: 42px;
+}
+
+.resource-group-actions button[aria-pressed='true'] {
+  color: var(--blue);
+  background: var(--blueTint);
+  border-color: var(--blue);
+}
+
+.resource-group-eligibility {
+  margin-top: -7px;
+}
+
+.resource-group-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.resource-group-fields label:only-child {
+  grid-column: 1 / -1;
+}
+
+.resource-group-fields .select {
+  max-width: none;
+}
+
+.resource-group-fields .select select {
+  height: 38px;
+}
+
+.resource-group-source {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+
+.resource-group-impact {
+  padding: 12px 14px;
+  border-radius: 9px;
+  background: var(--blueTint);
+  font-size: 13px;
+}
+
+.resource-group-impact strong {
+  display: block;
+  color: var(--blue);
+  margin-bottom: 5px;
+}
+
+.resource-group-impact p {
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+@media (max-width: 460px) {
+  .resource-group-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

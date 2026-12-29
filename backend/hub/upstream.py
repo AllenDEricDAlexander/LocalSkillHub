@@ -24,7 +24,7 @@ from . import catalog, upstream_fetch
 PREVIEW_TTL = 60 * 60
 PREVIEWS = "upstream-preview"
 BACKUPS = "upstream-backups"
-WRITABLE = frozenset({"new", "update", "modified"})
+WRITABLE = frozenset({"new", "update"})
 
 
 def _normalized(value: str) -> str:
@@ -38,6 +38,11 @@ def _file_hash(path: Path) -> str:
 
 def _file_map(path: Path) -> dict[str, str]:
     catalog._assert_real_path(path)
+    if path.is_file():
+        catalog._require_file(path)
+        # A single-file payload has no internal relative path, including when
+        # its staged filename differs from the installed TOML filename.
+        return {"": _file_hash(path)}
     files, _ = catalog._walk_payload(path)
     return {
         unicodedata.normalize("NFC", file.relative_to(path).as_posix()): _file_hash(file)
@@ -61,9 +66,23 @@ def _group(source: dict) -> tuple[str, str, str]:
     return source["provider"], _normalized(source["repo"]), _normalized(source["channel"])
 
 
-def _group_info(root: Path, provider: str, repo: str, channel: str, ref: str) -> dict:
-    source = {"provider": provider, "repo": repo, "channel": channel, "path": "", "ref": ref}
-    catalog.upstream_path(root, source)
+def _group_info(
+    root: Path, provider: str, repo: str, channel: str, ref: str, kind: str = "skill"
+) -> dict:
+    kind = catalog._kind(kind)
+    if kind == "subagent" and provider != "github":
+        raise ValueError("Subagent 上游仅支持 GitHub")
+    source = {
+        "provider": provider,
+        "repo": repo,
+        "channel": channel,
+        "path": "",
+        "ref": ref,
+        "kind": kind,
+    }
+    # Validate the tracking coordinate independently of a resource's physical
+    # location. New imports validate the destination when evaluating entries.
+    catalog._upstream_parts(source)
     return source
 
 
@@ -75,13 +94,17 @@ def _inventory(root: Path) -> list[dict]:
 
 
 def _matching(assets: list[dict], group: dict) -> list[dict]:
-    return [a for a in assets if a.get("upstream") and _group(a["upstream"]) == _group(group)]
+    return [
+        a
+        for a in assets
+        if a["kind"] == group.get("kind", "skill")
+        and a.get("upstream")
+        and _group(a["upstream"]) == _group(group)
+    ]
 
 
 def _meta_path(root: Path, asset_id: str) -> Path:
     kind, slug = catalog._asset_key(asset_id)
-    if kind != "skill":
-        raise ValueError("上游来源仅用于 Skill 资源")
     return catalog._repo_path(root, "library", kind, slug, "meta.toml")
 
 
@@ -128,7 +151,35 @@ def _remote_skills(download: Path) -> list[tuple[str, Path]]:
     return sorted(found)
 
 
-def _unique_id(name: str, path: str, group: dict, reserved: set[str]) -> str:
+def _remote_subagents(download: Path) -> list[tuple[str, Path]]:
+    """Discover portable Codex agent definitions, ignoring other TOML files."""
+    catalog._assert_real_path(download)
+    found = []
+    todo = [download]
+    while todo:
+        directory = todo.pop()
+        catalog._require_directory(directory)
+        for child in sorted(directory.iterdir(), reverse=True):
+            if catalog._ignored(child) or catalog._blocked(child):
+                continue
+            catalog._check_stat(child)
+            if child.is_dir():
+                todo.append(child)
+            elif child.suffix.lower() == ".toml":
+                try:
+                    catalog._parse_content("subagent", child.read_bytes().decode("utf-8"))
+                except (OSError, UnicodeError, ValueError):
+                    continue
+                found.append((child.relative_to(download).as_posix(), child))
+    return sorted(found)
+
+
+def _payload_exists(path: Path, kind: str) -> bool:
+    entry = path / "SKILL.md" if kind == "skill" else path
+    return entry.exists() or entry.is_symlink()
+
+
+def _unique_id(name: str, path: str, group: dict, reserved: set[str], kind: str) -> str:
     name = catalog._portable_name(name)
     candidate = name[:64].rstrip(".")
     if _normalized(candidate) in reserved:
@@ -143,7 +194,7 @@ def _unique_id(name: str, path: str, group: dict, reserved: set[str]) -> str:
             attempt += 1
     catalog._slug(candidate)
     reserved.add(_normalized(candidate))
-    return f"skill/{candidate}"
+    return f"{kind}/{candidate}"
 
 
 def _item(
@@ -154,6 +205,8 @@ def _item(
     reason: str,
     local: dict[str, str] | None = None,
     remote: dict[str, str] | None = None,
+    *,
+    sync_metadata: bool = False,
 ) -> dict:
     before, after = local or {}, remote or {}
     added = len(after.keys() - before.keys())
@@ -166,6 +219,7 @@ def _item(
         "path": path,
         "asset_id": asset_id,
         "status": status,
+        "sync_metadata": sync_metadata,
         "reason": reason,
         "added": added,
         "removed": removed,
@@ -173,14 +227,39 @@ def _item(
     }
 
 
+def is_writable(row: dict) -> bool:
+    """Whether a freshly evaluated row can be selected for application."""
+    return row["status"] in WRITABLE or row["sync_metadata"]
+
+
 def _evaluate(
-    root: Path, download: Path, group: dict, revision: str, paths: list[str] | None = None
+    root: Path,
+    download: Path,
+    group: dict,
+    revision: str,
+    paths: list[str] | None = None,
+    *,
+    assets: list[dict] | None = None,
 ) -> list[dict]:
     """Compute visible records and validation fingerprints from the current tree."""
-    assets = _inventory(root)
+    if assets is None:
+        assets = _inventory(root)
+    kind = group.get("kind", "skill")
     matching = _matching(assets, group)
     existing = {_normalized(a["upstream"]["path"]): a for a in matching}
-    reserved = {_normalized(a["slug"]) for a in assets if a["kind"] == "skill"}
+    if len(existing) != len(matching):
+        raise ValueError("来源组内存在重复的上游路径，请先统一来源记录")
+    reserved = {_normalized(a["slug"]) for a in assets if a["kind"] == kind}
+    reserved_names = {_normalized(a["name"]): a["id"] for a in assets if a["kind"] == kind}
+    tracked_paths = {
+        (
+            a["upstream"]["provider"],
+            _normalized(a["upstream"]["repo"]),
+            _normalized(a["upstream"]["path"]),
+        ): a["id"]
+        for a in assets
+        if a["kind"] == kind and a.get("upstream")
+    }
     registered = [root / a["source"] for a in assets]
     visited: set[str] = set()
     results = []
@@ -204,26 +283,36 @@ def _evaluate(
         if set(paths) != {a["upstream"]["path"] for a in matching}:
             raise ValueError("来源组已登记的路径发生变化，请重新检查上游")
         for path in paths:
-            catalog.upstream_path(root, {**group, "path": path})
+            # Tracking coordinates may differ from the existing payload path,
+            # for example when a resource follows a fork.
+            coordinate = {**group, "path": path}
+            catalog._upstream_parts(coordinate)
+            catalog._check_upstream_kind(kind, coordinate)
     candidates = (
-        _remote_skills(download)
+        (_remote_skills(download) if kind == "skill" else _remote_subagents(download))
         if paths is None
-        else [
-            (path, download / path)
-            for path in paths
-            if (download / path / "SKILL.md").exists() or (download / path / "SKILL.md").is_symlink()
-        ]
+        else [(path, download / path) for path in paths if _payload_exists(download / path, kind)]
     )
+    if kind == "subagent" and paths is None:
+        # Report invalid registered agent definitions as conflicts rather than
+        # silently dropping them when discovering new, valid TOML files.
+        discovered = {_normalized(path) for path, _ in candidates}
+        candidates.extend(
+            (a["upstream"]["path"], download / a["upstream"]["path"])
+            for entry, a in existing.items()
+            if entry not in discovered and _payload_exists(download / a["upstream"]["path"], kind)
+        )
+        candidates.sort()
     for path, remote_dir in candidates:
         entry = _normalized(path)
         prior = existing.get(entry)
         if entry in visited:
-            raise ValueError("上游含有大小写重复的 Skill 路径")
+            raise ValueError("上游含有大小写重复的资源路径")
         visited.add(entry)
         asset_id = prior["id"] if prior else ""
         name = prior["name"] if prior else (remote_dir.name if path else group["repo"].split("/")[-1])
         source = {
-            **group,
+            **{key: value for key, value in group.items() if key != "kind"},
             "path": prior["upstream"]["path"] if prior else path,
             "revision": revision,
             "digest": "",
@@ -232,26 +321,49 @@ def _evaluate(
         before = {}
         after = {}
         metadata_hash = ""
+        sync_metadata = False
+        restore_alias = False
         destination = None
         try:
-            remote_entry = remote_dir / "SKILL.md"
+            catalog._assert_real_path(remote_dir)
+            remote_entry = remote_dir / "SKILL.md" if kind == "skill" else remote_dir
             catalog._require_file(remote_entry)
-            name, _ = catalog._parse_content("skill", remote_entry.read_bytes().decode("utf-8"))
+            name, _ = catalog._parse_content(kind, remote_entry.read_bytes().decode("utf-8"))
             after = _file_map(remote_dir)
             source["digest"] = _digest(after)
             if not prior:
-                asset_id = _unique_id(name, path, group, reserved)
-            destination = catalog.upstream_path(root, source)
+                owner = reserved_names.get(_normalized(name))
+                if owner:
+                    raise ValueError(f"已存在同名资源 {owner}，请使用已登记的资源")
+                owner = tracked_paths.get(
+                    (group["provider"], _normalized(group["repo"]), _normalized(path))
+                )
+                if owner:
+                    raise ValueError(f"上游路径已由 {owner} 跟踪，请使用已登记的资源")
+                asset_id = _unique_id(name, path, group, reserved, kind)
             if prior:
                 metadata_hash = _file_hash(_meta_path(root, prior["id"]))
-                before = _file_map(root / prior["source"])
-                if destination != root / prior["source"]:
-                    raise ValueError("上游来源记录与原资源目录不一致")
-                if name != prior["name"]:
+                destination = root / prior["source"]
+                before = _file_map(destination)
+                payload_name = prior.get("payload_name", prior["name"])
+                # Earlier imports prefixed the name inside SKILL.md to keep
+                # installations distinct. Restore upstream bytes, keeping that
+                # local installation name in metadata instead. An unrelated
+                # rename or a second upstream rename still needs review.
+                restore_alias = (
+                    kind == "skill"
+                    and prior["upstream"]["modified"]
+                    and "payload_name" not in prior
+                    and name == Path(path).name
+                    and payload_name.endswith("-" + name)
+                )
+                if name != payload_name and not restore_alias:
                     raise ValueError(
-                        f"上游 Skill 名称由 {prior['name']} 变为 {name}，更新可能破坏原有分发配置"
+                        f"上游资源名称由 {payload_name} 变为 {name}，更新可能破坏原有分发配置"
                     )
+                name = prior["name"]
             else:
+                destination = catalog.upstream_path(root, source, kind)
                 if destination.exists():
                     raise ValueError("目标目录已有未注册内容，请先检查对应文件")
                 if any(_overlap(destination, target) for target in registered):
@@ -260,20 +372,24 @@ def _evaluate(
                 raise ValueError("目标目录与其他候选资源重叠")
             planned.append(destination)
             if prior is None:
-                status, reason = "new", "可导入此 Skill"
+                status, reason = "new", "可导入此资源"
+                reserved_names[_normalized(name)] = asset_id
             elif before == after:
-                status, reason = "same", "文件内容与上游一致"
-            elif (
-                prior["upstream"].get("modified")
-                or not prior["upstream"].get("digest")
-                or (_digest(before) != prior["upstream"]["digest"])
-            ):
-                status, reason = "modified", "存在本地定制或未记录的内容变更，覆盖前须明确确认"
+                sync_metadata = any(
+                    prior["upstream"][key] != source[key] for key in ("revision", "digest", "modified")
+                )
+                status = "same"
+                reason = "文件内容一致，可同步上游版本记录" if sync_metadata else "文件内容与上游一致"
             else:
-                status, reason = "update", "上游提供了不同版本的文件"
+                status = "update"
+                reason = (
+                    f"恢复上游原文，保留安装名 {name}"
+                    if restore_alias
+                    else "文件内容不同，可拉取上游版本覆盖"
+                )
         except (OSError, UnicodeError, ValueError, yaml.YAMLError) as exc:
             status, reason = "conflict", str(exc)
-        row = _item(path, name, asset_id, status, reason, before, after)
+        row = _item(path, name, asset_id, status, reason, before, after, sync_metadata=sync_metadata)
         results.append(
             {
                 "row": row,
@@ -281,6 +397,7 @@ def _evaluate(
                 "local_digest": _digest(before) if prior and before else "",
                 "remote_digest": _digest(after) if after else "",
                 "meta_digest": metadata_hash,
+                **({"restore_alias": True} if restore_alias else {}),
                 "updated_at": prior["updated_at"] if prior else "",
             }
         )
@@ -317,6 +434,50 @@ def _cache_dir(root: Path, token: str) -> Path:
     return catalog._repo_path(root, ".local", PREVIEWS, token)
 
 
+def _record_preview(
+    root: Path,
+    cache: Path,
+    group: dict,
+    revision: str,
+    paths: list[str] | None,
+    *,
+    assets: list[dict] | None = None,
+    download: Path | None = None,
+) -> dict:
+    """Record an inspected snapshot. The caller holds the workspace lock."""
+    if not isinstance(revision, str) or not revision.strip():
+        raise ValueError("上游未返回有效版本")
+    state = _evaluate(
+        root,
+        download if download is not None else cache / "download",
+        group,
+        revision,
+        paths,
+        assets=assets,
+    )
+    token = cache.name
+    record = {
+        "version": 1,
+        "token": token,
+        "created": time.time(),
+        "group": group,
+        "revision": revision,
+        "paths": paths,
+        "state": state,
+    }
+    (cache / "preview.json").write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+    return {
+        "token": token,
+        "provider": group["provider"],
+        "repo": group["repo"],
+        "channel": group["channel"],
+        "ref": group["ref"],
+        "revision": revision,
+        "kind": group.get("kind", "skill"),
+        "items": [entry["row"] for entry in state],
+    }
+
+
 @catalog._user_errors
 def preview(
     root: Path,
@@ -325,6 +486,7 @@ def preview(
     channel: str = "default",
     ref: str = "",
     *,
+    kind: str = "skill",
     registered_only: bool = False,
     workspace_lock: AbstractContextManager | None = None,
 ) -> dict:
@@ -334,7 +496,7 @@ def preview(
     # to use the workspace while fetching into this preview's private cache.
     lock = workspace_lock if workspace_lock is not None else nullcontext()
     with lock:
-        group = _group_info(root, provider, repo, channel, ref)
+        group = _group_info(root, provider, repo, channel, ref, kind)
         matching = _matching(_inventory(root), group)
     if matching:
         tracked = matching[0]["upstream"]
@@ -345,42 +507,26 @@ def preview(
             raise ValueError("该组已有跟踪分支或版本，请使用其他组别跟踪不同版本")
         group["ref"] = tracked["ref"]
     if registered_only and not matching:
-        raise ValueError("该来源组尚未登记 Skill，请先探索上游资源")
+        raise ValueError("该来源组尚未登记资源，请先探索上游资源")
     paths = sorted({a["upstream"]["path"] for a in matching}) if registered_only else None
     cache = _cache_dir(root, token)
     download = cache / "download"
     download.mkdir(parents=True, exist_ok=False)
     try:
         revision = upstream_fetch.fetch(provider, group["repo"], group["ref"], download, paths=paths)
-        if not isinstance(revision, str) or not revision.strip():
-            raise ValueError("上游未返回有效版本")
         with lock:
-            state = _evaluate(root, download, group, revision, paths)
-        record = {
-            "version": 1,
-            "token": token,
-            "created": time.time(),
-            "group": group,
-            "revision": revision,
-            "paths": paths,
-            "state": state,
-        }
-        (cache / "preview.json").write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
-        return {
-            "token": token,
-            "provider": provider,
-            "repo": group["repo"],
-            "channel": group["channel"],
-            "ref": group["ref"],
-            "revision": revision,
-            "items": [entry["row"] for entry in state],
-        }
+            return _record_preview(root, cache, group, revision, paths)
     except BaseException:
         shutil.rmtree(cache)
         raise
 
 
 def _copy_payload(source: Path, destination: Path) -> None:
+    catalog._assert_real_path(source)
+    if source.is_file():
+        catalog._require_file(source)
+        shutil.copy2(source, destination, follow_symlinks=False)
+        return
     files, directories = catalog._walk_payload(source)
     destination.mkdir()
     for directory in directories:
@@ -401,6 +547,7 @@ class _Transfer:
     existing: bool
     local_digest: str
     meta_digest: str
+    metadata_only: bool
     created: list[Path] = field(default_factory=list)
     moved_payload: bool = False
     moved_meta: bool = False
@@ -432,16 +579,19 @@ class _Transfer:
 
     def install(self) -> None:
         self.validate_local()
-        self._mkdirs(self.destination.parent)
+        if not self.metadata_only:
+            self._mkdirs(self.destination.parent)
         self._mkdirs(self.meta.parent)
         self.backup.mkdir(parents=True)
         if self.existing:
-            self.destination.rename(self.backup / "payload")
-            self.moved_payload = True
+            if not self.metadata_only:
+                self.destination.rename(self.backup / "payload")
+                self.moved_payload = True
             self.meta.rename(self.backup / "meta.toml")
             self.moved_meta = True
-        (self.stage / "payload").rename(self.destination)
-        self.installed_payload = True
+        if not self.metadata_only:
+            (self.stage / "payload").rename(self.destination)
+            self.installed_payload = True
         (self.stage / "meta.toml").rename(self.meta)
         self.installed_meta = True
 
@@ -461,28 +611,39 @@ class _Transfer:
                 pass
 
 
-def _prepare(root: Path, cache: Path, backup: Path, entries: list[dict]) -> list[_Transfer]:
+def _prepare(
+    root: Path, cache: Path, backup: Path, download: Path, entries: list[dict]
+) -> list[_Transfer]:
     transfers = []
     stage_root = cache / "stage"
     for entry in entries:
         row, source = entry["row"], entry["source"]
-        _, slug = catalog._asset_key(row["asset_id"])
+        kind, slug = catalog._asset_key(row["asset_id"])
         meta = _meta_path(root, row["asset_id"])
         existing = row["status"] != "new"
-        destination = catalog.upstream_path(root, source)
+        metadata_only = row["sync_metadata"]
         if existing:
             catalog._require_file(meta)
-            metadata = catalog._canonical_metadata(
-                tomllib.loads(meta.read_text(encoding="utf-8")), "skill"
-            )
+            raw = tomllib.loads(meta.read_text(encoding="utf-8"))
+            physical = catalog.stored_source(raw)
+            if physical is None:
+                raise ValueError("本地资源位置已变化，请重新检查上游")
+            destination = catalog.upstream_path(root, physical, kind)
+            metadata = catalog._canonical_metadata(raw, kind)
         else:
+            destination = catalog.upstream_path(root, source, kind)
             metadata = {"category": "未分类", "tags": [], "imported_scope": ""}
+        if entry.get("restore_alias"):
+            metadata["install_name"] = row["name"]
         metadata["upstream"] = {**metadata.get("upstream", {}), **source}
         staged = stage_root / slug
         staged.mkdir()
-        remote = cache / "download" / row["path"]
-        _copy_payload(remote, staged / "payload")
-        if digest(staged / "payload") != entry["remote_digest"]:
+        remote = download / row["path"]
+        fingerprint_dir = remote
+        if not metadata_only:
+            _copy_payload(remote, staged / "payload")
+            fingerprint_dir = staged / "payload"
+        if digest(fingerprint_dir) != entry["remote_digest"]:
             raise ValueError("预览文件内容已变化，请重新检查上游")
         catalog._atomic_write(
             staged / "meta.toml",
@@ -497,6 +658,7 @@ def _prepare(root: Path, cache: Path, backup: Path, entries: list[dict]) -> list
             existing,
             entry["local_digest"],
             entry["meta_digest"],
+            metadata_only,
         )
         transfer.validate_local()
         transfers.append(transfer)
@@ -521,6 +683,7 @@ def _read_preview(cache: Path) -> dict:
                 isinstance(record["group"].get(key), str)
                 for key in ("provider", "repo", "channel", "ref")
             )
+            or record["group"].get("kind", "skill") not in ("skill", "subagent")
             or not isinstance(record["revision"], str)
             or (record["paths"] is not None and not isinstance(record["paths"], list))
         ):
@@ -545,29 +708,45 @@ def discard(root: Path, token: str) -> dict:
 
 
 @catalog._user_errors
-def apply(root: Path, token: str, keys: list[str], allow_modified: bool = False) -> dict:
+def apply(
+    root: Path,
+    token: str,
+    keys: list[str],
+    allow_modified: bool = False,
+    *,
+    download: Path | None = None,
+) -> dict:
+    """Apply explicitly selected content updates and version-record corrections."""
     root = catalog._root(root)
     cache = _cache_dir(root, token)
     record = _read_preview(cache)
     if time.time() - record["created"] > PREVIEW_TTL:
         raise ValueError("上游预览已过期，请重新检查上游")
     group = record["group"]
-    _group_info(root, group["provider"], group["repo"], group["channel"], group["ref"])
+    _group_info(
+        root,
+        group["provider"],
+        group["repo"],
+        group["channel"],
+        group["ref"],
+        group.get("kind", "skill"),
+    )
     if not isinstance(keys, list) or not keys or not all(isinstance(key, str) for key in keys):
-        raise ValueError("请先选择需要导入或更新的 Skill")
+        raise ValueError("请先选择需要导入或更新的资源")
     if not isinstance(allow_modified, bool):
-        raise ValueError("覆盖本地定制需要明确的布尔确认")  # noqa: TRY004 - invalid user input
+        raise ValueError("allow_modified 必须为布尔值")  # noqa: TRY004 - legacy client parameter
+    # allow_modified is retained for compatibility. Selection authorizes replacement
+    # with the downloaded upstream snapshot, regardless of local customization.
     if len(set(keys)) != len(keys):
         raise ValueError("所选资源重复，请重新选择")
-    state = _evaluate(root, cache / "download", group, record["revision"], record["paths"])
+    download = download if download is not None else cache / "download"
+    state = _evaluate(root, download, group, record["revision"], record["paths"])
     if state != record["state"]:
         raise ValueError("本地资源或预览文件已发生变化，请重新检查上游")
     by_key = {entry["row"]["key"]: entry for entry in state}
-    if any(key not in by_key or by_key[key]["row"]["status"] not in WRITABLE for key in keys):
-        raise ValueError("所选 Skill 存在不可应用的操作，请重新选择")
+    if any(key not in by_key or not is_writable(by_key[key]["row"]) for key in keys):
+        raise ValueError("所选资源存在不可应用的操作，请重新选择")
     selected = [by_key[key] for key in keys]
-    if any(entry["row"]["status"] == "modified" for entry in selected) and not allow_modified:
-        raise ValueError("所选 Skill 包含本地定制，须确认备份并覆盖后才能应用")
 
     backup = catalog._repo_path(root, ".local", BACKUPS, token)
     if backup.exists() or (cache / "stage").exists():
@@ -581,7 +760,7 @@ def apply(root: Path, token: str, keys: list[str], allow_modified: bool = False)
     started = []
     backup_created = False
     try:
-        transfers = _prepare(root, cache, backup, selected)
+        transfers = _prepare(root, cache, backup, download, selected)
         backup.mkdir(parents=True, exist_ok=False)
         backup_created = True
         backup_record = {**record, "applied_keys": keys}
@@ -611,4 +790,9 @@ def apply(root: Path, token: str, keys: list[str], allow_modified: bool = False)
         raise
     # A committed backup prevents replay even if cache cleanup fails.
     shutil.rmtree(cache, ignore_errors=True)
-    return {"applied": len(selected), "backup": backup.relative_to(root).as_posix()}
+    synced = sum(transfer.metadata_only for transfer in transfers)
+    return {
+        "applied": len(transfers) - synced,
+        "synced": synced,
+        "backup": backup.relative_to(root).as_posix(),
+    }

@@ -1,4 +1,17 @@
-import { assignedIds, providerLabels, toolNames, tools, type Asset, type Project, type Kind, type Upstream } from './api'
+import {
+  assignedIds,
+  providerLabels,
+  toolNames,
+  tools,
+  type Asset,
+  type Project,
+  type Kind,
+  type Tool,
+  type Upstream,
+} from './api'
+
+export type GroupBy = 'source' | 'category' | 'scope' | 'none'
+export type SortBy = 'name' | 'updated' | 'assigned'
 
 export type Filters = {
   kind: Kind | 'all'
@@ -8,6 +21,9 @@ export type Filters = {
   origin: string
   upstream: string
   scope: string
+  tool?: Tool | '-none' | ''
+  groupBy?: GroupBy
+  sort?: SortBy
 }
 export const defaults: Filters = {
   kind: 'all',
@@ -17,9 +33,18 @@ export const defaults: Filters = {
   origin: '',
   upstream: '',
   scope: '',
+  tool: '',
+  groupBy: 'source',
+  sort: 'name',
 }
 export function saveFilters(value: Filters) {
-  sessionStorage.setItem('lsh-search', JSON.stringify(value))
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.setItem('lsh-search', JSON.stringify(value))
+    }
+  } catch {
+    // Ignore storage access errors
+  }
 }
 
 type Source = Pick<Upstream, 'provider' | 'repo'>
@@ -30,12 +55,11 @@ export function repoKey(source: Source) {
 }
 
 export function upstreamOptions(assets: Asset[]): UpstreamOption[] {
-  // A repository may have several channels and multiple versions of the same
-  // installation name. Every library ID is independently selectable.
+  // Count every linked resource ID, including agent definitions.
   const repos = new Map<string, UpstreamOption>()
   const seen = new Set<string>()
   for (const asset of assets) {
-    if (asset.kind !== 'skill' || !asset.upstream || seen.has(asset.id)) continue
+    if (!asset.upstream || seen.has(asset.id)) continue
     seen.add(asset.id)
     const key = repoKey(asset.upstream)
     const { provider, repo } = asset.upstream
@@ -58,7 +82,10 @@ export function toggleVisible(checked: Set<string>, visibleIds: string[], check:
   }
   return next
 }
-export const sourceLabels = [...Object.values(providerLabels), '本地']
+export const sourceLabels = [...Object.values(providerLabels), '本地', '已关联']
+export function matchesOrigin(asset: Asset, origin: string) {
+  return origin === '已关联' ? !!asset.upstream : !origin || sourceLabel(asset) === origin
+}
 export const areas = [
   '前端',
   '后端',
@@ -73,9 +100,18 @@ export const areas = [
 ]
 
 export function categories(assets: Asset[]) {
-  const present = new Set(assets.map((asset) => asset.category))
+  const present = new Set(assets.map((asset) => asset.category || '未分类'))
   const rest = [...present].filter((name) => !areas.includes(name)).sort((a, b) => a.localeCompare(b, 'zh'))
   return [...areas.filter((name) => present.has(name)), ...rest]
+}
+
+export function categoryOptions(assets: Asset[]) {
+  const counts = new Map<string, number>()
+  for (const asset of assets) {
+    const name = asset.category || '未分类'
+    counts.set(name, (counts.get(name) || 0) + 1)
+  }
+  return categories(assets).map((name) => ({ name, count: counts.get(name) || 0 }))
 }
 
 export function tagOptions(assets: Asset[]) {
@@ -93,10 +129,6 @@ export function importedScope(asset: Asset) {
   return sourceLabels.includes(asset.origin) || asset.origin === asset.upstream?.repo
     ? ''
     : asset.origin || ''
-}
-
-function isGlobal(name: string) {
-  return name === '全局' || name.endsWith(' 全局')
 }
 
 export function scopeNames(asset: Asset, refs: Project[]) {
@@ -123,8 +155,9 @@ export function scopeDetails(asset: Asset, refs: Project[]) {
 }
 
 export const generalScopes = [
-  { value: 'global', label: '全局' },
-  { value: '-projects', label: '全部项目' },
+  { value: '-assigned', label: '已分配' },
+  { value: 'global', label: '全局分配' },
+  { value: '-projects', label: '项目已分配' },
   { value: '-none', label: '未分配' },
 ]
 
@@ -133,46 +166,55 @@ function sameProject(a: string, b: string) {
 }
 
 export function scopeOptions(assets: Asset[], targets: Project[]) {
+  const assigned = assignments(assets, targets)
   const projects = targets.filter((target) => target.id !== 'global')
-  const importedProjects = new Set(
-    assets
-      .filter(
-        (asset) =>
-          !targets.some((target) => tools.some((tool) => assignedIds(target.assignments, tool).includes(asset.id))),
-      )
-      .map(importedScope)
-      .filter(
-        (name) =>
-          name &&
-          !isGlobal(name) &&
-          !projects.some((t) => sameProject(t.name, name) || sameProject(t.id, name)),
-      ),
-  )
+  const countFor = (value: string) =>
+    assets.filter((asset) => matchesScope(asset, assigned.get(asset.id) || [], value, targets)).length
   return [
-    ...generalScopes,
-    ...projects.map((t) => ({ value: t.id, label: t.name })),
-    ...[...importedProjects]
-      .sort((a, b) => a.localeCompare(b))
-      .map((name) => ({
-        value: '-import:' + name,
-        label: name,
-      })),
+    ...generalScopes.map((item) => ({ ...item, count: countFor(item.value), group: 'general' as const })),
+    ...projects.map((t) => ({
+      value: t.id,
+      label: t.name,
+      count: countFor(t.id),
+      group: 'project' as const,
+    })),
   ]
 }
 
-export function matchesScope(asset: Asset, refs: Project[], scope: string, targets: Project[]) {
+export function matchesScope(asset: Asset, refs: Project[], scope: string, _targets: Project[]) {
   if (!scope) return true
   if (scope === '-none') return refs.length === 0
-  if (refs.length) {
-    return scope === '-projects' ? refs.some((t) => t.id !== 'global') : refs.some((t) => t.id === scope)
+  if (scope === '-assigned') return refs.length > 0
+  if (scope === 'global') return refs.some((t) => t.id === 'global')
+  if (scope === '-projects') return refs.some((t) => t.id !== 'global')
+  if (scope.startsWith('-import:')) {
+    return refs.length === 0 && sameProject(importedScope(asset), scope.slice('-import:'.length))
   }
-  const previous = importedScope(asset)
-  if (!previous) return false
-  if (scope === 'global') return isGlobal(previous)
-  if (scope === '-projects') return !isGlobal(previous)
-  if (scope.startsWith('-import:')) return sameProject(previous, scope.slice('-import:'.length))
-  const target = targets.find((t) => t.id === scope)
-  return !!target && (sameProject(previous, target.name) || sameProject(previous, target.id))
+  return refs.some((t) => t.id === scope)
+}
+
+export function matchesTool(asset: Asset, targets: Project[], tool = '') {
+  if (!tool) return true
+  if (tool === '-none') {
+    return !targets.some((t) => tools.some((key) => assignedIds(t.assignments, key).includes(asset.id)))
+  }
+  return targets.some((t) => assignedIds(t.assignments, tool as Tool).includes(asset.id))
+}
+
+export function toolFilterOptions(assets: Asset[], targets: Project[]) {
+  const assetIds = new Set(assets.map((asset) => asset.id))
+  return tools
+    .map((tool) => {
+      const matched = new Set<string>()
+      for (const target of targets) {
+        for (const id of assignedIds(target.assignments, tool)) {
+          if (assetIds.has(id)) matched.add(id)
+        }
+      }
+      return { tool, label: toolNames[tool], count: matched.size }
+    })
+    .filter((item) => item.count > 0)
+    .sort((a, b) => b.count - a.count || tools.indexOf(a.tool) - tools.indexOf(b.tool))
 }
 
 export function textMatch(a: Asset, query: string, refs: Project[] = []) {
@@ -182,7 +224,8 @@ export function textMatch(a: Asset, query: string, refs: Project[] = []) {
     a.id,
     a.summary,
     a.description,
-    a.category,
+    a.category || '未分类',
+    !a.upstream ? a.group : '',
     ...a.tags,
     sourceLabel(a),
     a.upstream?.repo,
@@ -203,7 +246,8 @@ export function textMatch(a: Asset, query: string, refs: Project[] = []) {
 export function assignments(assets: Asset[], targets: Project[]) {
   const assigned = new Map<string, Project[]>(assets.map((a) => [a.id, []]))
   for (const t of targets)
-    for (const id of new Set(tools.flatMap((key) => assignedIds(t.assignments, key)))) assigned.get(id)?.push(t)
+    for (const id of new Set(tools.flatMap((key) => assignedIds(t.assignments, key))))
+      assigned.get(id)?.push(t)
   return assigned
 }
 export function results(
@@ -212,22 +256,135 @@ export function results(
   assigned: Map<string, Project[]>,
   targets: Project[],
 ) {
-  const { kind, category, query, tag, origin, scope } = filters
+  const { kind, category, query, tag, origin, scope, tool = '', sort = 'name' } = filters
   return assets
     .filter((a) => {
       if (kind !== 'all' && a.kind !== kind) return false
-      if (category && category !== a.category) return false
+      if (category && category !== (a.category || '未分类')) return false
       if (tag && !a.tags.includes(tag)) return false
-      if (origin && sourceLabel(a) !== origin) return false
+      if (!matchesOrigin(a, origin)) return false
       if (!matchesUpstream(a, filters.upstream)) return false
+      if (!matchesTool(a, targets, tool)) return false
       const refs = assigned.get(a.id) ?? []
       if (!matchesScope(a, refs, scope, targets)) return false
       return textMatch(a, query, refs)
     })
-    .sort(
-      (a, b) =>
+    .sort((a, b) => {
+      if (sort === 'updated') {
+        const diff = (b.updated_at || '').localeCompare(a.updated_at || '')
+        if (diff) return diff
+      } else if (sort === 'assigned') {
+        const diff = (assigned.get(b.id)?.length || 0) - (assigned.get(a.id)?.length || 0)
+        if (diff) return diff
+      }
+      return (
         a.kind.localeCompare(b.kind) ||
         a.name.localeCompare(b.name, 'en') ||
-        a.slug.localeCompare(b.slug, 'en'),
-    )
+        a.slug.localeCompare(b.slug, 'en')
+      )
+    })
+}
+
+export type ResourceGroup = {
+  key: string
+  title: string
+  source: string
+  custom: boolean
+  assets: Asset[]
+}
+
+export function resourceGroupLabel(group: ResourceGroup) {
+  return (group.custom ? '本地自定义分组' : group.source) + ' · ' + group.title
+}
+
+export function groupResources(assets: Asset[]) {
+  const bySource = new Map<string, ResourceGroup>()
+  for (const asset of assets) {
+    const category = asset.category || '未分类'
+    const customGroup = !asset.upstream ? asset.group?.trim() || '' : ''
+    const key = asset.upstream
+      ? repoKey(asset.upstream)
+      : customGroup
+        ? 'local-group:' + customGroup
+        : 'local:' + category
+    const group = bySource.get(key) ?? {
+      key,
+      title: asset.upstream?.repo || customGroup || category,
+      source: sourceLabel(asset),
+      custom: !!customGroup,
+      assets: [],
+    }
+    group.assets.push(asset)
+    bySource.set(key, group)
+  }
+  const sourceOrder = [...Object.values(providerLabels), '本地']
+  return [...bySource.values()].sort(
+    (a, b) => sourceOrder.indexOf(a.source) - sourceOrder.indexOf(b.source) || a.title.localeCompare(b.title, 'zh'),
+  )
+}
+
+export function groupResourcesBy(
+  assets: Asset[],
+  mode: GroupBy = 'source',
+  assigned?: Map<string, Project[]>,
+  targets: Project[] = [],
+): ResourceGroup[] {
+  if (!assets.length) return []
+  if (mode === 'none') {
+    return [{ key: 'flat:all', title: '全部资源', source: '', custom: false, assets }]
+  }
+  if (mode === 'category') {
+    const byCat = new Map<string, ResourceGroup>()
+    for (const asset of assets) {
+      const cat = asset.category || '未分类'
+      const key = 'category:' + cat
+      const group = byCat.get(key) ?? {
+        key,
+        title: cat,
+        source: '分类',
+        custom: false,
+        assets: [],
+      }
+      group.assets.push(asset)
+      byCat.set(key, group)
+    }
+    const orderedCats = categories(assets)
+    return orderedCats.map((cat) => byCat.get('category:' + cat)!).filter(Boolean)
+  }
+  if (mode === 'scope') {
+    const scopeMap = assigned ?? assignments(assets, targets)
+    const byScope = new Map<string, ResourceGroup>()
+    const ensure = (key: string, title: string, source: string) => {
+      let group = byScope.get(key)
+      if (!group) {
+        group = { key, title, source, custom: false, assets: [] }
+        byScope.set(key, group)
+      }
+      return group
+    }
+    for (const asset of assets) {
+      const refs = scopeMap.get(asset.id) || []
+      if (!refs.length) {
+        ensure('scope:-none', '未分配', '空闲').assets.push(asset)
+      } else {
+        for (const ref of refs) {
+          ensure(
+            'scope:' + ref.id,
+            ref.id === 'global' ? '全局分配' : ref.name,
+            ref.id === 'global' ? '全局' : '项目',
+          ).assets.push(asset)
+        }
+      }
+    }
+    const order = ['scope:global', ...targets.filter((t) => t.id !== 'global').map((t) => 'scope:' + t.id), 'scope:-none']
+    return [...byScope.values()].sort((a, b) => {
+      const ai = order.indexOf(a.key)
+      const bi = order.indexOf(b.key)
+      if (ai !== -1 && bi !== -1) return ai - bi
+      if (ai !== -1) return -1
+      if (bi !== -1) return 1
+      return a.title.localeCompare(b.title, 'zh')
+    })
+  }
+  return groupResources(assets)
 }

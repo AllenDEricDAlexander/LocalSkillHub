@@ -8,7 +8,7 @@ import os
 import sqlite3
 from collections import defaultdict
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Lock
 
@@ -323,6 +323,9 @@ class UsageIndex:
                     with self.hub.lock:
                         resolver = Resolver(self.hub)
                     with db:
+                        # CLI and desktop have separate in-process locks. Serialize
+                        # the fingerprint read and subsequent writes in SQLite.
+                        db.execute("BEGIN IMMEDIATE")
                         self._refresh(db, resolver)
                 return self._report(db)
 
@@ -372,8 +375,15 @@ class UsageIndex:
             ) WHERE n = 1 ORDER BY ts, asset, tool, target
         """)
         daily = {}
+        recent = []
+        now = datetime.now(UTC)
+        # Use the offset in effect at local midnight, which may differ from the
+        # current offset on days when daylight saving time changes.
+        midnight = datetime.combine(now.astimezone().date(), datetime.min.time()).astimezone(UTC)
+        recent_since = min(midnight, now - timedelta(hours=24))
         for ts, asset, tool, target, called in rows:
-            date = datetime.fromisoformat(ts).astimezone().date().isoformat()
+            occurred = datetime.fromisoformat(ts)
+            date = occurred.astimezone().date().isoformat()
             row = daily.setdefault(
                 (date, asset, tool, target),
                 {
@@ -387,8 +397,21 @@ class UsageIndex:
             )
             row["calls" if called else "reads"] += 1
             row["last_used"] = ts
+            if recent_since <= occurred <= now:
+                recent.append(
+                    {
+                        "date": date,
+                        "asset_id": asset,
+                        "tool": tool,
+                        "target_id": target,
+                        "calls": called,
+                        "reads": 1 - called,
+                        "last_used": ts,
+                    }
+                )
         return {
             "daily": list(daily.values()),
+            "recent": recent,
             "updated_at": meta[0] if meta else None,
             "files": files,
             "skipped": skipped or 0,

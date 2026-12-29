@@ -95,6 +95,41 @@ def test_github_ref_resolution_and_grouped_extraction(destination, monkeypatch):
     assert not (destination / "docs").exists()
 
 
+def test_github_extracts_registered_toml_file_together_with_skill_directory(destination, monkeypatch):
+    _fake_transport(
+        monkeypatch,
+        _archive(
+            {
+                "repo/agents/reviewer.toml": b"agent",
+                "repo/agents/reviewer-extra.toml": b"unselected",
+                "repo/skills/example/SKILL.md": b"skill",
+                "repo/skills/example/docs/ref.txt": b"reference",
+                "repo/config.toml": b"config",
+            }
+        ),
+    )
+    assert (
+        upstream_fetch.fetch(
+            "github",
+            "user/repo",
+            _SHA,
+            destination,
+            paths=["agents/reviewer.toml", "agents/missing.toml", "skills/example"],
+        )
+        == _SHA
+    )
+    files = {
+        path.relative_to(destination).as_posix(): path.read_bytes()
+        for path in destination.rglob("*")
+        if path.is_file()
+    }
+    assert files == {
+        "agents/reviewer.toml": b"agent",
+        "skills/example/SKILL.md": b"skill",
+        "skills/example/docs/ref.txt": b"reference",
+    }
+
+
 @pytest.mark.parametrize("repo", ["sample", "@public_org/sample"])
 def test_skillhub_queries_version_and_pins_download(destination, monkeypatch, repo):
     calls = _fake_transport(monkeypatch, _archive({"sample/SKILL.md": b"test"}))

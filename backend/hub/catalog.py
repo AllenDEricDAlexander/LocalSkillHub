@@ -181,10 +181,9 @@ def _upstream_parts(upstream: dict) -> tuple[str, ...]:
 def _read_upstream(value: dict, kind: str) -> dict | None:
     if "upstream" not in value:
         return None
-    if kind != "skill":
-        raise ValueError("上游仓库仅支持 Skill")
     upstream = value["upstream"]
     _upstream_parts(upstream)
+    _check_upstream_kind(kind, upstream)
     result = {
         "provider": upstream["provider"],
         "repo": upstream["repo"],
@@ -200,9 +199,20 @@ def _read_upstream(value: dict, kind: str) -> dict | None:
     return result
 
 
+def stored_source(value: dict) -> dict | None:
+    """A fork or local takeover keeps installed links at their existing path."""
+    return value.get("managed_source") or value.get("upstream")
+
+
 def _asset_metadata(value: dict, kind: str) -> dict:
     category, tags = _check_meta(value.get("category"), value.get("tags", []))
     upstream = _read_upstream(value, kind)
+    physical = (
+        _read_upstream({"upstream": value["managed_source"]}, kind)
+        if "managed_source" in value
+        else None
+    )
+    group = _optional_text(value.get("group", ""), "本地分组")
     legacy_origin = _optional_text(value.get("origin", ""), "来源")
     origin_tags = _check_tags(value.get("origin_tags", []))
     summary = _optional_text(value.get("summary", ""), "用途")
@@ -233,6 +243,8 @@ def _asset_metadata(value: dict, kind: str) -> dict:
         "imported_scope": imported_scope,
         "summary": summary,
         "upstream": upstream,
+        **({"group": group} if group else {}),
+        **({"managed_source": physical} if physical else {}),
     }
 
 
@@ -249,9 +261,14 @@ def _canonical_metadata(value: dict, kind: str) -> dict:
     return updated
 
 
-def _meta_bytes(category: str, tags: list[str], summary: str | None = None) -> bytes:
+def _meta_bytes(category: str, tags: list[str], summary: str | None = None, group: str = "") -> bytes:
     category, tags = _check_meta(category, tags)
     value = {"category": category, "tags": tags, "imported_scope": ""}
+    trimmed_group = _optional_text(group, "本地分组")
+    if len(trimmed_group) > 64 or any(unicodedata.category(char) == "Cc" for char in group):
+        raise ValueError("本地分组最多 64 个字符且不能含有控制字符")
+    if trimmed_group:
+        value["group"] = trimmed_group
     if summary is not None:
         value["summary"] = _optional_text(summary, "用途")
     return tomli_w.dumps(value).encode("utf-8")
@@ -263,16 +280,12 @@ def _updated_meta(
     category: str,
     tags: list[str],
     summary: str | None,
-    *,
-    mark_modified: bool = False,
 ) -> bytes | None:
     value = tomllib.loads(path.read_text(encoding="utf-8"))
     category, tags = _check_meta(category, tags)
     updated = {**_canonical_metadata(value, kind), "category": category, "tags": tags}
     if summary is not None:
         updated["summary"] = _optional_text(summary, "用途")
-    if mark_modified and "upstream" in value:
-        updated["upstream"] = {**value["upstream"], "modified": True}
     if updated == value:
         return None
     return tomli_w.dumps(updated).encode("utf-8")
@@ -318,12 +331,23 @@ def _repo_path(root: Path, *parts: str) -> Path:
     return path
 
 
+def _check_upstream_kind(kind: str, upstream: dict) -> None:
+    if _kind(kind) == "subagent" and (
+        upstream["provider"] != "github" or not upstream.get("path", "").lower().endswith(".toml")
+    ):
+        raise ValueError("Subagent 需要 GitHub 仓库中的 TOML 文件路径")
+
+
 @_user_errors
-def upstream_path(root: Path, upstream: dict) -> Path:
+def upstream_path(root: Path, upstream: dict, kind: str = "skill") -> Path:
     """Resolve a portable upstream payload coordinate under the repository."""
     path = _repo_path(_root(root), *_upstream_parts(upstream))
+    _check_upstream_kind(kind, upstream)
     if path.exists():
-        _require_directory(path)
+        if kind == "subagent":
+            _require_file(path)
+        else:
+            _require_directory(path)
     return path
 
 
@@ -333,24 +357,30 @@ def _path_identity(path: Path) -> tuple[str, ...]:
 
 def _upstream_conflicts(root: Path) -> dict[str, list[str]]:
     """Find overlapping registered payloads even when other metadata is invalid."""
-    base = _repo_path(root, "library", "skill")
-    if not base.exists():
-        return {}
     claims = {}
-    for item in base.iterdir():
-        if item.name.startswith("."):
-            continue
+    for kind in KINDS:
         try:
-            slug = _slug(item.name)
-            meta = _repo_path(root, "library", "skill", slug, "meta.toml")
-            _require_file(meta)
-            value = tomllib.loads(meta.read_text(encoding="utf-8"))
-            if "upstream" in value:
-                claims[slug] = _path_identity(upstream_path(root, value["upstream"]))
-        except (ValueError, OSError, UnicodeError):
-            # Malformed entries are reported by inventory. Valid coordinates
-            # still reserve their paths even if their metadata fields differ.
+            base = _repo_path(root, "library", kind)
+            if not base.is_dir():
+                continue
+            entries = list(base.iterdir())
+        except (OSError, ValueError):
+            # Inventory reports inaccessible roots independently.
             continue
+        for item in entries:
+            if item.name.startswith("."):
+                continue
+            try:
+                slug = _slug(item.name)
+                meta = _repo_path(root, "library", kind, slug, "meta.toml")
+                _require_file(meta)
+                value = tomllib.loads(meta.read_text(encoding="utf-8"))
+                source = stored_source(value)
+                if source is not None:
+                    path = upstream_path(root, source, kind)
+                    claims[f"{kind}/{slug}"] = _path_identity(path)
+            except (ValueError, OSError, UnicodeError):
+                continue
     conflicts = {}
     for slug, path in claims.items():
         overlaps = [
@@ -436,12 +466,32 @@ def _parse_content(kind: str, content: str) -> tuple[str, str]:
             end = next(i for i, line in enumerate(lines[1:], 1) if line.strip() == "---")
         except StopIteration as exc:
             raise ValueError("SKILL.md 的 YAML 元数据缺少结束分隔符 ---") from exc
-        value = yaml.safe_load("\n".join(lines[1:end]))
+        header = lines[1:end]
+        try:
+            value = yaml.safe_load("\n".join(header))
+        except yaml.scanner.ScannerError as error:
+            # Some upstream descriptions contain unquoted inline code such as
+            # `scroll-behavior: smooth`. Parse that scalar without editing the file.
+            mark = error.problem_mark
+            if not mark or not 0 <= mark.line < len(header):
+                raise
+            line = header[mark.line]
+            text = line.removeprefix("description:").strip()
+            if (
+                not line.startswith("description:")
+                or not re.search(r"`[^`]*: [^`]*`", text)
+                or not text[0].isalnum()
+            ):
+                raise
+            header[mark.line] = "description: " + json.dumps(text, ensure_ascii=False)
+            value = yaml.safe_load("\n".join(header))
     else:
         value = tomllib.loads(content)
     if not isinstance(value, dict):
         raise ValueError("资源元数据需要键值对")  # noqa: TRY004 - invalid file
-    name = _portable_name(value.get("name"))
+    if not isinstance(value.get("name"), str) or not value["name"].strip():
+        raise ValueError("请在资源正文中填写 name 字段")
+    name = _portable_name(value["name"])
     payload_name = name if kind == "skill" else f"{name}.toml"
     if payload_name.casefold() == "meta.toml":
         raise ValueError("这是资源元数据的保留名称")
@@ -476,15 +526,16 @@ def _entry(
     value = tomllib.loads(meta_file.read_text(encoding="utf-8"))
     metadata = _asset_metadata(value, kind)
     children = [path for path in asset_dir.iterdir() if path != meta_file and not _ignored(path)]
-    upstream = metadata["upstream"]
+    upstream = stored_source(metadata)
     if upstream is not None:
         if children:
             raise ValueError("上游资源元数据目录应只含 meta.toml")
         conflicts = _upstream_conflicts(root) if upstream_conflicts is None else upstream_conflicts
-        if slug in conflicts:
-            others = "、".join(f"skill/{other}" for other in conflicts[slug])
+        asset_id = f"{kind}/{slug}"
+        if asset_id in conflicts:
+            others = "、".join(conflicts[asset_id])
             raise ValueError(f"上游资源路径与其他资源重叠：{others}")
-        payload = upstream_path(root, upstream)
+        payload = upstream_path(root, upstream, kind)
     else:
         if len(children) != 1:
             raise ValueError("资源目录应只含 meta.toml 与一个资源文件或目录")
@@ -504,12 +555,18 @@ def _entry(
     expected = name if kind == "skill" else f"{name}.toml"
     if upstream is None and payload.name != expected:
         raise ValueError(f"资源目录或文件名应与声明匹配，预期名称为 {expected!r}")
+    # A migrated installation can have a stable directory name even when the
+    # upstream uses a shorter name in its manifest, e.g. two distinct devtools.
+    install_name = (
+        _portable_name(value["install_name"]) if upstream and "install_name" in value else name
+    )
     modified = max(path.stat().st_mtime for path in [meta_file, *files])
     row = {
         "id": f"{kind}/{slug}",
         "kind": kind,
         "slug": slug,
-        "name": name,
+        "name": install_name,
+        **({"payload_name": name} if install_name != name else {}),
         "description": description,
         **metadata,
         "source": payload.relative_to(root).as_posix(),
@@ -524,6 +581,7 @@ def inventory(root: Path) -> tuple[list[dict], list[str]]:
     root = _root(root)
     assets: list[dict] = []
     issues: list[str] = []
+    conflicts = _upstream_conflicts(root)
     for kind in sorted(KINDS):
         try:
             base = _repo_path(root, "library", kind)
@@ -531,7 +589,6 @@ def inventory(root: Path) -> tuple[list[dict], list[str]]:
                 continue
             _require_directory(base)
             paths = sorted(path for path in base.iterdir() if not path.name.startswith("."))
-            conflicts = _upstream_conflicts(root) if kind == "skill" else {}
         except (ValueError, OSError) as exc:
             issues.append(f"{kind}: {exc}")
             continue
@@ -555,12 +612,16 @@ def detail(root: Path, asset_id: str) -> dict:
     return {**row, "content": content, "tree": tree}
 
 
-def _new_asset_dir(root: Path, kind: str, slug: str) -> tuple[Path, Path]:
+def _new_asset_dir(root: Path, kind: str, slug: str, name: str) -> tuple[Path, Path]:
     base = _repo_path(root, "library", kind)
     base.mkdir(parents=True, exist_ok=True)
     destination = base / slug
     if any(path.name.casefold() == slug.casefold() for path in base.iterdir()):
         raise ValueError(f"资源已存在，请改用其他 ID：{kind}/{slug}")
+    assets, _ = inventory(root)
+    for asset in assets:
+        if asset["kind"] == kind and asset["name"].casefold() == name.casefold():
+            raise ValueError(f"已有同名资源 {asset['id']}，请直接分配已有资源")
     staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=base))
     return destination, staging
 
@@ -587,6 +648,17 @@ def _atomic_write(path: Path, content: bytes, *, newer_than: str | None = None) 
         temp.unlink(missing_ok=True)
 
 
+def _write_new_asset(staging: Path, kind: str, name: str, content: bytes, metadata: bytes) -> None:
+    """Populate a private staging directory using the shared local resource layout."""
+    if kind == "skill":
+        (staging / name).mkdir()
+        entry = staging / name / "SKILL.md"
+    else:
+        entry = staging / f"{name}.toml"
+    entry.write_bytes(content)
+    (staging / "meta.toml").write_bytes(metadata)
+
+
 @_user_errors
 def save(
     root: Path,
@@ -598,22 +670,17 @@ def save(
     create: bool,
     *,
     summary: str | None = None,
+    group: str = "",
 ) -> dict:
     root = _root(root)
     kind, slug = _kind(kind), _slug(slug)
     name, _ = _parse_content(kind, content)
     payload_data = content.encode("utf-8")
     if create:
-        meta = _meta_bytes(category, tags, summary)
-        destination, staging = _new_asset_dir(root, kind, slug)
+        meta = _meta_bytes(category, tags, summary, group)
+        destination, staging = _new_asset_dir(root, kind, slug, name)
         try:
-            if kind == "skill":
-                (staging / name).mkdir()
-                entry = staging / name / "SKILL.md"
-            else:
-                entry = staging / f"{name}.toml"
-            entry.write_bytes(payload_data)
-            (staging / "meta.toml").write_bytes(meta)
+            _write_new_asset(staging, kind, name, payload_data, meta)
             if destination.exists() or destination.is_symlink():
                 raise ValueError(f"资源已存在，请改用其他 ID：{kind}/{slug}")
             staging.rename(destination)
@@ -622,14 +689,16 @@ def save(
                 shutil.rmtree(staging)
     else:
         old, old_content, _, entry = _entry(root, kind, slug)
-        if name != old["name"]:
+        if name != old.get("payload_name", old["name"]):
             raise ValueError("修改 name 会导致已分配的链接失效，请创建新资源")
         meta_path = _repo_path(root, "library", kind, slug, "meta.toml")
         # Browser textareas normalize line endings, including on an unchanged
         # CRLF file. Avoid replacing its inode or original bytes in that case.
         original_text = old_content.replace("\r\n", "\n").replace("\r", "\n")
         changed_content = content.replace("\r\n", "\n").replace("\r", "\n") != original_text
-        meta = _updated_meta(meta_path, kind, category, tags, summary, mark_modified=changed_content)
+        if changed_content and old["upstream"]:
+            raise ValueError("已关联资源请向上游提交修改，再拉取更新")
+        meta = _updated_meta(meta_path, kind, category, tags, summary)
         if changed_content:
             _atomic_write(entry, payload_data, newer_than=old["updated_at"])
         try:
@@ -672,10 +741,11 @@ def remove(root: Path, asset_id: str) -> None:
     trash = _repo_path(root, ".local", "trash")
     trash.mkdir(parents=True, exist_ok=True)
     backup = trash / f"{kind}-{slug}-{uuid.uuid4().hex}"
-    if row["upstream"] is None:
+    physical = stored_source(row)
+    if physical is None:
         source.rename(backup)
         return
-    payload = upstream_path(root, row["upstream"])
+    payload = upstream_path(root, physical, kind)
     backup.mkdir()
     moved_payload = backup / "payload"
     try:
@@ -782,17 +852,18 @@ def import_asset(
     tags: list[str],
     *,
     summary: str | None = None,
+    group: str = "",
 ) -> dict:
     root = _root(root)
     kind, slug = _kind(kind), _slug(slug)
     path = _external_path(path)
-    meta = _meta_bytes(category, tags, summary)
+    meta = _meta_bytes(category, tags, summary, group)
     row = _scan_one(path, kind)
     if row["error"]:
         raise ValueError(row["error"])
-    destination, staging = _new_asset_dir(root, kind, slug)
+    name = row["name"]
+    destination, staging = _new_asset_dir(root, kind, slug, name)
     try:
-        name = row["name"]
         if kind == "skill":
             if staging.is_relative_to(path):
                 raise ValueError("导入目录不能包含资源库本身")

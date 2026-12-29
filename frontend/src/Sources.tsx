@@ -1,48 +1,41 @@
 import { useMemo, useState } from 'react'
 import {
-  Box,
-  ChevronRight,
-  Download,
-  ExternalLink,
+  AlertTriangle,
+  ArrowDownToLine,
+  CheckCircle2,
+  CloudDownload,
   FolderGit2,
+  FolderInput,
   LoaderCircle,
   Plus,
   RefreshCw,
-  ShieldCheck,
 } from 'lucide-react'
-import { hub, errorText, openSource, providerLabels, type Asset, type Provider, type Upstream } from './api'
-import { assignments, defaults, repoKey, saveFilters, scopeDetails, sourceLabel, textMatch } from './catalog'
-import { Alert, DialogButtons, Empty, Modal, SearchBox, useTask } from './ui'
+import { hub, errorText, providerLabels, type Asset, type Provider, type Kind, kindNames } from './api'
+import { assignments, repoKey, scopeDetails, sourceLabel } from './catalog'
+import { Alert, DialogButtons, Modal, SearchBox, useTask } from './ui'
 import { useHub } from './state'
 
-type Coordinate = Pick<Upstream, 'provider' | 'repo' | 'channel' | 'ref'>
-type Group = { id: string; source: Coordinate; assets: Asset[]; revisions: string[] }
-type Candidate = {
-  key: string
-  name: string
-  path: string
-  asset_id: string
-  status: keyof typeof labels
-  reason: string
-  added: number
-  removed: number
-  changed: number
-}
-type Preview = Coordinate & { token: string; revision: string; items: Candidate[] }
-type Check = { revision?: string; error?: string; busy?: boolean }
+import {
+  type Coordinate,
+  type Preview,
+  type Group,
+  canPull,
+  type Candidate,
+  upstreamGroups,
+  fingerprint,
+} from './upstream'
+import { useUpstream } from './useUpstream'
+
 const labels = {
   new: '可导入',
   update: '可更新',
-  modified: '本地有修改',
   missing: '上游已移除',
   same: '内容一致',
   conflict: '冲突',
 }
 const platforms = providerLabels
 const shortVersion = (v: string) => (v.match(/^[a-f0-9]{40}$/i) ? v.slice(0, 9) : v)
-const identifier = (s: Coordinate) => [s.provider, s.repo, s.channel, s.ref].join(':')
 const groupTitle = (v: string) => (v === 'default' ? '默认组' : v === 'stellar' ? 'Stellar-Enclosure' : v)
-const releaseKey = (s: Coordinate) => [repoKey(s), s.ref].join(':')
 function byRepo(groups: Group[]) {
   const all = new Map<string, Group[]>()
   for (const g of groups) {
@@ -61,24 +54,13 @@ function byRepo(groups: Group[]) {
     .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key))
 }
 
-function upstreamGroups(assets: Asset[]) {
-  const list = new Map<string, Group>()
-  for (const a of assets) {
-    if (!a.upstream) continue
-    const { provider, repo, channel, ref, revision } = a.upstream
-    const source = { provider, repo, channel, ref }
-    const id = identifier(source)
-    const group: Group = list.get(id) ?? { id, source, assets: [], revisions: [] }
-    group.assets.push(a)
-    if (!group.revisions.includes(revision)) group.revisions.push(revision)
-    list.set(id, group)
-  }
-  return Array.from(list.values()).sort(
-    (a, b) => b.assets.length - a.assets.length || a.source.repo.localeCompare(b.source.repo),
-  )
-}
-
-function parseCoordinate(provider: Provider, input: string, ref: string, channel: string): Coordinate {
+function parseCoordinate(
+  kind: Kind,
+  provider: Provider,
+  input: string,
+  ref: string,
+  channel: string,
+): Coordinate {
   let repo = input.trim().replace(/\/+$/, '')
   if (provider === 'github') {
     repo = repo.replace(/^https:\/\/github\.com\//i, '').replace(/\.git$/i, '')
@@ -87,29 +69,29 @@ function parseCoordinate(provider: Provider, input: string, ref: string, channel
     repo = repo.replace(/^https:\/\/skillhub\.cn\/skills\//i, '')
     if (!/^(?:@[\w.-]+\/)?[\w.-]+$/.test(repo)) throw new Error('请输入 SkillHub 包名或 @命名空间/包名。')
   }
-  return { provider, repo, channel: channel.trim() || 'default', ref: ref.trim() }
+  return { kind, provider, repo, channel: channel.trim() || 'default', ref: ref.trim() }
 }
-function statusText(group: Group, info?: Check) {
-  if (!info) return '未检查'
-  if (info.busy) return '检查中…'
-  if (info.error) return '检查失败'
-  if (group.revisions.every((r) => !r)) return '待比对内容'
-  return group.revisions.every((r) => r === info.revision) ? '版本一致' : '版本有差异'
-}
-
-function Compare({ preview, onClose }: { preview: Preview; onClose: () => void }) {
+function Compare({
+  preview,
+  onClose,
+  record,
+}: {
+  preview: Preview
+  onClose: () => void
+  record: ReturnType<typeof useUpstream>['recordPreview']
+}) {
   const { refresh } = useHub()
   const { busy, error, run } = useTask()
   const [checked, setChecked] = useState<string[]>([])
   const [confirm, setConfirm] = useState(false)
-  const [approve, setApprove] = useState(false)
+  const resourceName = kindNames[preview.kind]
   const [search, setSearch] = useState('')
   const selected = preview.items.filter((a) => checked.includes(a.key))
-  const modified = selected.some((a) => a.status === 'modified')
+  const records = selected.filter((a) => a.sync_metadata).length
   const visible = preview.items.filter((a) =>
     [a.name, a.path].join(' ').toLowerCase().includes(search.trim().toLowerCase()),
   )
-  const safe = visible.filter((a) => a.status === 'new' || a.status === 'update')
+  const safe = visible.filter(canPull)
   const pickedAll = !!safe.length && safe.every((a) => checked.includes(a.key))
   function close() {
     if (busy) return
@@ -118,18 +100,20 @@ function Compare({ preview, onClose }: { preview: Preview; onClose: () => void }
   }
   function apply() {
     void run(async () => {
-      const result = await hub<{ applied: number; backup: string }>('upstream_apply', {
+      const result = await hub<{ applied: number; synced: number; backup: string }>('upstream_apply', {
         token: preview.token,
         keys: checked,
-        allow_modified: modified && approve,
       })
-      onClose()
-      await refresh(
-        '已写入 ' +
-          result.applied +
-          ' 个 Skill' +
-          (selected.some((a) => a.status !== 'new') ? '，原版本已备份' : ''),
+      const latest = await refresh(
+        [
+          result.applied && '已写入 ' + result.applied + ' 项',
+          result.synced && '已对齐 ' + result.synced + ' 条版本记录',
+        ]
+          .filter(Boolean)
+          .join('，'),
       )
+      if (latest) record(preview, latest, checked)
+      onClose()
     })
   }
   return (
@@ -140,17 +124,20 @@ function Compare({ preview, onClose }: { preview: Preview; onClose: () => void }
           <div>
             <strong>{preview.repo}</strong>
             <small>
-              {platforms[preview.provider]} · {groupTitle(preview.channel)} · {shortVersion(preview.revision)}
+              {platforms[preview.provider]} · {kindNames[preview.kind]} · {shortVersion(preview.revision)}
             </small>
           </div>
         </div>
         {!confirm && preview.items.length > 0 && (
           <>
-            <SearchBox value={search} set={setSearch} placeholder="搜索 Skill 或上游路径" />
+            <SearchBox value={search} set={setSearch} placeholder={'搜索 ' + resourceName + ' 或上游路径'} />
             <div className="row row-wrap">
               <label>
                 <input
                   type="checkbox"
+                  ref={(el) => {
+                    if (el) el.indeterminate = !pickedAll && safe.some((a) => checked.includes(a.key))
+                  }}
                   checked={pickedAll}
                   disabled={!safe.length}
                   onChange={() => {
@@ -162,9 +149,9 @@ function Compare({ preview, onClose }: { preview: Preview; onClose: () => void }
                     )
                   }}
                 />
-                全选当前可导入、可更新项 ({safe.length})
+                全选可拉取项 ({safe.length})
               </label>
-              <small>本地定制需单独选择</small>
+              <small>按上游内容覆盖，未选项保持原样</small>
             </div>
           </>
         )}
@@ -176,7 +163,7 @@ function Compare({ preview, onClose }: { preview: Preview; onClose: () => void }
                   <input
                     type="checkbox"
                     checked={checked.includes(item.key)}
-                    disabled={!['new', 'update', 'modified'].includes(item.status)}
+                    disabled={!canPull(item)}
                     onChange={(e) =>
                       setChecked(
                         e.target.checked ? [...checked, item.key] : checked.filter((k) => k !== item.key),
@@ -196,24 +183,21 @@ function Compare({ preview, onClose }: { preview: Preview; onClose: () => void }
                   )}
                 </span>
               </label>
-              <span className={'chip ' + item.status}>{labels[item.status]}</span>
+              <span className={'chip ' + item.status}>
+                {item.sync_metadata ? '仅同步版本' : labels[item.status]}
+              </span>
             </div>
           ))}
           {!visible.length && !confirm && (
             <p className="pad">
-              {preview.items.length ? '没有符合条件的 Skill' : '没有发现包含 SKILL.md 的有效目录。'}
+              {preview.items.length ? '没有匹配项' : '没有发现有效的 ' + resourceName + ' 资源。'}
             </p>
           )}
         </div>
         {confirm && (
           <>
-            <p>将备份现有版本，保留本地分类和标签。已关联的软链接会立即读取更新后的内容。</p>
-            {modified && (
-              <label className="risk">
-                <input type="checkbox" checked={approve} onChange={(e) => setApprove(e.target.checked)} />
-                我已核对所选的本地修改，同意用上游版本替换。
-              </label>
-            )}
+            <p>已有文件会先备份，再用上游内容覆盖。保留用途、分组和分配，已链接的工具会立即读到新内容。</p>
+            {records > 0 && <small>其中 {records} 项内容一致，只校正版本记录。</small>}
           </>
         )}
         <Alert>{error}</Alert>
@@ -225,7 +209,6 @@ function Compare({ preview, onClose }: { preview: Preview; onClose: () => void }
             confirm
               ? () => {
                   setConfirm(false)
-                  setApprove(false)
                 }
               : close
           }
@@ -237,11 +220,7 @@ function Compare({ preview, onClose }: { preview: Preview; onClose: () => void }
             下一步 ({selected.length})
           </button>
         ) : (
-          <button
-            className={modified ? 'danger' : 'primary'}
-            disabled={busy || !selected.length || (modified && !approve)}
-            onClick={apply}
-          >
+          <button className="primary" disabled={busy || !selected.length} onClick={apply}>
             {busy && <LoaderCircle className="spin" />}确认写入 {selected.length} 项
           </button>
         )}
@@ -251,28 +230,42 @@ function Compare({ preview, onClose }: { preview: Preview; onClose: () => void }
 }
 
 function SourceForm({
+  kind: initialKind,
   asset,
   onClose,
   onPreview,
 }: {
+  kind: Kind
   asset?: Asset
   onClose: () => void
   onPreview: (p: Preview) => void
 }) {
   const { data, refresh } = useHub()
+  const [kind, setKind] = useState(initialKind)
   const [provider, setProvider] = useState<Provider>('github')
   const [repo, setRepo] = useState('')
-  const [channel, setChannel] = useState('default')
   const [ref, setRef] = useState('')
   const [path, setPath] = useState('')
-  const { busy, error, run } = useTask()
+  const { busy, error, run, setError } = useTask()
   return (
-    <Modal title={asset ? '关联已有 Skill' : '从上游导入'} close={onClose} locked={busy}>
+    <Modal
+      title={asset ? '关联已有 ' + kindNames[kind] : '从上游导入 ' + kindNames[kind]}
+      close={onClose}
+      locked={busy}
+    >
       <form
         onSubmit={(e) => {
           e.preventDefault()
           void run(async () => {
-            const source = parseCoordinate(provider, repo, ref, channel)
+            const source = parseCoordinate(kind, provider, repo, ref, 'default')
+            const existing = data.assets.find(
+              (a) =>
+                a.kind === kind &&
+                a.upstream &&
+                repoKey(a.upstream) === repoKey(source) &&
+                a.upstream.ref === source.ref,
+            )
+            if (existing?.upstream) source.channel = existing.upstream.channel
             if (asset) {
               await hub('upstream_bind', {
                 ...source,
@@ -299,22 +292,48 @@ function SourceForm({
               </div>
             </div>
           )}
-          <div className="segments">
-            {(['github', 'skillhub'] as const).map((v) => (
-              <button
-                key={v}
-                disabled={busy}
-                type="button"
-                aria-pressed={v === provider}
-                onClick={() => {
-                  setProvider(v)
-                  setRepo('')
-                  setRef('')
-                }}
-              >
-                {platforms[v]}
-              </button>
-            ))}
+          {!asset && (
+            <div className="segments" role="group" aria-label="导入资源类型">
+              {(['skill', 'subagent'] as const).map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  disabled={busy}
+                  aria-pressed={kind === value}
+                  onClick={() => {
+                    setKind(value)
+                    setError('')
+                    if (value === 'subagent' && provider !== 'github') {
+                      setProvider('github')
+                      setRepo('')
+                      setRef('')
+                    }
+                  }}
+                >
+                  {kindNames[value]}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="segments" role="group" aria-label="上游平台">
+            {(['github', 'skillhub'] as const)
+              .filter((v) => kind === 'skill' || v === 'github')
+              .map((v) => (
+                <button
+                  key={v}
+                  disabled={busy}
+                  type="button"
+                  aria-pressed={v === provider}
+                  onClick={() => {
+                    setProvider(v)
+                    setError('')
+                    setRepo('')
+                    setRef('')
+                  }}
+                >
+                  {platforms[v]}
+                </button>
+              ))}
           </div>
           <label>
             {provider === 'github' ? '公开仓库地址' : 'SkillHub 包名'}
@@ -332,47 +351,40 @@ function SourceForm({
           </label>
           {asset && (
             <label>
-              上游相对目录
+              {kind === 'skill' ? '上游相对目录' : '仓库内 TOML 文件路径'}
               <input
                 value={path}
                 spellCheck={false}
                 disabled={busy}
-                placeholder="例如 skills/example，根目录留空"
+                required={kind === 'subagent'}
+                placeholder={
+                  kind === 'skill'
+                    ? '例如 skills/example，根目录留空'
+                    : '例如 categories/core/api-designer.toml'
+                }
                 onChange={(e) => setPath(e.target.value)}
               />
             </label>
           )}
-          <div className="fields">
-            <label>
-              {provider === 'github' ? '跟踪分支或标签' : '指定版本'}
-              <input
-                value={ref}
-                disabled={busy}
-                placeholder={provider === 'github' ? '默认分支' : '留空跟踪最新版'}
-                onChange={(e) => setRef(e.target.value)}
-              />
-            </label>
-            <label>
-              组别
-              <input
-                disabled={busy}
-                maxLength={64}
-                value={channel}
-                placeholder="default"
-                onChange={(e) => setChannel(e.target.value)}
-              />
-            </label>
-          </div>
+          <label>
+            {provider === 'github' ? '跟踪分支或标签' : '指定版本'}
+            <input
+              value={ref}
+              disabled={busy}
+              placeholder={provider === 'github' ? '默认分支' : '留空跟踪最新版'}
+              onChange={(e) => setRef(e.target.value)}
+            />
+          </label>
           <small>
             {asset
-              ? '将库内目录移至指定来源分组，不下载或替换正文。首次更新时按本地定制保护。请核对仓库与相对目录。'
-              : '同一仓库的不同组别可独立维护。预览仅将文件下载到本机缓存，不会创建链接。'}
+              ? '关联时保留正文。以后主动拉取时，上游文件会覆盖本地内容。'
+              : '预览会从上游下载并比对文件。只写入你选中的资源，不创建链接。'}
           </small>
           <Alert>{error}</Alert>
         </div>
         <DialogButtons
           close={onClose}
-          action={asset ? '移动并关联' : busy ? '正在读取上游' : '预览 Skill'}
+          action={asset ? '确认关联' : busy ? '正在读取上游' : '预览 ' + kindNames[kind]}
           disabled={!repo.trim()}
           busy={busy}
         />
@@ -381,307 +393,392 @@ function SourceForm({
   )
 }
 
-export function Sources() {
-  const {
-    data: { assets, targets },
-    go,
-  } = useHub()
-  const groups = useMemo(() => upstreamGroups(assets), [assets])
-  const assigned = useMemo(() => assignments(assets, targets), [assets, targets])
-  const local = assets.filter((a) => a.kind === 'skill' && !a.upstream)
-  const [expanded, setExpanded] = useState<Set<string>>(new Set())
-  const [filter, setFilter] = useState('')
-  const [unbound, setUnbound] = useState(false)
-  const [editing, setEditing] = useState<{ asset?: Asset }>()
-  const [preview, setPreview] = useState<Preview>()
-  const [pending, setPending] = useState('')
-  const [checks, setChecks] = useState<Record<string, Check>>({})
-  const [errors, setErrors] = useState<Record<string, string>>({})
-  const [checking, setChecking] = useState(false)
-  const external = useTask()
-  const search = filter.trim().toLowerCase()
-  const repositories = byRepo(groups)
-  const shown = repositories.filter((r) =>
-    r.channels.some((g) =>
-      [g.source.repo, g.source.channel, g.source.provider, ...g.assets.map((a) => a.name)]
-        .join(' ')
-        .toLowerCase()
-        .includes(search),
-    ),
+type Check = { item?: Candidate; error?: string; checking?: boolean }
+export const hasDifference = (check?: Check) =>
+  !!check && (!!check.error || (!!check.item && (check.item.status !== 'same' || check.item.sync_metadata)))
+
+export function UpdateBadge({ check }: { check?: Check }) {
+  if (!check) return null
+  if (check.checking)
+    return (
+      <span className="update-badge">
+        <LoaderCircle className="spin" />
+        比对中
+      </span>
+    )
+  const { item, error } = check
+  if (!item && !error) return null
+  const label = error ? '检查失败' : item?.sync_metadata ? '待对齐' : labels[item!.status]
+  const blocked = error || item?.status === 'conflict' || item?.status === 'missing'
+  return (
+    <span
+      className={'update-badge ' + (blocked ? 'blocked' : hasDifference(check) ? 'different' : 'same')}
+      title={error || item?.reason}
+    >
+      {blocked ? <AlertTriangle /> : !hasDifference(check) ? <CheckCircle2 /> : null}
+      {label}
+    </span>
   )
-  const filtered = shown.flatMap((r) => r.channels)
-  const untracked = local.filter((a) => textMatch(a, search, assigned.get(a.id)))
-  async function check(group: Group) {
-    setChecks((c) => ({ ...c, [releaseKey(group.source)]: { busy: true } }))
-    let result: Check
-    try {
-      result = await hub<Check>('upstream_check', group.source)
-    } catch (e) {
-      result = { error: errorText(e) }
-    }
-    setChecks((c) => ({ ...c, [releaseKey(group.source)]: result }))
-  }
-  async function checkAll() {
-    setChecking(true)
-    try {
-      const queue = [...new Map(filtered.map((g) => [releaseKey(g.source), g])).values()]
-      const worker = async () => {
-        while (queue.length) {
-          const group = queue.shift()
-          if (group) await check(group)
-        }
+}
+
+export function useLibraryUpstream() {
+  const { data } = useHub()
+  const sync = useUpstream()
+  const [editing, setEditing] = useState<{ kind: Kind; asset?: Asset }>()
+  const [preview, setPreview] = useState<Preview>()
+  const [choices, setChoices] = useState<Group[]>()
+  const [pending, setPending] = useState('')
+  const [error, setError] = useState('')
+  const [pull, setPull] = useState<{ assets: Asset[]; title: string }>()
+  const locked = sync.running || !!pending
+  const checks = useMemo(() => {
+    const map = new Map<string, Check>()
+    for (const g of upstreamGroups(data.assets)) {
+      const info = sync.checks[g.id]
+      const checking = sync.active.includes(g.id) || pending === g.id
+      if (checking || (info && info.fingerprint === fingerprint(g))) {
+        const items = new Map(info?.items.map((i) => [i.asset_id, i]))
+        for (const a of g.assets) map.set(a.id, { checking, error: info?.error, item: items.get(a.id) })
       }
-      await Promise.all([worker(), worker(), worker()])
-    } finally {
-      setChecking(false)
     }
+    return map
+  }, [data.assets, sync.checks, sync.active, pending])
+
+  function showPreview(next: Preview) {
+    sync.recordPreview(next, data)
+    setPreview(next)
+    setEditing(undefined)
   }
-  async function compare(group: Group, only = true) {
+  async function compare(group: Group, registeredOnly = true) {
     setPending(group.id)
-    setErrors((err) => ({ ...err, [group.id]: '' }))
+    setChoices(undefined)
+    setError('')
     try {
-      const next = await hub<Preview>('upstream_preview', {
-        ...group.source,
-        registered_only: only,
-      })
-      setPreview(next)
-      setChecks((current) => ({ ...current, [releaseKey(group.source)]: { revision: next.revision } }))
+      showPreview(
+        await hub<Preview>('upstream_preview', { ...group.source, registered_only: registeredOnly }),
+      )
     } catch (e) {
-      setErrors((err) => ({ ...err, [group.id]: errorText(e) }))
+      setError(group.source.repo + ' · ' + errorText(e))
     } finally {
       setPending('')
     }
   }
-  const count = groups.reduce((n, g) => n + g.assets.length, 0)
+  function previewGroup(assets: Asset[], discover = false) {
+    const groups = upstreamGroups(assets)
+    if (groups.length > 1) setChoices(groups)
+    else if (groups.length) void compare(groups[0], !discover)
+  }
+
+  return {
+    sync,
+    locked,
+    checks,
+    error,
+    setError,
+    previewGroup,
+    add: (kind: Kind, asset?: Asset) => setEditing({ kind, asset }),
+    check: (assets: Asset[]) => {
+      setError('')
+      void sync.run(upstreamGroups(assets), false)
+    },
+    pull: (assets: Asset[], title: string) => {
+      sync.clear()
+      setError('')
+      setPull({ assets, title })
+    },
+    dialogs: (
+      <>
+        {choices && (
+          <Modal title="选择要预览的上游" close={() => setChoices(undefined)}>
+            <div className="modal-body">
+              {choices.map((g) => (
+                <button key={g.id} onClick={() => void compare(g)}>
+                  {kindNames[g.source.kind]} · {groupTitle(g.source.channel)} · {g.source.ref || '默认版本'} ·{' '}
+                  {g.assets.length} 项
+                </button>
+              ))}
+            </div>
+          </Modal>
+        )}
+        {editing && <SourceForm {...editing} onClose={() => setEditing(undefined)} onPreview={showPreview} />}
+        {preview && (
+          <Compare preview={preview} record={sync.recordPreview} onClose={() => setPreview(undefined)} />
+        )}
+        {pull && (
+          <PullDialog
+            {...pull}
+            sync={sync}
+            close={() => {
+              sync.clear()
+              setPull(undefined)
+            }}
+          />
+        )}
+      </>
+    ),
+  }
+}
+export type LibraryUpstream = ReturnType<typeof useLibraryUpstream>
+
+export function LibraryBar({
+  manager,
+  scope,
+  selected,
+  filtered,
+  kind,
+  changedOnly,
+  toggleChanges,
+  importLocal,
+  create,
+}: {
+  manager: LibraryUpstream
+  scope: Asset[]
+  selected: boolean
+  filtered: boolean
+  kind: Kind | 'all'
+  changedOnly: boolean
+  toggleChanges: () => void
+  importLocal: () => void
+  create: () => void
+}) {
+  const { data } = useHub()
+  const { sync, locked, checks, error } = manager
+  const progress = sync.progress
+  const tracked = scope.filter((a) => a.upstream)
+  const skillCount = data.assets.filter((a) => a.kind === 'skill').length
+  const subagentCount = data.assets.length - skillCount
+  const changes = tracked.filter((a) => hasDifference(checks.get(a.id))).length
+  const limited = selected || filtered || changedOnly
+  const checkTitle = sync.running && !progress?.apply ? '检查中…' : selected ? '检查所选' : '检查更新'
+  const showCheck = progress && !progress.apply
+  const title = selected ? '拉取所选' : filtered || changedOnly ? '拉取筛选项' : '全部拉取'
   return (
-    <div className="sources">
-      <div className="page-heading">
-        <div>
-          <h1>上游更新</h1>
-          <p>
-            {repositories.length} 个来源 · {groups.length} 组 · {count} 个已关联 Skill
-          </p>
+    <>
+      <header className="library-bar">
+        <div className="library-bar-title">
+          <h1>资源库</h1>
+          <span className="library-bar-meta">
+            {skillCount} Skill{subagentCount > 0 ? ` · ${subagentCount} Subagent` : ''}
+          </span>
         </div>
-        <div className="buttons">
-          {!unbound && (
-            <button disabled={checking || !!pending || !filtered.length} onClick={checkAll}>
-              <RefreshCw className={checking ? 'spin' : ''} />
-              {checking ? '检查中…' : search ? '检查筛选结果' : '检查更新'}
-            </button>
-          )}
-          <button disabled={!!pending} className="primary" onClick={() => setEditing({})}>
-            <Plus />
+        <div className="library-actions">
+          <button
+            disabled={locked || !tracked.length}
+            onClick={() => manager.check(tracked)}
+            aria-label={checkTitle}
+            title={'检查 ' + tracked.length + ' 项已关联资源'}
+          >
+            <RefreshCw className={sync.running && !progress?.apply ? 'spin' : ''} />
+            {checkTitle}
+            {!limited && !!tracked.length && <span>{tracked.length}</span>}
+          </button>
+          <button
+            aria-label={title}
+            disabled={locked || !tracked.length}
+            onClick={() => manager.pull(tracked, title)}
+          >
+            <ArrowDownToLine />
+            {title}
+            {limited && !!tracked.length && <span>{tracked.length}</span>}
+          </button>
+          <span className="action-divider" />
+          <button disabled={locked} onClick={() => manager.add(kind === 'subagent' ? 'subagent' : 'skill')}>
+            <CloudDownload />
             从上游导入
           </button>
-        </div>
-      </div>
-      <Alert>{external.error}</Alert>
-      <div className="catalog-switch">
-        <div className="type-tabs">
-          <button
-            aria-pressed={!unbound}
-            onClick={() => {
-              setUnbound(false)
-              setFilter('')
-            }}
-          >
-            上游来源<span>{repositories.length}</span>
+          <button aria-label="导入本地资源" onClick={importLocal}>
+            <FolderInput />
+            本地导入
           </button>
-          <button
-            aria-pressed={unbound}
-            onClick={() => {
-              setUnbound(true)
-              setFilter('')
-            }}
-          >
-            未关联<span>{local.length}</span>
+          <button className="primary" aria-label="新建资源" onClick={create}>
+            <Plus />
+            新建
           </button>
         </div>
-        <SearchBox
-          value={filter}
-          set={setFilter}
-          placeholder={unbound ? '搜索本地 Skill' : '搜索仓库、包名或 Skill'}
-        />
-      </div>
-      {!unbound ? (
-        <>
-          {!filtered.length && (
-            <Empty
-              title={filter ? '未找到来源' : '还没有关联的来源'}
-              icon={<FolderGit2 />}
-              description="支持公开 GitHub 仓库和 SkillHub 技能包。"
-            />
+      </header>
+      {error && (
+        <Alert>
+          {error}{' '}
+          <button className="link" onClick={() => manager.setError('')}>
+            关闭
+          </button>
+        </Alert>
+      )}
+      {(showCheck || changes > 0 || changedOnly) && (
+        <div className="sync-progress" role="status">
+          {showCheck && (
+            <>
+              <span>
+                {progress.finished ? (progress.stopping ? '检查已停止' : '检查完成') : '正在比对上游文件'} ·{' '}
+                {progress.done} / {progress.total} 组
+              </span>
+              {!progress.finished && <progress max={progress.total} value={progress.done} />}
+              {!!progress.errors.length && (
+                <details className="check-errors">
+                  <summary>{progress.errors.length} 组检查失败</summary>
+                  {progress.errors.map((message, index) => (
+                    <p key={index}>{message}</p>
+                  ))}
+                </details>
+              )}
+            </>
           )}
-          {shown.length > 0 && (
-            <div className="source-columns">
-              <span>上游仓库 / 包名</span>
-              <span>本地分组</span>
-              <span>版本状态</span>
-              <span>操作</span>
-            </div>
+          {(changes > 0 || changedOnly) && !sync.running && (
+            <>
+              <span>{changes} 项有差异或需处理</span>
+              <button className="link" aria-pressed={changedOnly} onClick={toggleChanges}>
+                {changedOnly ? '显示全部资源' : '只看差异'}
+              </button>
+            </>
           )}
-          {shown.map(({ source, channels, key, count }) => {
-            const github = source.provider === 'github'
-            const addr = (github ? 'https://github.com/' : 'https://skillhub.cn/skills/') + source.repo
-            return (
-              <section className="source-group" key={key}>
-                <div className="group-name">
-                  {github ? <FolderGit2 /> : <Box />}
-                  <div>
-                    <button
-                      className="source-link"
-                      type="button"
-                      title={'在浏览器中打开 ' + source.repo}
-                      disabled={external.busy}
-                      onClick={() => external.run(() => openSource(addr))}
-                    >
-                      <strong>{source.repo}</strong>
-                      <ExternalLink />
-                    </button>
-                    <small>
-                      {platforms[source.provider]} · {channels.length} 组 ·{' '}
-                      <button
-                        className="link repo-shortcut"
-                        type="button"
-                        aria-label={'在资源库查看 ' + source.repo + ' 的 ' + count + ' 个 Skill'}
-                        onClick={() => {
-                          saveFilters({ ...defaults, kind: 'skill', upstream: key })
-                          go('library')
-                        }}
-                      >
-                        查看 {count} 个 Skill <ChevronRight />
-                      </button>
-                    </small>
-                  </div>
-                </div>
-                <div className="channel-stack">
-                  {channels.map((g) => {
-                    const info = checks[releaseKey(g.source)]
-                    const busy = pending === g.id
-                    const custom = g.assets.filter((a) => a.upstream?.modified).length
-                    const open = expanded.has(g.id)
-                    return (
-                      <div className="source-channel" key={g.id}>
-                        <div className="group-row">
-                          <button
-                            aria-expanded={open}
-                            className="channel-label"
-                            onClick={() => {
-                              const next = new Set(expanded)
-                              if (open) next.delete(g.id)
-                              else next.add(g.id)
-                              setExpanded(next)
-                            }}
-                          >
-                            <ChevronRight />
-                            <span>
-                              {groupTitle(g.source.channel)} · {g.assets.length}
-                              {custom > 0 && (
-                                <small>
-                                  <ShieldCheck />
-                                  {custom} 项受保护
-                                </small>
-                              )}
-                            </span>
-                          </button>
-                          <div className="group-status">
-                            <strong>{busy ? '正在获取上游文件…' : statusText(g, info)}</strong>
-                            <small>
-                              {g.revisions.length > 1
-                                ? '多个本地版本'
-                                : g.revisions[0]
-                                  ? shortVersion(g.revisions[0])
-                                  : '未记录版本'}
-                              {info?.revision ? ' → ' + shortVersion(info.revision) : ''}
-                              {g.source.ref ? ' · ' + g.source.ref : ''}
-                            </small>
-                          </div>
-                          <div className="buttons">
-                            <button
-                              className="icon-btn"
-                              title="检查仓库版本"
-                              aria-label={'检查 ' + g.id}
-                              disabled={!!pending || checking || info?.busy}
-                              onClick={() => check(g)}
-                            >
-                              <RefreshCw className={info?.busy ? 'spin' : ''} />
-                            </button>
-                            <button
-                              title={g.source.repo + ' · ' + groupTitle(g.source.channel)}
-                              disabled={!!pending || checking}
-                              onClick={() => compare(g)}
-                            >
-                              {busy ? <LoaderCircle className="spin" /> : <Download />}预览更新
-                            </button>
-                          </div>
-                        </div>
-                        {open && (
-                          <div className="group-files">
-                            <div className="row row-wrap">
-                              <small>Skill 和上游原始目录</small>
-                              <button
-                                className="link"
-                                disabled={!!pending || checking}
-                                onClick={() => compare(g, false)}
-                              >
-                                查找上游新增资源
-                              </button>
-                            </div>
-                            {g.assets.map((a) => (
-                              <div className="group-member" key={a.id}>
-                                <strong>{a.name}</strong>
-                                <code>{a.upstream?.path || '/'}</code>
-                                <small>
-                                  {a.upstream?.modified ? '本地定制 · ' : ''}
-                                  {shortVersion(a.upstream?.revision || '') || '未记录版本'}
-                                </small>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                        <Alert>{errors[g.id] || info?.error}</Alert>
-                      </div>
-                    )
-                  })}
-                </div>
-              </section>
-            )
-          })}
-        </>
-      ) : (
-        <>
-          {!untracked.length && (
-            <Empty
-              icon={<FolderGit2 />}
-              title="没有符合条件的资源"
-              description="已关联上游的资源显示在来源分组中。"
-            />
+          {showCheck && !changes && !changedOnly && progress.finished && !!progress.same && (
+            <span>上次检查有 {progress.same} 项一致</span>
           )}
-          {untracked.map((a) => (
-            <div className="unbound-item" key={a.id}>
-              <div className="flex">
-                <strong>{a.name}</strong>
-                <small>
-                  {sourceLabel(a)} · {a.category}
-                </small>
-                <small>作用域 · {scopeDetails(a, assigned.get(a.id) || []).join('、')}</small>
+          {showCheck &&
+            (progress.finished ? (
+              <button className="link" onClick={sync.clear}>
+                收起
+              </button>
+            ) : (
+              <button className="link" disabled={progress.stopping} onClick={sync.cancel}>
+                {progress.stopping ? '等待当前请求结束' : '停止检查'}
+              </button>
+            ))}
+        </div>
+      )}
+    </>
+  )
+}
+
+function PullDialog({
+  assets,
+  title,
+  sync,
+  close,
+}: {
+  assets: Asset[]
+  title: string
+  sync: ReturnType<typeof useUpstream>
+  close: () => void
+}) {
+  const skills = assets.filter((a) => a.kind === 'skill').length
+  const agents = assets.length - skills
+  const [includeSkills, setSkills] = useState(skills > 0)
+  const [includeAgents, setAgents] = useState(!skills && agents > 0)
+  const pull = upstreamGroups(assets.filter((a) => (a.kind === 'skill' ? includeSkills : includeAgents)))
+  const scopedRepos = byRepo(pull)
+  const inScope = pull.reduce((sum, g) => sum + g.assets.length, 0)
+  const { progress, running } = sync
+  const finishPull = () => {
+    if (!running) close()
+  }
+  return (
+    <Modal
+      wide
+      title={progress?.finished ? (progress.stopping ? '拉取已停止' : '拉取结果') : title}
+      locked={running}
+      close={finishPull}
+    >
+      <div className="modal-body">
+        {!progress ? (
+          <>
+            {skills > 0 && agents > 0 && (
+              <div className="pull-types">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={includeSkills}
+                    onChange={(e) => setSkills(e.target.checked)}
+                  />
+                  Skill · {skills}
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={includeAgents}
+                    onChange={(e) => setAgents(e.target.checked)}
+                  />
+                  Subagent · {agents}
+                </label>
               </div>
-              <button onClick={() => setEditing({ asset: a })}>关联来源</button>
+            )}
+            <p>
+              将检查 {scopedRepos.length} 个来源的 {inScope}{' '}
+              项已关联资源，自动拉取全部差异。本地维护项不受影响。
+            </p>
+            <div className="pull-warning">
+              <strong>以上游为准，覆盖本地文件</strong>
+              <p>
+                更新前会备份。分类、标签和分配保留，已链接的工具会立即使用新内容。跳过缺失或冲突项，不导入新资源。
+              </p>
+              {includeAgents && (
+                <p>
+                  代理指令、模型和权限配置也会被替换。要保留自定义版本，请先转为本地维护或跟踪自己的 Fork。
+                </p>
+              )}
             </div>
-          ))}
-        </>
-      )}
-      {editing && (
-        <SourceForm
-          asset={editing.asset}
-          onClose={() => setEditing(undefined)}
-          onPreview={(p) => {
-            setPreview(p)
-            setEditing(undefined)
-          }}
-        />
-      )}
-      {preview && <Compare preview={preview} onClose={() => setPreview(undefined)} />}
-    </div>
+            <div className="confirm-list pull-list">
+              {scopedRepos.map((r) => (
+                <div key={r.key}>
+                  <strong>{r.source.repo}</strong>
+                  <small>{r.count} 项</small>
+                </div>
+              ))}
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="pull-state" role="status">
+              <strong>
+                {progress.finished ? '已处理' : progress.stopping ? '正在完成已开始的请求' : '正在检查并拉取'}{' '}
+                {progress.done} / {progress.total} 组
+              </strong>
+              <progress max={progress.total} value={progress.done} />
+              <p>
+                更新 {progress.applied} 项 · 对齐版本 {progress.synced} 项 · 已一致 {progress.same} 项 · 跳过{' '}
+                {progress.blocked} 项 · 失败 {progress.errors.length} 组
+              </p>
+              {progress.finished && progress.done < progress.total && (
+                <p>未开始的 {progress.total - progress.done} 组保持原样。</p>
+              )}
+              {sync.active.length > 0 && (
+                <small>
+                  {pull
+                    .filter((g) => sync.active.includes(g.id))
+                    .map((g) => g.source.repo)
+                    .join('、')}
+                </small>
+              )}
+            </div>
+            {progress.blocked > 0 && <p>已跳过上游缺失或冲突的资源。可在相应来源的预览中查看具体原因。</p>}
+            <Alert>{progress.errors.join('\n')}</Alert>
+          </>
+        )}
+      </div>
+      <footer className="actions">
+        {!progress && <button onClick={finishPull}>取消</button>}
+        {!progress && (
+          <button
+            className="primary"
+            disabled={!inScope}
+            onClick={() => {
+              void sync.run(pull, true)
+            }}
+          >
+            确认拉取 {inScope} 项
+          </button>
+        )}
+        {running && (
+          <button disabled={progress?.stopping} onClick={sync.cancel}>
+            停止后续拉取
+          </button>
+        )}
+        {progress?.finished && (
+          <button className="primary" onClick={finishPull}>
+            完成
+          </button>
+        )}
+      </footer>
+    </Modal>
   )
 }

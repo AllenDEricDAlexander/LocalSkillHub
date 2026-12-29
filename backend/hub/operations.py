@@ -5,7 +5,16 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from . import catalog, git_sync, links, upstream, upstream_fetch
+from . import (
+    catalog,
+    git_sync,
+    links,
+    local_batch,
+    resource_groups,
+    upstream,
+    upstream_batch,
+    upstream_fetch,
+)
 from .config import assignment_data
 from .core import Hub
 from .source_binding import Bind, Coordinate, Preview, Update, attach
@@ -31,16 +40,26 @@ class ImportAsset(Source):
     category: Text = "未分类"
     tags: list[Text] = Field(default_factory=list)
     summary: str | None = None
+    group: str = Field(default="", max_length=64)
 
 
-class Asset(Body):
+class NewAsset(Body):
     kind: Kind
     slug: Slug
     category: Text = "未分类"
     tags: list[Text] = Field(default_factory=list)
     summary: str | None = None
     content: Annotated[str, Field(min_length=1, max_length=5_000_000)]
+
+
+class Asset(NewAsset):
     updated_at: str | None = None
+    group: str = Field(default="", max_length=64)
+
+
+class AssetCreateBatch(Body):
+    group: str = Field(default="", max_length=64)
+    items: list[NewAsset] = Field(min_length=1)
 
 
 class AssetRef(Body):
@@ -52,6 +71,19 @@ class Metadata(AssetRef):
     tags: list[Text]
     summary: str
     updated_at: Annotated[str, Field(min_length=1)]
+
+
+class ResourceVersion(Body):
+    id: str
+    updated_at: Annotated[str, Field(min_length=1)]
+
+
+class ResourceGroup(Body):
+    assets: list[ResourceVersion] = Field(min_length=1)
+    action: Literal["local", "fork"]
+    group: str = Field(max_length=64)
+    repo: str | None = Field(default=None, max_length=258)
+    ref: str | None = Field(default=None, max_length=256)
 
 
 class Project(Body):
@@ -97,8 +129,28 @@ class TokenRef(Body):
     token: str
 
 
+class BatchUpstream(Body):
+    provider: Literal["github", "skillhub"]
+    repo: str = Field(min_length=1, max_length=258)
+    ref: str = Field(default="", max_length=256)
+    channels: list[Slug] = Field(min_length=1)
+    asset_ids: list[str] | None = Field(default=None, min_length=1)
+    apply: bool = Field(strict=True)
+    kind: Kind = "skill"
+
+
 class Usage(Body):
     refresh: bool = Field(default=False, strict=True)
+
+
+class HistoryQuery(Body):
+    page: Annotated[int, Field(strict=True, ge=1)] | None = None
+    page_size: Annotated[int, Field(strict=True, ge=1, le=200)] = 20
+    target_id: str = Field(default="", max_length=64)
+    tool: str = Field(default="", max_length=32)
+    action: str = Field(default="", max_length=32)
+    status: Literal["", "success", "error", "rollbackable"] = ""
+    query: str = Field(default="", max_length=200)
 
 
 def source_path(path: str) -> Path:
@@ -132,21 +184,24 @@ class Operations:
             "import_asset": (ImportAsset, self.import_asset),
             "asset_detail": (AssetRef, self.asset_detail),
             "asset_save": (Asset, self.asset_save),
+            "asset_create_batch": (AssetCreateBatch, self.asset_create_batch),
             "asset_labels": (Metadata, self.asset_labels),
             "asset_remove": (AssetRef, self.asset_remove),
+            "resource_group": (ResourceGroup, self.resource_group),
             "project_create": (Project, self.project_create),
             "project_edit": (Project, self.project_edit),
             "project_remove": (TargetRef, self.project_remove),
             "assign": (Assignments, self.assign),
             "settings": (Homes, self.settings),
             "apply": (Apply, self.apply),
-            "history": (Body, self.history),
+            "history": (HistoryQuery, self.history),
             "rollback": (Rollback, self.rollback),
             "git_status": (Body, self.git_status),
             "git_fetch": (Body, self.git_fetch),
             "git_pull": (Body, self.git_pull),
             "git_publish": (Publish, self.git_publish),
             "upstream_check": (Coordinate, self.upstream_check),
+            "upstream_batch": (BatchUpstream, self.upstream_batch),
             "upstream_preview": (Preview, self.upstream_preview),
             "upstream_apply": (Update, self.upstream_apply),
             "upstream_bind": (Bind, self.upstream_bind),
@@ -182,6 +237,7 @@ class Operations:
                 item.category,
                 item.tags,
                 summary=item.summary,
+                group=item.group,
             )
 
     def asset_detail(self, item: AssetRef):
@@ -203,6 +259,7 @@ class Operations:
                 item.tags,
                 item.updated_at is None,
                 summary=item.summary,
+                group=item.group,
             )
 
     def asset_labels(self, item: Metadata):
@@ -211,13 +268,21 @@ class Operations:
                 self.root, item.asset_id, item.category, item.tags, item.summary, item.updated_at
             )
 
+    def asset_create_batch(self, item: AssetCreateBatch):
+        with self.hub.lock:
+            return local_batch.create(self.root, **item.model_dump())
+
+    def resource_group(self, item: ResourceGroup):
+        with self.hub.lock:
+            return resource_groups.change(self.root, **item.model_dump())
+
     def asset_remove(self, item: AssetRef):
         key = item.asset_id
         with self.hub.lock, self.hub.database() as db:
             if any(key in ids for t in self.cfg.targets() for ids in t["assignments"].values()):
                 raise ValueError("资源仍被分配，请先取消分配并移除链接")
             if links.is_linked(db, key):
-                raise ValueError("请先在链接计划中移除受管链接")
+                raise ValueError("请先在全局分配或项目管理中同步移除受管链接")
             catalog.remove(self.root, key)
             return {"removed": key}
 
@@ -242,7 +307,7 @@ class Operations:
                 self.cfg.project_dirs(),
             )
             if links.target_linked(db, item.key, rows):
-                raise ValueError("请先在链接计划中移除项目链接")
+                raise ValueError("请先在项目管理中同步移除项目链接")
             self.cfg.delete_project(item.key)
             return {"removed": item.key}
 
@@ -272,9 +337,20 @@ class Operations:
         with self.hub.lock:
             return self.hub.apply(item.revision, item.keys)
 
-    def history(self, item: Body):
+    def history(self, item: HistoryQuery | None = None):
         with self.hub.lock, self.hub.database() as db:
-            return links.history(db)
+            if item is None or item.page is None:
+                return links.history(db)
+            return links.history_page(
+                db,
+                page=item.page,
+                page_size=item.page_size,
+                target_id=item.target_id,
+                tool=item.tool,
+                action=item.action,
+                status=item.status,
+                query=item.query,
+            )
 
     def rollback(self, item: Rollback):
         with self.hub.lock, self.hub.database() as db:
@@ -311,8 +387,11 @@ class Operations:
             return git_sync.publish(self.root, item.message)
 
     def upstream_check(self, item: Coordinate):
-        catalog.upstream_path(self.root, item.model_dump())
+        upstream._group_info(self.root, item.provider, item.repo, item.channel, item.ref, kind=item.kind)
         return {"revision": upstream_fetch.latest(item.provider, item.repo, item.ref)}
+
+    def upstream_batch(self, item: BatchUpstream):
+        return upstream_batch.run(self.root, workspace_lock=self.hub.lock, **item.model_dump())
 
     def upstream_preview(self, item: Preview):
         return upstream.preview(self.root, workspace_lock=self.hub.lock, **item.model_dump())

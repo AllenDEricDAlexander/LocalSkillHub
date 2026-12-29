@@ -498,15 +498,16 @@ def test_upstream_payload_metadata_and_deletion_preserve_group_siblings(root):
         catalog.save(
             root, "skill", "writer", SKILL.replace("name: writing", "name: different"), "前端", [], False
         )
-    changed = catalog.save(root, "skill", "writer", SKILL + "new instruction", "前端", [], False)
-    assert changed["upstream"] == {**UPSTREAM, "modified": True}
+    with pytest.raises(ValueError, match="向上游提交"):
+        catalog.save(root, "skill", "writer", SKILL + "new instruction", "前端", [], False)
+    assert catalog.detail(root, item["id"])["content"] == SKILL
     assert supporting.read_bytes() == b"print('ok')"
     output = root / "snapshot.sqlite"
     catalog.export_snapshot(root, [], output, "test")
     db = sqlite3.connect(output)
     try:
         value = db.execute("SELECT upstream FROM assets WHERE id='skill/writer'").fetchone()[0]
-        assert json.loads(value) == changed["upstream"]
+        assert json.loads(value) == item["upstream"]
     finally:
         db.close()
     other_before = (other_payload / "SKILL.md").read_bytes()
@@ -558,3 +559,24 @@ def test_upstream_invalid_claim_still_protects_overlapping_valid_resource(root):
     with pytest.raises(ValueError, match="路径与其他资源重叠"):
         catalog.remove(root, "skill/writer")
     assert resource.exists() and payload.exists()
+
+
+def test_skill_with_inline_colon_in_description_preserves_upstream_bytes(root):
+    text = "---\nname: css\ndescription: Set `scroll-behavior: smooth` for CSS\n---\n"
+    saved = catalog.save(root, "skill", "css", text, "前端", [], True, group="自用")
+    assert saved["description"] == "Set `scroll-behavior: smooth` for CSS"
+    assert saved["group"] == "自用"
+    assert catalog.detail(root, saved["id"])["content"] == text
+    with pytest.raises(ValueError):
+        catalog.save(root, "skill", "css-copy", text, "前端", [], True)
+    # A broken mapping elsewhere is still invalid.
+    with pytest.raises(ValueError):
+        catalog.save(root, "skill", "bad", text.replace("name: css", "name: css: bad"), "前端", [], True)
+
+
+def test_duplicate_local_import_cannot_bypass_install_name_with_a_different_slug(root, tmp_path):
+    catalog.save(root, "subagent", "local", AGENT, "编程", [], True)
+    path = tmp_path.resolve() / "another.toml"
+    path.write_text(AGENT, encoding="utf-8")
+    with pytest.raises(ValueError, match="同名资源"):
+        catalog.import_asset(root, path, "subagent", "other", "编程", [])

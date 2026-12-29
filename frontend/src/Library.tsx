@@ -1,18 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
   ArrowUpRight,
   Bot,
-  Check,
   CodeXml,
   FilePlus2,
   FileText,
   FolderInput,
   FolderOpen,
-  Link2,
-  Pencil,
   Plus,
-  Tags,
-  Trash2,
+  X,
 } from 'lucide-react'
 import {
   hub,
@@ -28,11 +24,13 @@ import {
   type Tool,
 } from './api'
 import { useHub } from './state'
-import { assignments, scopeDetails, sourceLabel } from './catalog'
-import { Alert, CopyPath, DialogButtons, Loading, Modal, PathField, ResourceIcon, Select, useTask } from './ui'
+import { assignments, defaults, saveFilters, scopeDetails, sourceLabel } from './catalog'
+import { useLibraryUpstream } from './Sources'
+import { Alert, DialogButtons, Modal, PathField, ResourceIcon, Select, useTask } from './ui'
 import { globalResourcePath } from './toolPaths'
 import { CatalogView, readFilters } from './CatalogView'
 import { AssignPicker } from './Assignments'
+import './local-editor.css'
 
 const starters = {
   skill:
@@ -51,126 +49,398 @@ function MetaFields({
   setCategory,
   tags,
   setTags,
+  disabled = false,
 }: {
   category: string
   setCategory: (s: string) => void
   tags: string
   setTags: (s: string) => void
+  disabled?: boolean
 }) {
   const { data } = useHub()
+  const categories = useId()
   return (
     <div className="fields">
       <label>
         用途分类
         <input
-          list="categories"
+          list={categories}
+          disabled={disabled}
           maxLength={128}
           placeholder="未分类"
           value={category}
           onChange={(e) => setCategory(e.target.value)}
         />
       </label>
-      <datalist id="categories">
+      <datalist id={categories}>
         {[...new Set(data.assets.map((a) => a.category))].map((name) => (
           <option key={name} value={name} />
         ))}
       </datalist>
       <label>
         场景标签
-        <input placeholder="例如 React，必要时用逗号分隔" value={tags} onChange={(e) => setTags(e.target.value)} />
+        <input
+          placeholder="例如 React，必要时用逗号分隔"
+          disabled={disabled}
+          value={tags}
+          onChange={(e) => setTags(e.target.value)}
+        />
       </label>
     </div>
   )
 }
 
-function Editor({ existing, initial, close }: { existing?: Detail; initial: Kind; close: () => void }) {
-  const { refresh } = useHub()
-  const { busy, error, run } = useTask()
-  const [kind, setKind] = useState(initial)
-  const [slug, setSlug] = useState(existing?.slug || '')
-  const [category, setCategory] = useState(existing?.category || '')
-  const [tags, setTags] = useState(existing?.tags.join(', ') || '')
-  const [drafts, setDrafts] = useState({ ...starters, [initial]: existing?.content || starters[initial] })
-  const setSlugName = (next: string) => {
-    const changed = { ...drafts }
-    for (const k of ['skill', 'subagent'] as const) {
-      const name = k === 'skill' ? 'my-skill' : 'my-agent'
-      const prefix = k === 'skill' ? 'name: ' : 'name = "'
-      changed[k] = changed[k].replace(prefix + (slug || name), () => prefix + (next || name))
+function GroupField({
+  value,
+  set,
+  required = false,
+  disabled = false,
+}: {
+  value: string
+  set: (v: string) => void
+  required?: boolean
+  disabled?: boolean
+}) {
+  const { data } = useHub()
+  const list = useId()
+  const names = new Set(data.assets.flatMap((a) => (!a.upstream && a.group ? [a.group] : [])))
+  return (
+    <label>
+      <span>本地分组{required && <span className="field-required"> *</span>}</span>
+      <input
+        list={list}
+        aria-label="本地分组"
+        value={value}
+        maxLength={64}
+        required={required}
+        disabled={disabled}
+        onChange={(e) => set(e.target.value)}
+        placeholder={required ? '输入新组名或选择已有分组' : '输入或选择分组，留空按用途归组'}
+      />
+      <datalist id={list}>
+        {Array.from(names).map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
+    </label>
+  )
+}
+
+type ResourceDraft = {
+  key: number
+  kind: Kind
+  slug: string
+  category: string
+  tags: string
+  contents: Record<Kind, string>
+}
+
+function newDraft(key: number, kind: Kind, existing?: Detail): ResourceDraft {
+  return {
+    key,
+    kind,
+    slug: existing?.slug || '',
+    category: existing?.category || '',
+    tags: existing?.tags.join(', ') || '',
+    contents: { ...starters, [kind]: existing?.content || starters[kind] },
+  }
+}
+
+function renameDraft(member: ResourceDraft, slug: string): ResourceDraft {
+  // Only rename the generated template line. A manually authored name and
+  // the rest of the resource's content belong to the member's draft.
+  const contents = { ...member.contents }
+  for (const kind of ['skill', 'subagent'] as const) {
+    const fallback = kind === 'skill' ? 'my-skill' : 'my-agent'
+    const header = (name: string) => (kind === 'skill' ? `---\nname: ${name}\n` : `name = "${name}"\n`)
+    const original = header(member.slug || fallback)
+    if (contents[kind].startsWith(original)) {
+      contents[kind] = header(slug || fallback) + contents[kind].slice(original.length)
     }
-    setDrafts(changed)
-    setSlug(next)
+  }
+  return { ...member, slug, contents }
+}
+
+function Editor({
+  existing,
+  initial,
+  initialGroup = '',
+  onCreated,
+  close,
+}: {
+  existing?: Detail
+  initial: Kind
+  initialGroup?: string
+  onCreated?: (ids: string[]) => void
+  close: () => void
+}) {
+  const { refresh } = useHub()
+  const { busy, error, run, setError } = useTask()
+  const [members, setMembers] = useState(() => [newDraft(0, initial, existing)])
+  const [activeKey, setActiveKey] = useState(0)
+  const [group, setGroup] = useState(existing?.group || initialGroup)
+  const nextKey = useRef(1)
+  const slugInput = useRef<HTMLInputElement>(null)
+  const contentInput = useRef<HTMLTextAreaElement>(null)
+  const activeMemberButton = useRef<HTMLButtonElement>(null)
+  const pendingFocus = useRef<'slug' | 'content' | null>(null)
+  const active = members.find((member) => member.key === activeKey) || members[0]
+  const { kind, slug, category, tags } = active
+  const batch = members.length > 1
+
+  useEffect(() => {
+    activeMemberButton.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    if (pendingFocus.current) {
+      const ref = pendingFocus.current === 'slug' ? slugInput : contentInput
+      pendingFocus.current = null
+      ref.current?.focus()
+    }
+  }, [activeKey])
+
+  function editActive(change: Partial<ResourceDraft>) {
+    setMembers((previous) =>
+      previous.map((member) => (member.key === active.key ? { ...member, ...change } : member)),
+    )
+  }
+
+  function addMember() {
+    const member = newDraft(nextKey.current++, active.kind)
+    setMembers((previous) => [...previous, member])
+    pendingFocus.current = 'slug'
+    setActiveKey(member.key)
+  }
+
+  function removeMember() {
+    const index = members.findIndex((member) => member.key === active.key)
+    if (index < 0 || !batch) return
+    const remaining = members.filter((member) => member.key !== active.key)
+    setMembers(remaining)
+    pendingFocus.current = 'slug'
+    setActiveKey(remaining[Math.max(0, index - 1)].key)
+    setError('')
+  }
+
+  function focusMember(member: ResourceDraft, field: 'slug' | 'content' = 'slug') {
+    if (member.key === activeKey) {
+      const ref = field === 'slug' ? slugInput : contentInput
+      ref.current?.focus()
+    } else {
+      pendingFocus.current = field
+      setActiveKey(member.key)
+    }
+  }
+
+  function save() {
+    if (batch && !group.trim()) {
+      setError('请填写整组资源的本地分组名称。')
+      return
+    }
+    const ids = new Set<string>()
+    for (const [index, member] of members.entries()) {
+      const id = `${member.kind}/${member.slug}`.toLowerCase()
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(member.slug) || member.slug.endsWith('.')) {
+        focusMember(member)
+        setError(`第 ${index + 1} 个成员的资源 ID 无效，请检查后再保存。`)
+        return
+      }
+      if (ids.has(id)) {
+        focusMember(member)
+        setError(`同一批次包含重复的资源 ID ${id}，请使用不同的 ID。`)
+        return
+      }
+      if (!member.contents[member.kind].trim()) {
+        focusMember(member, 'content')
+        setError(`第 ${index + 1} 个成员 ${member.slug} 的正文不能为空。`)
+        return
+      }
+      ids.add(id)
+    }
+    const items = members.map((member) => ({
+      kind: member.kind,
+      slug: member.slug,
+      category: member.category.trim() || '未分类',
+      tags: metadata(member.tags),
+      content: member.contents[member.kind],
+    }))
+    void run(async () => {
+      let created: Asset[]
+      if (batch) {
+        try {
+          const result = await hub<{ assets: Asset[] }>('asset_create_batch', { group: group.trim(), items })
+          created = result.assets
+        } catch (err) {
+          const message = errorText(err)
+          const index = message.match(/^第 (\d+) 个成员 /)?.[1]
+          const member = members[Number(index) - 1]
+          if (member) setActiveKey(member.key)
+          throw err
+        }
+      } else {
+        const result = await hub<Asset>('asset_save', {
+          ...items[0],
+          group: group.trim(),
+          updated_at: existing?.updated_at,
+        })
+        created = [result]
+      }
+      await refresh(
+        existing ? '已更新仓库资源' : batch ? `已创建 ${members.length} 项本地资源` : '已添加到资源库',
+      )
+      if (!existing) onCreated?.(created.map((asset) => asset.id))
+      close()
+    })
   }
   return (
-    <Modal wide title={existing ? '编辑资源' : '新建资源'} close={close} locked={busy}>
+    <Modal wide title={existing ? '编辑资源' : batch ? '新建资源组' : '新建资源'} close={close} locked={busy}>
       <form
+        className="local-resource-editor"
+        data-batch={batch}
         onSubmit={(e) => {
           e.preventDefault()
-          void run(async () => {
-            await hub('asset_save', {
-              kind,
-              slug,
-              category: category.trim() || '未分类',
-              tags: metadata(tags),
-              content: drafts[kind],
-              updated_at: existing?.updated_at,
-            })
-            await refresh(existing ? '已更新仓库资源' : '已添加到资源库')
-            close()
-          })
+          if (!busy) save()
         }}
       >
-        <div className="modal-body">
-          {!existing && (
-            <div className="choice">
-              {(['skill', 'subagent'] as const).map((key) => (
-                <button type="button" key={key} aria-pressed={key === kind} onClick={() => setKind(key)}>
-                  <ResourceIcon kind={key} />
-                  <span>
-                    {kindNames[key]}
-                    <small>{key === 'skill' ? 'SKILL.md' : 'Codex TOML'}</small>
-                  </span>
-                  {kind === key && <Check />}
-                </button>
-              ))}
-            </div>
+        {!existing && (
+          <div className="local-editor-group">
+            <GroupField value={group} set={setGroup} required={batch} disabled={busy} />
+            <button type="button" onClick={addMember} disabled={busy}>
+              <Plus />
+              添加成员
+            </button>
+          </div>
+        )}
+        <div className="local-editor-workspace">
+          {batch && (
+            <aside className="local-editor-members" aria-label="资源组成员">
+              <header>
+                <strong>成员</strong>
+                <small>{members.length} 项</small>
+              </header>
+              <div className="local-member-list" role="group" aria-label="选择要编辑的成员">
+                {members.map((member, index) => (
+                  <button
+                    className="local-member"
+                    type="button"
+                    key={member.key}
+                    ref={member.key === active.key ? activeMemberButton : undefined}
+                    disabled={busy}
+                    aria-pressed={member.key === active.key}
+                    onClick={() => setActiveKey(member.key)}
+                    title={member.slug ? `${member.kind}/${member.slug}` : `未命名 ${kindNames[member.kind]}`}
+                  >
+                    <ResourceIcon kind={member.kind} category={member.category} />
+                    <span className="local-member-name">
+                      <strong>{member.slug || `未命名成员 ${index + 1}`}</strong>
+                      <small>{kindNames[member.kind]}</small>
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <button type="button" className="local-member-remove" disabled={busy} onClick={removeMember}>
+                <X />
+                移除当前成员
+              </button>
+            </aside>
           )}
-          <label>
-            资源 ID
-            <div className="prefix-input">
-              <code>{kind}/</code>
-              <input
-                required
-                autoFocus={!existing}
-                maxLength={64}
-                pattern="[a-zA-Z0-9][a-zA-Z0-9._\-]*"
-                title="使用字母、数字、点、下划线或短横线"
-                disabled={!!existing}
-                placeholder={kind === 'skill' ? 'my-skill' : 'my-agent'}
-                value={slug}
-                onChange={(e) => setSlugName(e.target.value)}
-              />
+          <div className="modal-body local-editor-fields">
+            <div className="local-editor-identity">
+              {!existing && (
+                <div className="local-editor-kind">
+                  <span>资源类型</span>
+                  <div className="segments" role="group" aria-label="资源类型">
+                    {(['skill', 'subagent'] as const).map((key) => (
+                      <button
+                        type="button"
+                        key={key}
+                        disabled={busy}
+                        aria-pressed={key === kind}
+                        onClick={() => editActive({ kind: key })}
+                      >
+                        {kindNames[key]}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <label>
+                <span>资源 ID{!existing && <span className="field-required"> *</span>}</span>
+                <div className="prefix-input">
+                  <code aria-hidden="true">{kind}/</code>
+                  <input
+                    ref={slugInput}
+                    aria-label="资源 ID"
+                    required
+                    autoFocus={!existing}
+                    maxLength={64}
+                    pattern="[a-zA-Z0-9][a-zA-Z0-9._\-]*"
+                    title="使用字母、数字、点、下划线或短横线"
+                    disabled={!!existing || busy}
+                    placeholder={kind === 'skill' ? 'my-skill' : 'my-agent'}
+                    value={slug}
+                    onChange={(e) => {
+                      const next = e.target.value
+                      setMembers((previous) =>
+                        previous.map((member) =>
+                          member.key === active.key ? renameDraft(member, next) : member,
+                        ),
+                      )
+                    }}
+                  />
+                </div>
+              </label>
             </div>
-          </label>
-          <MetaFields {...{ category, setCategory, tags, setTags }} />
-          <label>
-            {kind === 'skill' ? 'SKILL.md' : 'Subagent TOML'}
-            <textarea
-              required
-              spellCheck={false}
-              className="editor"
-              value={drafts[kind]}
-              onChange={(e) => setDrafts({ ...drafts, [kind]: e.target.value })}
+            <MetaFields
+              category={category}
+              setCategory={(value) => editActive({ category: value })}
+              tags={tags}
+              setTags={(value) => editActive({ tags: value })}
+              disabled={busy}
             />
-          </label>
-          <span className="form-hint">
-            {existing
-              ? '保存会更新仓库原文件，已有链接会立即读取新内容。'
-              : '资源保存到仓库，分配并应用链接后才会启用。'}
-          </span>
-          <Alert>{error}</Alert>
+            <label className="local-editor-content">
+              <span>
+                {kind === 'skill' ? 'SKILL.md' : 'Subagent TOML'}{' '}
+                <span className="field-required" aria-hidden="true">
+                  *
+                </span>
+              </span>
+              <textarea
+                ref={contentInput}
+                required
+                spellCheck={false}
+                className="editor"
+                value={active.contents[kind]}
+                disabled={busy}
+                onChange={(e) => {
+                  const value = e.target.value
+                  setMembers((previous) =>
+                    previous.map((member) =>
+                      member.key === active.key
+                        ? { ...member, contents: { ...member.contents, [kind]: value } }
+                        : member,
+                    ),
+                  )
+                }}
+              />
+            </label>
+            <span className="form-hint">
+              {existing
+                ? '保存会更新仓库原文件，已有链接会立即读取新内容。'
+                : batch
+                  ? '所有成员使用上方本地分组，一次保存到仓库。'
+                  : '资源保存到仓库，分配并应用链接后才会启用。'}
+            </span>
+          </div>
         </div>
-        <DialogButtons close={close} busy={busy} action={existing ? '保存修改' : '创建资源'} />
+        {error && (
+          <div className="local-editor-error">
+            <Alert>{error}</Alert>
+          </div>
+        )}
+        <DialogButtons
+          close={close}
+          busy={busy}
+          action={existing ? '保存修改' : batch ? `创建 ${members.length} 项资源` : '创建资源'}
+        />
       </form>
     </Modal>
   )
@@ -202,14 +472,15 @@ function LabelEditor({ asset, close }: { asset: Asset; close: () => void }) {
       >
         <div className="modal-body">
           <div className="identity">
-            <ResourceIcon kind={asset.kind} />
+            <ResourceIcon kind={asset.kind} category={asset.category} />
             <div>
               <strong>{asset.name}</strong>
               <small>
                 {sourceLabel(asset)} · {asset.id}
               </small>
               <small>
-                作用域 · {scopeDetails(asset, assignments([asset], data.targets).get(asset.id) || []).join('、')}
+                作用域 ·{' '}
+                {scopeDetails(asset, assignments([asset], data.targets).get(asset.id) || []).join('、')}
               </small>
             </div>
           </div>
@@ -241,151 +512,13 @@ function LabelEditor({ asset, close }: { asset: Asset; close: () => void }) {
   )
 }
 
-function AssetDetails({
-  asset,
-  close,
-  edit,
-  label,
-  assign,
-}: {
-  asset: Asset
-  close: () => void
-  label: () => void
-  edit: (a: Detail) => void
-  assign: () => void
-}) {
-  const { data, refresh } = useHub()
-  const { busy, error, run, setError } = useTask()
-  const [detail, setDetail] = useState<Detail>()
-  const [confirm, setConfirm] = useState(false)
-  useEffect(() => {
-    hub<Detail>('asset_detail', { asset_id: asset.id })
-      .then(setDetail)
-      .catch((err) => setError(errorText(err)))
-  }, [asset.id])
-  const references = scopeDetails(asset, assignments([asset], data.targets).get(asset.id) || [])
-  return (
-    <Modal wide title="资源详情" close={close} locked={busy}>
-      <div className="modal-body">
-        <div className="identity">
-          <ResourceIcon kind={asset.kind} />
-          <div>
-            <h3>{asset.name}</h3>
-            <small>
-              {kindNames[asset.kind]} · {asset.category} · {asset.files} 个文件
-            </small>
-          </div>
-        </div>
-        {asset.summary && <p>{asset.summary}</p>}
-        <div className="chips">
-          {asset.tags.map((t) => (
-            <span key={t} className="chip">
-              {t}
-            </span>
-          ))}
-          <button className="link" onClick={label}>
-            <Tags />
-            编辑标签
-          </button>
-        </div>
-        <div className="asset-facts">
-          <div>
-            <small>来源</small>
-            <span>{sourceLabel(asset)}</span>
-          </div>
-          {asset.upstream && (
-            <div>
-              <small>上游</small>
-              <span>
-                {asset.upstream.repo} · {asset.upstream.channel} ·{' '}
-                {asset.upstream.revision?.slice(0, 12) || '未记录版本'}
-              </span>
-            </div>
-          )}
-          <div>
-            <small>作用域</small>
-            <div className="asset-scope-list">
-              {references.map((reference) => (
-                <span key={reference}>{reference}</span>
-              ))}
-            </div>
-          </div>
-          <div>
-            <small>仓库路径</small>
-            <CopyPath
-              text={asset.source}
-              directory={
-                asset.kind === 'skill' ? asset.source : asset.source.slice(0, asset.source.lastIndexOf('/'))
-              }
-            />
-          </div>
-        </div>
-        {detail ? (
-          <>
-            <pre className="code-preview">{detail.content}</pre>
-            {detail.tree.length > 1 && (
-              <details>
-                <summary>文件清单 ({detail.files})</summary>
-                <pre className="code-preview">{detail.tree.join('\n')}</pre>
-              </details>
-            )}
-          </>
-        ) : (
-          !error && <Loading />
-        )}
-        {confirm && <Alert>资源会移入本机 .local/trash。发布后其他设备也会看到删除变更。</Alert>}
-        <Alert>{error}</Alert>
-      </div>
-      <footer className="actions">
-        {confirm ? (
-          <>
-            <button onClick={() => setConfirm(false)}>取消</button>
-            <button
-              className="danger"
-              disabled={busy}
-              onClick={() =>
-                run(async () => {
-                  await hub('asset_remove', { asset_id: asset.id })
-                  await refresh('已移至本机回收目录')
-                  close()
-                })
-              }
-            >
-              确认移除
-            </button>
-          </>
-        ) : (
-          <>
-            <button
-              className="icon-btn danger-text left"
-              disabled={busy}
-              onClick={() => setConfirm(true)}
-              title="删除资源"
-              aria-label="删除资源"
-            >
-              <Trash2 />
-            </button>
-            <button disabled={!detail} onClick={() => detail && edit(detail)}>
-              <Pencil />
-              编辑原文
-            </button>
-            <button className="primary" onClick={assign}>
-              <Link2 />
-              分配资源
-            </button>
-          </>
-        )}
-      </footer>
-    </Modal>
-  )
-}
-
 function ImportDialog({ close, initial }: { close: () => void; initial: Kind }) {
   const { data, refresh } = useHub()
   const { busy, error, run, setError } = useTask()
   const [kind, setKind] = useState<Kind>(initial)
   const [shortcut, setShortcut] = useState<Tool>('codex')
   const [folder, setFolder] = useState('')
+  const [group, setGroup] = useState('')
   const [category, setCategory] = useState('')
   const [tags, setTags] = useState('')
   const [items, setItems] = useState<Candidate[]>()
@@ -422,6 +555,7 @@ function ImportDialog({ close, initial }: { close: () => void; initial: Kind }) 
             path,
             kind,
             slug,
+            group: group.trim(),
             category: category.trim() || '未分类',
             tags: metadata(tags),
           })
@@ -473,16 +607,24 @@ function ImportDialog({ close, initial }: { close: () => void; initial: Kind }) 
             onChange={change}
             autoFocus
             allowToml={kind === 'subagent'}
-            placeholder={
-              kind === 'skill' ? '选择 Skill 文件夹或其上级目录' : '选择 TOML 文件或其上级目录'
-            }
+            placeholder={kind === 'skill' ? '选择 Skill 文件夹或其上级目录' : '选择 TOML 文件或其上级目录'}
           />
           <div className="shortcuts">
             <small>快捷填入</small>
-            <Select label="选择工具默认导入位置" value={shortcut} onChange={(tool) => setShortcut(tool as Tool)} disabled={busy}>
-              {tools.filter((tool) => supportsKind(tool, kind)).map((tool) => (
-                <option key={tool} value={tool}>{toolNames[tool]}{data.homes[tool] ? '' : '（待配置）'}</option>
-              ))}
+            <Select
+              label="选择工具默认导入位置"
+              value={shortcut}
+              onChange={(tool) => setShortcut(tool as Tool)}
+              disabled={busy}
+            >
+              {tools
+                .filter((tool) => supportsKind(tool, kind))
+                .map((tool) => (
+                  <option key={tool} value={tool}>
+                    {toolNames[tool]}
+                    {data.homes[tool] ? '' : '（待配置）'}
+                  </option>
+                ))}
             </Select>
             <button type="button" disabled={busy || !defaultPath} onClick={() => change(defaultPath)}>
               <FolderOpen />
@@ -542,10 +684,11 @@ function ImportDialog({ close, initial }: { close: () => void; initial: Kind }) 
                 ))}
               </div>
               <MetaFields {...{ category, setCategory, tags, setTags }} />
+              <GroupField value={group} set={setGroup} />
             </>
           )}
           {items?.length === 0 && <Alert>没有找到 {kindNames[kind]}。请检查路径和所选类型。</Alert>}
-          <span className="form-hint">只扫描指定位置。导入后原件保持不变，需在链接计划中单独确认接管。</span>
+          <span className="form-hint">只扫描指定位置。导入后原件保持不变，在全局分配或项目管理中同步时可确认接管。</span>
           <Alert>{error}</Alert>
         </div>
         <DialogButtons
@@ -560,39 +703,49 @@ function ImportDialog({ close, initial }: { close: () => void; initial: Kind }) 
 }
 
 type Dialog =
-  | { type: 'new'; kind: Kind; existing?: Detail }
-  | { type: 'view'; asset: Asset }
+  | { type: 'new'; kind: Kind; existing?: Detail; group?: string }
   | { type: 'labels'; asset: Asset }
   | { type: 'import' }
   | { type: 'assign'; ids: string[] }
 export function Library() {
-  const { data } = useHub()
+  const { data, refresh } = useHub()
+  const manager = useLibraryUpstream()
+  const [created, setCreated] = useState<string[]>([])
+  useEffect(() => {
+    // An AI may have updated this checkout while the user was in a terminal.
+    const onFocus = () => {
+      if (!manager.locked && !document.querySelector('dialog[open]')) void refresh()
+    }
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [refresh, manager.locked])
   const [filters, setFilters] = useState(readFilters)
   const initial = filters.kind === 'subagent' ? 'subagent' : 'skill'
   const [dialog, setDialog] = useState<Dialog>()
   const close = () => setDialog(undefined)
   const { assets } = data
-  const newResource = (kind: Kind) => setDialog({ type: 'new', kind })
+  const newResource = (kind: Kind, group?: string) => setDialog({ type: 'new', kind, group })
+  const onCreated = (ids: string[]) => {
+    const local = { ...defaults, origin: '本地' }
+    setFilters(local)
+    saveFilters(local)
+    setCreated(ids)
+  }
   const importLocal = () => setDialog({ type: 'import' })
   return (
-    <div className="catalog">
-      <div className="page-heading">
-        <h1>资源库</h1>
-        <div className="buttons">
-          {assets.length > 0 && (
-            <button onClick={importLocal}>
-              <FolderInput />
-              导入资源
-            </button>
-          )}
-          <button className="primary" onClick={() => newResource(initial)}>
-            <Plus />
-            新建资源
-          </button>
-        </div>
-      </div>
+    <>
       {!assets.length ? (
         <div className="start">
+          <div className="page-heading">
+            <h1>资源库</h1>
+            <div className="buttons">
+              <button onClick={() => manager.add(initial)}>从上游导入</button>
+              <button className="primary" onClick={() => newResource(initial)}>
+                <Plus />
+                新建资源
+              </button>
+            </div>
+          </div>
           <section className="welcome">
             <div className="welcome-copy">
               <h2>从本机导入资源</h2>
@@ -634,26 +787,30 @@ export function Library() {
         </div>
       ) : (
         <CatalogView
+          manager={manager}
+          created={created}
           current={filters}
           setCurrent={setFilters}
-          open={(asset) => setDialog({ type: 'view', asset })}
+          create={(group) => newResource(initial, group)}
+          importLocal={importLocal}
+          edit={(a) => setDialog({ type: 'new', kind: a.kind, existing: a })}
           editLabels={(asset) => setDialog({ type: 'labels', asset })}
           assign={(ids) => setDialog({ type: 'assign', ids })}
         />
       )}
       {dialog?.type === 'labels' && <LabelEditor asset={dialog.asset} close={close} />}
-      {dialog?.type === 'new' && <Editor close={close} initial={dialog.kind} existing={dialog.existing} />}
-      {dialog?.type === 'import' && <ImportDialog close={close} initial={initial} />}
-      {dialog?.type === 'view' && (
-        <AssetDetails
-          asset={dialog.asset}
+      {dialog?.type === 'new' && (
+        <Editor
           close={close}
-          label={() => setDialog({ type: 'labels', asset: dialog.asset })}
-          edit={(a) => setDialog({ type: 'new', kind: a.kind, existing: a })}
-          assign={() => setDialog({ type: 'assign', ids: [dialog.asset.id] })}
+          initial={dialog.kind}
+          existing={dialog.existing}
+          initialGroup={dialog.group}
+          onCreated={onCreated}
         />
       )}
+      {dialog?.type === 'import' && <ImportDialog close={close} initial={initial} />}
       {dialog?.type === 'assign' && <AssignPicker ids={dialog.ids} close={close} />}
-    </div>
+      {manager.dialogs}
+    </>
   )
 }

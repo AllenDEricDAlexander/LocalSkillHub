@@ -115,6 +115,16 @@ def check_engine(binary: Path) -> None:
             raise RuntimeError(f"内置引擎自检失败，{rows}")
         if replies[1]["assets"][0]["category"] != "测试" or replies[1]["plan"] or replies[2]:
             raise RuntimeError("内置引擎的隔离资源库自检失败。")
+        # Exercise the frozen CLI separately from the long-running JSON Lines worker.
+        cli = subprocess.run(
+            [binary, "--cli", "--root", root, "list", "--local", "--ids-only"],
+            stdout=subprocess.PIPE,
+            cwd=temp,
+            timeout=90,
+            check=True,
+        )
+        if json.loads(cli.stdout) != {"ids": ["skill/sample"], "count": 1, "issues": []}:
+            raise RuntimeError("内置命令行的隔离资源库自检失败。")
     print("内置引擎自检通过。", flush=True)
 
 

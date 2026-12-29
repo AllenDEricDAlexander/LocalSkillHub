@@ -1,0 +1,350 @@
+/* Open resource. The document, rather than its individual sections, scrolls. */
+.resource-sheet {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  container-type: inline-size;
+  padding-inline: clamp(30px, 4.3vw, 80px);
+  background: var(--bg);
+}
+.resource-sheet > :not(dialog) {
+  max-width: 1024px;
+  margin-inline: auto;
+}
+.modal:has(> .resource-sheet) {
+  width: min(840px, calc(100% - 36px));
+}
+.modal > .resource-sheet {
+  flex: auto;
+  padding-inline: 30px;
+}
+.sheet-empty {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  color: var(--muted);
+}
+.sheet-intro {
+  display: flex;
+  align-items: center;
+  position: relative;
+  padding-block: clamp(25px, 3.7vh, 42px) 24px;
+  isolation: isolate;
+}
+.sheet-heading {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.layer-mark {
+  width: min(36%, calc(100% - 490px));
+  max-width: 288px;
+  margin-right: -2%;
+  color: var(--accent);
+  mask-image: radial-gradient(ellipse 57% 67% at center, #000 56%, transparent 100%);
+  pointer-events: none;
+  overflow: visible;
+}
+[data-theme='dark'] .layer-mark {
+  filter: brightness(0.88);
+}
+.sheet-breadcrumb,
+.sheet-actions,
+.sheet-tabs,
+.resource-facts dl > div,
+.resource-facts dd,
+.location,
+.file-tree li {
+  display: flex;
+  align-items: center;
+}
+.sheet-breadcrumb {
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.sheet-breadcrumb > span {
+  color: var(--blue);
+  font-size: 13px;
+  font-weight: 650;
+}
+.sheet-breadcrumb svg,
+.location > svg:nth-of-type(2) {
+  width: 14px;
+  height: 14px;
+  color: var(--faint);
+}
+.sheet-breadcrumb button {
+  max-width: 100%;
+  white-space: normal;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  box-shadow: none;
+  min-height: 24px;
+  padding: 1px 0;
+  border-radius: 5px;
+}
+.sheet-breadcrumb .sheet-tag {
+  margin-left: 3px;
+  padding-inline: 8px;
+  background: var(--side);
+  font-size: 12px;
+}
+.sheet-breadcrumb button:hover:not(:disabled) {
+  color: var(--blue);
+}
+.sheet-heading h2 {
+  font-size: clamp(32px, 4.7cqw, 42px);
+  letter-spacing: -0.045em;
+  line-height: 1.2;
+  font-weight: 670;
+  margin-block: 10px 9px;
+}
+.sheet-heading p {
+  font-size: 15px;
+  line-height: 1.65;
+  text-wrap: pretty;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.sheet-actions {
+  margin-top: 23px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sheet-actions button:not(.icon-btn) {
+  min-height: 37px;
+  padding-inline: 15px;
+  border-radius: 9px;
+  font-size: 14px;
+}
+.sheet-actions .icon-btn {
+  color: var(--muted);
+}
+.sheet-actions .remove-resource:hover {
+  color: var(--red);
+  background: var(--redTint);
+}
+.sheet-tabs {
+  gap: 28px;
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+.sheet-tabs button {
+  color: var(--muted);
+  background: transparent;
+  box-shadow: none;
+  border: none;
+  border-radius: 0;
+  min-height: 45px;
+  padding: 8px 0 12px;
+  font-size: 14px;
+  font-weight: 530;
+  position: relative;
+}
+.sheet-tabs button:hover:not(:disabled),
+.sheet-tabs button[aria-pressed='true'] {
+  background: transparent;
+  color: var(--ink);
+}
+.sheet-tabs button[aria-pressed='true'] {
+  font-weight: 630;
+}
+.sheet-tabs button[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: currentColor;
+}
+.sheet-tabs button span,
+.resource-overview h3 small {
+  font-size: 12px;
+  font-weight: 480;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--hover);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.resource-overview,
+.source-content,
+.file-tree {
+  animation: appear 170ms ease-out;
+  padding-bottom: 72px;
+}
+.resource-overview section {
+  padding-block: 20px;
+}
+.resource-overview section + section {
+  border-top: 1px solid var(--line);
+}
+.resource-overview h3 {
+  font-size: 15px;
+  font-weight: 620;
+  line-height: 1.5;
+  margin-bottom: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.resource-overview p {
+  font-size: 13px;
+}
+.location {
+  gap: 11px;
+  font-size: 14px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.location + .location {
+  margin-top: 14px;
+}
+.location > svg:first-child {
+  color: var(--blue);
+  fill: var(--blueTint);
+  width: 19px;
+  height: 19px;
+}
+.location strong {
+  font-weight: 550;
+}
+.location small {
+  color: var(--gold);
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.resource-facts dl {
+  display: grid;
+  gap: 14px;
+  font-size: 14px;
+  margin: 0;
+  color: var(--text);
+}
+.resource-facts dt {
+  flex: none;
+  width: 115px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.resource-facts dd {
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.resource-facts dd > svg {
+  width: 16px;
+  height: 16px;
+}
+.resource-facts dd > span {
+  color: var(--muted);
+}
+.resource-facts dd > small {
+  color: var(--gold);
+}
+.resource-facts code {
+  font-size: 13px;
+}
+.source-content {
+  white-space: pre-wrap;
+  user-select: text;
+  margin-block: 0;
+  padding-top: 20px;
+  font-size: 13px;
+  line-height: 1.9;
+  color: var(--text);
+  tab-size: 2;
+}
+.file-tree {
+  margin-block: 10px;
+  padding-left: 0;
+}
+.file-tree li {
+  gap: 10px;
+  padding-block: 9px;
+  border-bottom: 1px solid var(--line);
+}
+.file-tree svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+@container (max-width: 700px) {
+  .sheet-intro {
+    padding-block: 20px;
+  }
+  .layer-mark {
+    width: min(34%, calc(100% - 425px));
+  }
+  .sheet-actions {
+    gap: 4px;
+    margin-top: 16px;
+  }
+  .sheet-actions button:not(.icon-btn) {
+    padding-inline: 10px;
+    font-size: 13px;
+  }
+  .sheet-heading p {
+    font-size: 14px;
+  }
+  .resource-overview section {
+    padding-block: 19px;
+  }
+  .resource-facts dt {
+    width: 86px;
+  }
+  .resource-facts dl {
+    gap: 11px;
+  }
+}
+@container (max-width: 510px) {
+  .layer-mark {
+    display: none;
+  }
+  .sheet-tabs {
+    gap: 16px;
+  }
+  .sheet-tabs button {
+    font-size: 13px;
+  }
+  .sheet-tabs svg {
+    display: none;
+  }
+  .location {
+    flex-wrap: wrap;
+  }
+  .resource-facts dl > div {
+    display: grid;
+    gap: 5px;
+  }
+}
+@media (max-height: 720px) {
+  .sheet-intro {
+    padding-block: 17px;
+  }
+  .layer-mark {
+    max-height: 162px;
+  }
+  .resource-overview section {
+    padding-block: 16px;
+  }
+  .resource-overview h3 {
+    margin-bottom: 10px;
+  }
+}

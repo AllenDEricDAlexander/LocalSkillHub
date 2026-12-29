@@ -2,20 +2,52 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
   AlertCircle,
   Bot,
+  Box,
+  Braces,
   Check,
   ChevronDown,
+  Clapperboard,
+  CodeXml,
   Copy,
-  FileCode2,
+  Cpu,
   FileText,
+  FlaskConical,
   FolderOpen,
   LoaderCircle,
+  Paintbrush,
   Search,
+  Server,
+  Spline,
+  Wrench,
   X,
+  type LucideIcon,
 } from 'lucide-react'
 import { copyText, errorText, pickPath, selectWorkspace, showFolder, type Kind } from './api'
 
-export function ResourceIcon({ kind }: { kind: Kind }) {
-  return <span className={'resource-icon ' + kind}>{kind === 'skill' ? <FileCode2 /> : <Bot />}</span>
+const topics: Record<string, LucideIcon> = {
+  前端: CodeXml,
+  后端: Server,
+  设计: Paintbrush,
+  硬件: Cpu,
+  动效: Spline,
+  视频: Clapperboard,
+  工程制造: Box,
+  机器人: Bot,
+  测试: FlaskConical,
+  研发工具: Wrench,
+}
+
+export function resourceGlyph(kind: Kind, category: string) {
+  return kind === 'subagent' ? Bot : Object.hasOwn(topics, category) ? topics[category] : Braces
+}
+
+export function ResourceIcon({ kind, category = '' }: { kind: Kind; category?: string }) {
+  const Icon = resourceGlyph(kind, category)
+  return (
+    <span className={'resource-icon ' + kind} data-topic={category} aria-hidden="true">
+      <Icon />
+    </span>
+  )
 }
 
 export function Alert({ children }: { children: ReactNode }) {
@@ -266,10 +298,12 @@ export function SearchBox({
   value,
   set,
   placeholder = '搜索名称、描述或标签',
+  shortcut,
 }: {
   value: string
   set: (s: string) => void
   placeholder?: string
+  shortcut?: string
 }) {
   return (
     <div className="search">
@@ -282,6 +316,7 @@ export function SearchBox({
         aria-label={placeholder}
         placeholder={placeholder}
       />
+      {shortcut && !value && <kbd aria-hidden="true">{shortcut}</kbd>}
     </div>
   )
 }

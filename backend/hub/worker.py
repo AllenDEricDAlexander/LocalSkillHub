@@ -73,6 +73,10 @@ def serve(operations: Operations, incoming: BinaryIO, outgoing: BinaryIO):
 
 
 def main():
+    if sys.argv[1:2] == ["--cli"]:
+        from hub.cli import main as run_cli
+
+        raise SystemExit(run_cli(sys.argv[2:]))
     parser = argparse.ArgumentParser(description="LocalSkillHub desktop operations worker")
     parser.add_argument("--root", required=True, type=Path)
     parser.add_argument("--home", type=Path, help=argparse.SUPPRESS)

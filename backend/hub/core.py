@@ -4,11 +4,11 @@ import os
 import sqlite3
 from contextlib import closing, contextmanager
 from pathlib import Path
-from threading import RLock
 
 from . import catalog, links
 from .config import Config
 from .tool_profiles import PROJECT_DIRS, TOOLS
+from .workspace_lock import WorkspaceLock
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -17,7 +17,7 @@ class Hub:
     def __init__(self, root: Path = ROOT, home: Path | None = None):
         self.root = root.resolve()
         self.config = Config(self.root, home)
-        self.lock = RLock()
+        self.lock = WorkspaceLock.for_root(self.root)
 
     @contextmanager
     def database(self):
@@ -28,41 +28,43 @@ class Hub:
             yield db
 
     def workspace(self):
-        targets = self.config.targets()
-        homes = self.config.homes()
-        project_dirs = self.config.project_dirs()
-        assets, issues = catalog.inventory(self.root)
-        with self.database() as db:
-            rows = links.plan(db, self.root, targets, assets, homes, project_dirs)
-        return {
-            "root": str(self.root),
-            "platform": os.uname().sysname.replace("Darwin", "macOS")
-            if hasattr(os, "uname")
-            else "Windows",
-            "homes": {tool: str(homes.get(tool, "")) for tool in TOOLS},
-            "defaults": {tool: str(self.config.defaults.get(tool, "")) for tool in TOOLS},
-            "project_dirs": project_dirs,
-            "default_project_dirs": {tool: PROJECT_DIRS.get(tool, "") for tool in TOOLS},
-            "targets": targets,
-            "assets": assets,
-            "issues": issues,
-            "plan": rows,
-            "revision": links.revision(rows),
-        }
+        with self.lock:
+            targets = self.config.targets()
+            homes = self.config.homes()
+            project_dirs = self.config.project_dirs()
+            assets, issues = catalog.inventory(self.root)
+            with self.database() as db:
+                rows = links.plan(db, self.root, targets, assets, homes, project_dirs)
+            return {
+                "root": str(self.root),
+                "platform": os.uname().sysname.replace("Darwin", "macOS")
+                if hasattr(os, "uname")
+                else "Windows",
+                "homes": {tool: str(homes.get(tool, "")) for tool in TOOLS},
+                "defaults": {tool: str(self.config.defaults.get(tool, "")) for tool in TOOLS},
+                "project_dirs": project_dirs,
+                "default_project_dirs": {tool: PROJECT_DIRS.get(tool, "") for tool in TOOLS},
+                "targets": targets,
+                "assets": assets,
+                "issues": issues,
+                "plan": rows,
+                "revision": links.revision(rows),
+            }
 
     def apply(self, revision: str, keys: list[str]):
-        assets, _ = catalog.inventory(self.root)
-        with self.database() as db:
-            return links.apply(
-                db,
-                self.root,
-                self.config.targets(),
-                assets,
-                self.config.homes(),
-                revision,
-                keys,
-                self.config.project_dirs(),
-            )
+        with self.lock:
+            assets, _ = catalog.inventory(self.root)
+            with self.database() as db:
+                return links.apply(
+                    db,
+                    self.root,
+                    self.config.targets(),
+                    assets,
+                    self.config.homes(),
+                    revision,
+                    keys,
+                    self.config.project_dirs(),
+                )
 
     def snapshot(self, output: Path, commit: str):
         # Normalize a CLI path such as ../.local/catalog.sqlite without following
@@ -73,4 +75,5 @@ class Hub:
             self.config.local / "usage.sqlite",
         }:
             raise ValueError("快照路径必须为独立的 .sqlite 文件")
-        catalog.export_snapshot(self.root, self.config.targets(shared_only=True), output, commit)
+        with self.lock.snapshot():
+            catalog.export_snapshot(self.root, self.config.targets(shared_only=True), output, commit)

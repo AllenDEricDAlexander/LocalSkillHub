@@ -62,23 +62,41 @@ pub struct Engine {
     reader: thread::JoinHandle<()>,
 }
 
+fn executable() -> Result<PathBuf, String> {
+    // Never resolve an executable from the selected library or PATH.
+    let exe = std::env::current_exe().map_err(|err| err.to_string())?;
+    let dir = exe.parent().ok_or("缺少应用程序目录")?;
+    #[cfg(target_os = "macos")]
+    let path = if dir.ends_with("Contents/MacOS") {
+        dir.join("../Resources/engine/localskillhub-engine")
+    } else {
+        dir.join("engine/localskillhub-engine")
+    };
+    #[cfg(not(target_os = "macos"))]
+    let path = dir.join(format!(
+        "localskillhub-engine{}",
+        std::env::consts::EXE_SUFFIX
+    ));
+    Ok(path)
+}
+
+pub fn cli(identifier: &str) -> Result<i32, String> {
+    // Inherit the caller's working directory and streams for --file and pipes.
+    let status = Command::new(executable()?)
+        .arg("--cli")
+        .args(std::env::args_os().skip(2))
+        .env_remove("PYTHONHOME")
+        .env_remove("PYTHONPATH")
+        .env("PYTHONUTF8", "1")
+        .env("LOCALSKILLHUB_APP_ID", identifier)
+        .status()
+        .map_err(|err| format!("无法启动内置 CLI，{err}"))?;
+    Ok(status.code().unwrap_or(1))
+}
+
 impl Engine {
     pub fn start(root: &Path) -> Result<Self, String> {
-        // Never resolve an executable from the selected library or PATH.
-        let exe = std::env::current_exe().map_err(|err| err.to_string())?;
-        let dir = exe.parent().ok_or("缺少应用程序目录")?;
-        #[cfg(target_os = "macos")]
-        let path = if dir.ends_with("Contents/MacOS") {
-            dir.join("../Resources/engine/localskillhub-engine")
-        } else {
-            dir.join("engine/localskillhub-engine")
-        };
-        #[cfg(not(target_os = "macos"))]
-        let path = dir.join(format!(
-            "localskillhub-engine{}",
-            std::env::consts::EXE_SUFFIX
-        ));
-        Self::spawn(path, root)
+        Self::spawn(executable()?, root)
     }
 
     fn spawn(path: PathBuf, root: &Path) -> Result<Self, String> {

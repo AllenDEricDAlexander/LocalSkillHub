@@ -1,0 +1,17 @@
+{
+  "group": "发布组",
+  "items": [
+    {
+      "kind": "skill",
+      "slug": "release-check",
+      "category": "测试",
+      "tags": ["验收"],
+      "content": "---\nname: release-check\ndescription: 核对版本与回滚方案\n---\n检查版本、变更和回滚步骤。\n"
+    },
+    {
+      "kind": "agent",
+      "slug": "release-reviewer",
+      "content": "name = \"release-reviewer\"\ndescription = \"复核发布记录\"\ndeveloper_instructions = \"核对版本号、变更范围和测试证据，报告缺项。\"\n"
+    }
+  ]
+}

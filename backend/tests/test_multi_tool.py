@@ -164,7 +164,13 @@ def test_new_shared_group_is_one_operation_and_conflict_preserves_link(engine):
     assert row["action"] == "create" and len(row["tools"]) == 3
     assert apply_all(op)["applied"] == 1
 
-    op.dispatch("asset_save", {**SKILL, "slug": "other", "content": SKILL["content"] + "variant"})
+    with pytest.raises(ValueError, match="同名"):
+        op.dispatch("asset_save", {**SKILL, "slug": "other", "content": SKILL["content"] + "variant"})
+    # Legacy repositories can still contain colliding IDs created by older versions.
+    other = op.root / "library/skill/other"
+    (other / "demo").mkdir(parents=True)
+    (other / "meta.toml").write_text('category = "测试"\n', encoding="utf-8")
+    (other / "demo/SKILL.md").write_text(SKILL["content"] + "variant", encoding="utf-8")
     assign(op, codex=[], gemini=["skill/other"], opencode=["skill/demo"])
     rows = workspace(op)["plan"]
     assert len(rows) == 2 and all(row["action"] == "conflict" for row in rows)

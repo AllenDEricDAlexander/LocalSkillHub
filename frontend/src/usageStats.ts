@@ -1,13 +1,51 @@
-import type { Asset, UsageDailyRow } from './api'
-import { matchesUpstream } from './catalog'
+import {
+  assignedIds,
+  providerLabels,
+  toolNames,
+  tools,
+  type Asset,
+  type Project,
+  type Provider,
+  type Tool,
+  type UsageDailyRow,
+  type UsageReport,
+} from './api'
+import { assignments, categories, matchesUpstream, repoKey, sourceLabel } from './catalog'
 
 type Counts = { calls: number; reads: number }
 export type Ranked = Counts & { asset: Asset; lastUsed: string; rows: UsageDailyRow[] }
-type Bucket = Counts & { date: string }
+export type Bucket = Counts & { date: string; hour?: string }
+export type UsagePeriod = 'today' | '24h' | '7' | '30' | ''
+const HOUR = 60 * 60 * 1000
+const two = (value: number) => String(value).padStart(2, '0')
 
 function localDate(date: Date) {
-  const two = (value: number) => String(value).padStart(2, '0')
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`
+}
+
+function clock(date: Date) {
+  return `${two(date.getHours())}:${two(date.getMinutes())}`
+}
+
+function hourlyBuckets(rows: UsageDailyRow[], start: number, end: number): Bucket[] {
+  // Use elapsed hours so a local day can have 23 or 25 hours. The last bucket
+  // includes the end instant without creating an extra bar for a 24h window.
+  const length = Math.max(1, Math.ceil((end - start) / HOUR))
+  const buckets = Array.from({ length }, (_, i) => {
+    const from = new Date(start + i * HOUR)
+    const to = new Date(Math.min(end, start + (i + 1) * HOUR))
+    const day = localDate(from).slice(5).replace('-', '/')
+    const next = localDate(to).slice(5).replace('-', '/')
+    const range = day === next ? clock(to) : next + ' ' + clock(to)
+    return { date: `${day} ${clock(from)} – ${range}`, hour: clock(from), calls: 0, reads: 0 }
+  })
+  for (const row of rows) {
+    const i = Math.floor((Date.parse(row.last_used) - start) / HOUR)
+    const bucket = buckets[Math.min(i, length - 1)]
+    bucket.calls += row.calls
+    bucket.reads += row.reads
+  }
+  return buckets
 }
 
 function datesIn(period: string, today: Date) {
@@ -53,10 +91,11 @@ export function trendBuckets(rows: UsageDailyRow[], days: string[]): Bucket[] {
 }
 
 type UsageFilters = {
-  period: string
+  period: UsagePeriod
   tool: string
   target: string
   upstream: string
+  category?: string
   query: string
   showUnused: boolean
   sort: 'calls' | 'reads' | 'recent'
@@ -64,27 +103,39 @@ type UsageFilters = {
 
 export function usageSummary(
   skills: Asset[],
-  daily: UsageDailyRow[],
-  { period, tool, target, upstream, query, showUnused, sort }: UsageFilters,
+  report: Pick<UsageReport, 'daily' | 'recent'> | undefined,
+  { period, tool, target, upstream, category = '', query, showUnused, sort }: UsageFilters,
   today = new Date(),
 ) {
   const search = query.normalize('NFKC').trim().toLowerCase()
   const matching = skills.filter(
     (asset) =>
+      (!category || (asset.category || '未分类') === category) &&
       matchesUpstream(asset, upstream) &&
-      `${asset.name} ${asset.slug}`.normalize('NFKC').toLowerCase().includes(search),
+      `${asset.name} ${asset.slug} ${asset.category} ${asset.tags.join(' ')}`
+        .normalize('NFKC')
+        .toLowerCase()
+        .includes(search),
   )
   const ranking = new Map<string, Ranked>(
     matching.map((asset) => [asset.id, { asset, calls: 0, reads: 0, lastUsed: '', rows: [] }]),
   )
-  const days = datesIn(period, today)
-  const rows = daily.filter(
-    (row) =>
-      ranking.has(row.asset_id) &&
-      (!period || (row.date >= days[0] && row.date <= days[days.length - 1])) &&
-      (!tool || row.tool === tool) &&
-      (!target || row.target_id === target),
-  )
+  const hourly = period === 'today' || period === '24h'
+  const end = today.getTime()
+  const start = period === 'today' ? new Date(today).setHours(0, 0, 0, 0) : end - 24 * HOUR
+  const days = hourly ? [] : datesIn(period, today)
+  // A daily total can contain observations on both sides of the 24h cutoff.
+  const records = hourly ? report?.recent : report?.daily
+  const rows = (records ?? []).filter((row) => {
+    if (!ranking.has(row.asset_id) || (tool && row.tool !== tool) || (target && row.target_id !== target)) {
+      return false
+    }
+    if (hourly) {
+      const timestamp = Date.parse(row.last_used)
+      return timestamp >= start && timestamp <= end
+    }
+    return !period || (row.date >= days[0] && row.date <= days[days.length - 1])
+  })
   for (const row of rows) {
     const entry = ranking.get(row.asset_id)!
     entry.calls += row.calls
@@ -104,5 +155,344 @@ export function usageSummary(
       if (sort === 'recent') return recent || calls || reads || name
       return (sort === 'calls' ? calls || reads : reads || calls) || recent || name
     })
-  return { days, rows, ranking, matching, used, totals, ordered }
+  const buckets = hourly ? hourlyBuckets(rows, start, end) : trendBuckets(rows, days)
+  return { days, rows, ranking, matching, used, totals, ordered, hourly, buckets }
+}
+
+export type CategoryStat = {
+  category: string
+  total: number
+  skills: number
+  subagents: number
+  assigned: number
+  share: number
+  calls: number
+  reads: number
+  activeSkills: number
+  topTags: string[]
+}
+
+export type TagStat = {
+  tag: string
+  total: number
+  assigned: number
+  calls: number
+  reads: number
+  categories: string[]
+}
+
+export type SourceStat = {
+  key: string
+  label: string
+  total: number
+  skills: number
+  subagents: number
+  assigned: number
+  calls: number
+  reads: number
+}
+
+export type UpstreamStat = {
+  key: string
+  repo: string
+  provider: Provider
+  total: number
+  skills: number
+  subagents: number
+  assigned: number
+  calls: number
+  reads: number
+}
+
+export type TargetStat = {
+  id: string
+  name: string
+  isGlobal: boolean
+  bound: boolean
+  total: number
+  skills: number
+  subagents: number
+  toolsUsed: Tool[]
+  topCategories: { category: string; count: number }[]
+}
+
+export type ToolStat = {
+  tool: Tool
+  name: string
+  globalCount: number
+  projectCount: number
+  uniqueTotal: number
+}
+
+export function libraryStats(
+  assets: Asset[],
+  targets: Project[],
+  usageRanking?: Map<string, Ranked>,
+) {
+  const assignedMap = assignments(assets, targets)
+  const assetById = new Map(assets.map((asset) => [asset.id, asset]))
+  const total = assets.length
+  let skills = 0
+  let subagents = 0
+  let assigned = 0
+  let globalAssigned = 0
+  let projectAssigned = 0
+  let uncategorized = 0
+  let local = 0
+
+  const catMap = new Map<
+    string,
+    {
+      total: number
+      skills: number
+      subagents: number
+      assigned: number
+      calls: number
+      reads: number
+      activeSkills: number
+      tags: Map<string, number>
+    }
+  >()
+  const tagMap = new Map<
+    string,
+    { total: number; assigned: number; calls: number; reads: number; categories: Set<string> }
+  >()
+  const sourceMap = new Map<string, SourceStat>()
+  const upstreamMap = new Map<string, UpstreamStat>()
+
+  for (const asset of assets) {
+    const isSkill = asset.kind === 'skill'
+    if (isSkill) skills += 1
+    else subagents += 1
+
+    const refs = assignedMap.get(asset.id) || []
+    const isAssigned = refs.length > 0
+    if (isAssigned) assigned += 1
+    if (refs.some((ref) => ref.id === 'global')) globalAssigned += 1
+    if (refs.some((ref) => ref.id !== 'global')) projectAssigned += 1
+
+    const cat = asset.category || '未分类'
+    if (cat === '未分类') uncategorized += 1
+
+    if (!asset.upstream) local += 1
+
+    const usage = usageRanking?.get(asset.id)
+    const calls = usage?.calls || 0
+    const reads = usage?.reads || 0
+    const active = calls > 0 || reads > 0
+
+    const catEntry = catMap.get(cat) ?? {
+      total: 0,
+      skills: 0,
+      subagents: 0,
+      assigned: 0,
+      calls: 0,
+      reads: 0,
+      activeSkills: 0,
+      tags: new Map<string, number>(),
+    }
+    catEntry.total += 1
+    if (isSkill) catEntry.skills += 1
+    else catEntry.subagents += 1
+    if (isAssigned) catEntry.assigned += 1
+    catEntry.calls += calls
+    catEntry.reads += reads
+    if (active) catEntry.activeSkills += 1
+    for (const tag of asset.tags) {
+      catEntry.tags.set(tag, (catEntry.tags.get(tag) || 0) + 1)
+      const tagEntry = tagMap.get(tag) ?? {
+        total: 0,
+        assigned: 0,
+        calls: 0,
+        reads: 0,
+        categories: new Set<string>(),
+      }
+      tagEntry.total += 1
+      if (isAssigned) tagEntry.assigned += 1
+      tagEntry.calls += calls
+      tagEntry.reads += reads
+      tagEntry.categories.add(cat)
+      tagMap.set(tag, tagEntry)
+    }
+    catMap.set(cat, catEntry)
+
+    const srcLabel = sourceLabel(asset)
+    const srcEntry = sourceMap.get(srcLabel) ?? {
+      key: srcLabel,
+      label: srcLabel === '本地' ? '本地维护' : srcLabel,
+      total: 0,
+      skills: 0,
+      subagents: 0,
+      assigned: 0,
+      calls: 0,
+      reads: 0,
+    }
+    srcEntry.total += 1
+    if (isSkill) srcEntry.skills += 1
+    else srcEntry.subagents += 1
+    if (isAssigned) srcEntry.assigned += 1
+    srcEntry.calls += calls
+    srcEntry.reads += reads
+    sourceMap.set(srcLabel, srcEntry)
+
+    if (asset.upstream) {
+      const uKey = repoKey(asset.upstream)
+      const uEntry = upstreamMap.get(uKey) ?? {
+        key: uKey,
+        repo: asset.upstream.repo,
+        provider: asset.upstream.provider,
+        total: 0,
+        skills: 0,
+        subagents: 0,
+        assigned: 0,
+        calls: 0,
+        reads: 0,
+      }
+      uEntry.total += 1
+      if (isSkill) uEntry.skills += 1
+      else uEntry.subagents += 1
+      if (isAssigned) uEntry.assigned += 1
+      uEntry.calls += calls
+      uEntry.reads += reads
+      upstreamMap.set(uKey, uEntry)
+    }
+  }
+
+  const orderedCats = categories(assets)
+  const byCategory: CategoryStat[] = orderedCats
+    .map((category) => {
+      const entry = catMap.get(category)!
+      const topTags = [...entry.tags.entries()]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh'))
+        .slice(0, 3)
+        .map(([tag]) => tag)
+      return {
+        category,
+        total: entry.total,
+        skills: entry.skills,
+        subagents: entry.subagents,
+        assigned: entry.assigned,
+        share: total ? Math.round((entry.total / total) * 1000) / 10 : 0,
+        calls: entry.calls,
+        reads: entry.reads,
+        activeSkills: entry.activeSkills,
+        topTags,
+      }
+    })
+    .sort((a, b) => {
+      if (a.category === '未分类' && b.category !== '未分类') return 1
+      if (b.category === '未分类' && a.category !== '未分类') return -1
+      return b.total - a.total || a.category.localeCompare(b.category, 'zh')
+    })
+
+  const byTag: TagStat[] = [...tagMap.entries()]
+    .map(([tag, entry]) => ({
+      tag,
+      total: entry.total,
+      assigned: entry.assigned,
+      calls: entry.calls,
+      reads: entry.reads,
+      categories: [...entry.categories],
+    }))
+    .sort((a, b) => b.total - a.total || b.calls - a.calls || a.tag.localeCompare(b.tag, 'zh'))
+
+  const sourceOrder = ['本地', ...Object.values(providerLabels)]
+  const bySource: SourceStat[] = sourceOrder
+    .map((key) => sourceMap.get(key))
+    .filter((item): item is SourceStat => !!item && item.total > 0)
+
+  const byUpstream: UpstreamStat[] = [...upstreamMap.values()].sort(
+    (a, b) => b.total - a.total || b.calls - a.calls || a.key.localeCompare(b.key),
+  )
+
+  const byTarget: TargetStat[] = targets
+    .map((target) => {
+      const toolsUsed = tools.filter((tool) =>
+        assignedIds(target.assignments, tool).some((id) => assetById.has(id)),
+      )
+      const uniqueIds = new Set(
+        toolsUsed.flatMap((tool) =>
+          assignedIds(target.assignments, tool).filter((id) => assetById.has(id)),
+        ),
+      )
+      let targetSkills = 0
+      let targetSubagents = 0
+      const targetCats = new Map<string, number>()
+      for (const id of uniqueIds) {
+        const asset = assetById.get(id)
+        if (!asset) continue
+        if (asset.kind === 'skill') targetSkills += 1
+        else targetSubagents += 1
+        const cat = asset.category || '未分类'
+        targetCats.set(cat, (targetCats.get(cat) || 0) + 1)
+      }
+      const topCategories = [...targetCats.entries()]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh'))
+        .slice(0, 4)
+        .map(([category, count]) => ({ category, count }))
+      return {
+        id: target.id,
+        name: target.id === 'global' ? '全局分配' : target.name,
+        isGlobal: target.id === 'global',
+        bound: target.id === 'global' || !!target.path,
+        total: uniqueIds.size,
+        skills: targetSkills,
+        subagents: targetSubagents,
+        toolsUsed,
+        topCategories,
+      }
+    })
+    .sort((a, b) => {
+      if (a.isGlobal !== b.isGlobal) return a.isGlobal ? -1 : 1
+      return b.total - a.total || a.name.localeCompare(b.name, 'zh')
+    })
+
+  const byTool: ToolStat[] = tools
+    .map((tool) => {
+      const globalIds = new Set(
+        assignedIds(targets.find((t) => t.id === 'global')?.assignments || {}, tool).filter((id) =>
+          assetById.has(id),
+        ),
+      )
+      const projectIds = new Set<string>()
+      for (const target of targets) {
+        if (target.id === 'global') continue
+        for (const id of assignedIds(target.assignments, tool)) {
+          if (assetById.has(id)) projectIds.add(id)
+        }
+      }
+      const allIds = new Set([...globalIds, ...projectIds])
+      return {
+        tool,
+        name: toolNames[tool],
+        globalCount: globalIds.size,
+        projectCount: projectIds.size,
+        uniqueTotal: allIds.size,
+      }
+    })
+    .filter((item) => item.uniqueTotal > 0)
+    .sort((a, b) => b.uniqueTotal - a.uniqueTotal || tools.indexOf(a.tool) - tools.indexOf(b.tool))
+
+  return {
+    overview: {
+      total,
+      skills,
+      subagents,
+      assigned,
+      unassigned: total - assigned,
+      globalAssigned,
+      projectAssigned,
+      categoriesCount: orderedCats.filter((c) => c !== '未分类').length,
+      uncategorized,
+      local,
+      tracked: total - local,
+      projectCount: targets.filter((t) => t.id !== 'global').length,
+    },
+    byCategory,
+    byTag,
+    bySource,
+    byUpstream,
+    byTarget,
+    byTool,
+  }
 }

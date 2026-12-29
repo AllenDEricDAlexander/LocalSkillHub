@@ -30,23 +30,29 @@ function loadCatalog() {
         '--outDir',
         directory,
         'src/catalog.ts',
+        'src/upstream.ts',
         'src/api.ts',
         'src/usageStats.ts',
         'src/assignmentModel.ts',
         'src/toolPaths.ts',
         'src/Assignments.tsx',
         'src/Management.tsx',
+        'src/Usage.tsx',
+        'src/CatalogView.tsx',
       ],
       { cwd: frontend, stdio: 'inherit' },
     )
     return {
       ...require(join(directory, 'catalog.js')),
+      ...require(join(directory, 'upstream.js')),
       ...require(join(directory, 'usageStats.js')),
       ...require(join(directory, 'api.js')),
       ...require(join(directory, 'assignmentModel.js')),
       ...require(join(directory, 'toolPaths.js')),
       ...require(join(directory, 'Assignments.js')),
       ...require(join(directory, 'Management.js')),
+      ...require(join(directory, 'Usage.js')),
+      ...require(join(directory, 'CatalogView.js')),
       ...require(join(directory, 'state.js')),
     }
   } finally {
@@ -55,13 +61,21 @@ function loadCatalog() {
 }
 
 const {
+  canPull, comparedItems, statusText, releaseQueue, upstreamGroups,
   defaults,
   assignments,
   repoKey,
   upstreamOptions,
   results,
+  groupResources,
+  groupResourcesBy,
+  matchesScope,
+  matchesTool,
+  toolFilterOptions,
+  scopeOptions,
   toggleVisible,
   usageSummary,
+  libraryStats,
   trendBuckets,
   tools,
   toolNames,
@@ -81,9 +95,14 @@ const {
   effectivePath,
   Assignments,
   AssignPicker,
+  Projects,
+  LinkSyncModal,
   Settings,
-  Plan,
+  HistoryPage,
+  Usage,
   HubContext,
+  readStoredSet,
+  writeStoredSet,
 } = loadCatalog()
 
 const antDesignRepo = { provider: 'github', repo: 'ant-design/antd-skill' }
@@ -231,6 +250,43 @@ test('repository counts ignore repeated IDs and merge case variants without losi
   assert.deepEqual(options, [{ key: repoKey(antDesignRepo), ...antDesignRepo, count: 4 }])
 })
 
+test('resource groups follow upstream identity and local purpose, including linked Subagents', () => {
+  const agent = { ...antDesign[0], kind: 'subagent', id: 'subagent/review', name: 'review' }
+  const localBackendAgent = { ...agent, id: 'subagent/api', category: '后端', upstream: undefined }
+  const input = [...antDesign, ...textToCad, skillHubAntDesign, agent, localBackendAgent, localAntDesign, unboundCad]
+  const grouped = groupResources(input)
+  const byKey = new Map(grouped.map((group) => [group.key, group]))
+  assert.equal(grouped.length, 5)
+  assert.equal(byKey.get(repoKey(antDesignRepo)).source, 'GitHub')
+  assert.deepEqual(byKey.get(repoKey(antDesignRepo)).assets, [...antDesign, agent])
+  assert.deepEqual(byKey.get(repoKey(textToCadRepo)).assets, textToCad)
+  assert.equal(byKey.get(repoKey(skillHubRepo)).source, 'SkillHub')
+  assert.deepEqual(byKey.get(repoKey(skillHubRepo)).assets, [skillHubAntDesign])
+  assert.deepEqual(byKey.get('local:前端').assets, [localAntDesign, unboundCad])
+  assert.deepEqual(byKey.get('local:后端').assets, [localBackendAgent])
+  assert.deepEqual(ids(grouped.flatMap((group) => group.assets)), ids(input))
+  assert.deepEqual(upstreamOptions([agent]), [{ key: repoKey(antDesignRepo), ...antDesignRepo, count: 1 }])
+  const visible = filter({ upstream: repoKey(antDesignRepo), query: '组件开发', scope: 'stellar' })
+  const filteredGroup = groupResources(visible)[0]
+  assert.equal(filteredGroup.key, repoKey(antDesignRepo))
+  assert.deepEqual(filteredGroup.assets, [antDesign[3]])
+  const previous = new Set([agent.id, antDesign[0].id])
+  const selected = toggleVisible(previous, ids(filteredGroup.assets), true)
+  assert.deepEqual(selected, new Set([agent.id, antDesign[0].id, antDesign[3].id]))
+  assert.deepEqual(toggleVisible(selected, ids(filteredGroup.assets), false), previous)
+  assert.deepEqual(groupResources([]), [])
+  const customSkill = { ...localAntDesign, group: ' 我的工具 ' }
+  const customAgent = { ...localBackendAgent, group: '我的工具' }
+  const customRemote = { ...agent, group: '我的工具' }
+  assert.deepEqual(groupResources([customSkill, customAgent, customRemote, unboundCad]), [
+    { key: repoKey(antDesignRepo), title: antDesignRepo.repo, source: 'GitHub', custom: false, assets: [customRemote] },
+    { key: 'local:前端', title: '前端', source: '本地', custom: false, assets: [unboundCad] },
+    { key: 'local-group:我的工具', title: '我的工具', source: '本地', custom: true, assets: [customSkill, customAgent] },
+  ])
+  const customSearch = results([customSkill, customAgent, customRemote, unboundCad], { ...defaults, query: '我的工具' }, new Map(), targets)
+  assert.deepEqual(ids(customSearch), ids([customSkill, customAgent]))
+})
+
 test('exact upstream filtering retains same-name versions and excludes other repositories', () => {
   assert.equal(defaults.upstream, '')
   assert.deepEqual(ids(filter()), ids(assets))
@@ -290,7 +346,7 @@ const daily = [
 ]
 
 test('usage range follows local calendar days and keeps same-name versions separate', () => {
-  const stats = usageSummary(assets, daily, usageFilters, today)
+  const stats = usageSummary(assets, { daily, recent: [] }, usageFilters, today)
   assert.equal(stats.days.length, 7)
   assert.equal(stats.days[0], '2025-12-27')
   assert.equal(stats.days.at(-1), '2026-01-02')
@@ -308,7 +364,7 @@ test('usage range follows local calendar days and keeps same-name versions separ
 })
 
 test('usage filters, ranking, unused entries and missing months agree', () => {
-  const select = (filters) => usageSummary(assets, daily, { ...usageFilters, ...filters }, today)
+  const select = (filters) => usageSummary(assets, { daily, recent: [] }, { ...usageFilters, ...filters }, today)
   const stats = select({ period: '30', tool: 'codex', target: 'stellar', showUnused: false })
   assert.equal(stats.days.length, 30)
   assert.equal(stats.ordered.length, 1)
@@ -321,6 +377,48 @@ test('usage filters, ranking, unused entries and missing months agree', () => {
     { date: '2026-01', calls: 0, reads: 0 },
     { date: '2026-02', calls: 0, reads: 6 },
   ])
+})
+
+test('today and trailing 24 hours use exact hits for charts, ranking and detail, never whole daily totals', () => {
+  const hour = 3_600_000
+  const end = today.getTime()
+  const cutoff = end - 24 * hour
+  const midnight = new Date(today).setHours(0, 0, 0, 0)
+  function hit(ms, read = false, asset = antDesign[0], tool = 'codex', target = 'global') {
+    return {
+      ...usageDay(asset, ms < midnight ? '2026-01-01' : '2026-01-02', tool, target, read ? 0 : 1, read ? 1 : 0),
+      last_used: new Date(ms).toISOString(),
+    }
+  }
+  const recent = [
+    hit(cutoff - 1), hit(cutoff), hit(cutoff + hour, true),
+    hit(midnight - 1), hit(midnight), hit(end, true, antDesign[2], 'claude', 'stellar'),
+    hit(end, true, textToCad[0]), hit(end + 1),
+  ]
+  const summarize = (period, extra = {}, now = today) =>
+    usageSummary(assets, { daily, recent }, { ...usageFilters, period, ...extra }, now)
+  const local = summarize('today')
+  assert.deepEqual(local.totals, { calls: 1, reads: 1 })
+  assert.equal(local.used, 2)
+  assert.equal(local.buckets.length, 1)
+  assert.equal(local.buckets[0].hour, '00:00')
+  assert.equal(local.ranking.get(antDesign[0].id).rows.length, 1)
+  const rolling = summarize('24h')
+  assert.deepEqual(rolling.totals, { calls: 3, reads: 2 })
+  assert.equal(rolling.buckets.length, 24)
+  assert.equal(rolling.buckets[0].calls, 1)
+  assert.equal(rolling.buckets[1].reads, 1)
+  assert.equal(rolling.buckets[2].reads, 0)
+  assert.equal(rolling.buckets[23].calls, 2)
+  assert.equal(rolling.buckets[23].reads, 1)
+  assert.equal(rolling.ordered[0].rows.length, 4)
+  assert.equal(rolling.ordered[0].lastUsed, new Date(midnight).toISOString())
+  assert.equal(summarize('24h', { tool: 'claude', target: 'stellar', showUnused: false }).ordered.length, 1)
+  assert.deepEqual(summarize('today', { target: 'stellar' }).totals, { calls: 0, reads: 1 })
+  assert.equal(summarize('24h', {}, new Date(end + hour)).buckets[0].reads, 1)
+  assert.equal(summarize('today', {}, new Date(midnight)).totals.calls, 1)
+  assert.deepEqual(summarize('7').totals, { calls: 3, reads: 7 })
+  assert.equal(usageSummary(assets, undefined, { ...usageFilters, period: '24h' }, today).used, 0)
 })
 
 test('all fifteen tools preserve legacy assignments and expose Codable subagents only to Codex', () => {
@@ -405,8 +503,28 @@ test('assignment, bulk, settings and shared plan render actual fifteen-tool cont
   }
   const global = render(Assignments, { project: target })
   for (const key of tools) assert.ok(global.includes('value="' + key + '"'), 'tool option ' + key)
-  assert.equal((global.match(/type="checkbox"/g) || []).length, 3)
+  assert.equal((global.match(/type="checkbox"/g) || []).length, 4)
+  assert.match(global, /aria-label="Codex · 选择分组 GitHub · ant-design\/antd-skill"/)
+  assert.match(global, /已选 1 \/ 2 项/)
+  assert.match(global, /收起全部分组/)
+  assert.equal((global.match(/role="rowgroup"/g) || []).length, 1)
+  const local = { ...skill, name: 'team-skill', id: 'skill/team', upstream: null, group: '我的工具' }
+  ctx.data.assets.push(local)
+  ctx.preferredTool = 'claude'
+  const claude = render(Assignments, { project: target })
+  assert.match(claude, /Claude Code · 选择分组 本地自定义分组 · 我的工具/)
+  assert.match(claude, /Claude Code · 选择分组 GitHub · ant-design\/antd-skill/)
+  assert.doesNotMatch(claude, /demo-subagent/)
+  ctx.data.assets.pop()
+  delete ctx.preferredTool
   const picker = render(AssignPicker, { ids: [skill.id], close: noop })
+  assert.ok(!picker.includes('已有同名资源'))
+  ctx.data.assets.push(antDesign[2])
+  const sibling = render(AssignPicker, { ids: [antDesign[2].id], close: noop })
+  assert.ok(sibling.includes('已有同名资源 · default (ant-design)'))
+  assert.ok(sibling.includes('保存会保留已有的同名资源'))
+  const bulk = render(AssignPicker, { ids: [skill.id, antDesign[2].id], close: noop })
+  assert.ok(bulk.includes('已选资源中有同名资源'))
   assert.equal((picker.match(/type="checkbox"/g) || []).length, 1)
   for (const key of tools) assert.ok(picker.includes('value="' + key + '"'), 'bulk tool ' + key)
   const subagentOnly = render(AssignPicker, { ids: [subagent.id], close: noop })
@@ -417,8 +535,180 @@ test('assignment, bulk, settings and shared plan render actual fifteen-tool cont
   for (const name of Object.values(toolNames)) assert.ok(settings.includes(name), 'settings tool ' + name)
   assert.ok(settings.includes('项目目录与 Gemini CLI 共用'))
   assert.ok(settings.includes('待配置'))
-  const plan = render(Plan)
-  assert.ok(plan.includes('Codex、Gemini CLI'))
-  assert.ok(plan.includes('value="gemini"'))
-  assert.equal((plan.match(/class="plan-row"/g) || []).length, 1)
+
+  // Integrated LinkSyncModal inside Global & Project Management replaces standalone Plan page
+  const syncModal = render(LinkSyncModal, { scopeMode: 'global', title: '全局分配 · 链接状态与同步', close: noop })
+  assert.ok(syncModal.includes('Codex、Gemini CLI'))
+  assert.ok(syncModal.includes('已链接'))
+  ctx.data.plan = []
+  const emptySync = render(LinkSyncModal, { scopeMode: 'projects', title: '项目链接状态与同步', close: noop })
+  assert.ok(emptySync.includes('暂无链接项'))
+
+  // Project detail defaults to showing ONLY used skills when project has assignments
+  const activeProject = {
+    id: 'demo-proj',
+    name: 'DemoProj',
+    path: '/workspace/demo-proj',
+    assignments: { codex: [skill.id], claude: [] },
+  }
+  ctx.data.targets = [target, activeProject]
+  ctx.target = 'demo-proj'
+  const projDetail = render(Projects)
+  assert.ok(projDetail.includes('共启用 1 项资源'))
+  assert.ok(projDetail.includes(skill.name))
+  // Unassigned subagent is NOT shown by default when opening a project with active skills
+  assert.ok(!projDetail.includes('demo-subagent'))
+  assert.match(projDetail, /本项目已用<span>1<\/span>/)
+  assert.match(projDetail, /全部资源<span>3<\/span>/)
+  assert.match(projDetail, /未分配<span>2<\/span>/)
+})
+
+test('scope filter strictly matches active assignments instead of historical imported_scope, plus tool/group/sort modes', () => {
+  // unboundCad has imported_scope = 'Codex 全局' but is NOT assigned to global!
+  assert.equal(matchesScope(unboundCad, [], 'global', targets), false)
+  assert.equal(matchesScope(unboundCad, [], '-none', targets), true)
+  assert.equal(matchesScope(unboundCad, [], '-assigned', targets), false)
+  assert.equal(matchesScope(antDesign[2], assigned.get(antDesign[2].id), '-assigned', targets), true)
+  assert.equal(matchesScope(antDesign[2], assigned.get(antDesign[2].id), '-projects', targets), true)
+  assert.equal(matchesScope(antDesign[2], assigned.get(antDesign[2].id), 'stellar', targets), true)
+
+  const opts = scopeOptions(assets, targets)
+  const byVal = new Map(opts.map((o) => [o.value, o.count]))
+  assert.equal(byVal.get('global'), 0)
+  assert.equal(byVal.get('stellar'), 2)
+  assert.equal(byVal.get('elderlywatch'), 9)
+  assert.equal(byVal.get('-assigned'), 11)
+  assert.equal(byVal.get('-none'), assets.length - 11)
+
+  // Tool filter options only list tools with >0 assigned resources
+  const tOpts = toolFilterOptions(assets, targets)
+  assert.deepEqual(tOpts, [{ tool: 'codex', label: 'Codex', count: 11 }])
+  assert.equal(matchesTool(antDesign[2], targets, 'codex'), true)
+  assert.equal(matchesTool(antDesign[2], targets, 'claude'), false)
+  assert.equal(matchesTool(unboundCad, targets, '-none'), true)
+
+  // Multi-mode grouping: category, scope, and flat (none)
+  const byCat = groupResourcesBy(assets, 'category', assigned, targets)
+  assert.deepEqual(
+    byCat.map((g) => [g.title, g.assets.length]),
+    [
+      ['前端', assets.length - 9],
+      ['工程制造', 9],
+    ],
+  )
+  const byScope = groupResourcesBy(assets, 'scope', assigned, targets)
+  assert.deepEqual(
+    byScope.map((g) => [g.title, g.assets.length]),
+    [
+      ['Stellar-Enclosure', 2],
+      ['elderlywatch', 9],
+      ['未分配', assets.length - 11],
+    ],
+  )
+  const flat = groupResourcesBy(assets, 'none', assigned, targets)
+  assert.equal(flat.length, 1)
+  assert.equal(flat[0].assets.length, assets.length)
+})
+
+test('libraryStats aggregates category, tag, source, upstream, project and tool breakdowns alongside usage', () => {
+  const usage = usageSummary(assets, { daily, recent: [] }, { ...usageFilters, upstream: '', period: '' }, today)
+  const stats = libraryStats(assets, targets, usage.ranking)
+  assert.equal(stats.overview.total, assets.length)
+  assert.equal(stats.overview.assigned, 11)
+  assert.equal(stats.overview.unassigned, assets.length - 11)
+  assert.equal(stats.byCategory.length, 2)
+  const fe = stats.byCategory.find((c) => c.category === '前端')
+  const cad = stats.byCategory.find((c) => c.category === '工程制造')
+  assert.equal(fe.calls, 103)
+  assert.equal(fe.reads, 7)
+  assert.equal(cad.total, 9)
+  assert.equal(cad.assigned, 9)
+  assert.equal(cad.calls, 9)
+  assert.equal(stats.byTag.find((t) => t.tag === 'CAD').total, 9)
+  assert.equal(stats.byTag.find((t) => t.tag === 'React').total, 4)
+  assert.equal(stats.byTarget.find((t) => t.id === 'elderlywatch').total, 9)
+  assert.equal(stats.byTool[0].tool, 'codex')
+  assert.equal(stats.byTool[0].uniqueTotal, 11)
+
+  // Category filter in usageSummary
+  const cadUsage = usageSummary(
+    assets,
+    { daily, recent: [] },
+    { ...usageFilters, upstream: '', period: '', category: '工程制造' },
+    today,
+  )
+  assert.equal(cadUsage.matching.length, 9)
+  assert.deepEqual(cadUsage.totals, { calls: 9, reads: 4 })
+
+  // Usage & HistoryPage SSR smoke check
+  const React = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const noop = () => {}
+  const paths = allToolPaths({ codex: '/home/demo/.codex', claude: '/home/demo/.claude' })
+  const ctx = {
+    data: {
+      root: '/hub', platform: 'Linux', targets, assets,
+      homes: paths, defaults: paths, project_dirs: paths, default_project_dirs: paths,
+      issues: [], plan: [], revision: 'r1',
+    },
+    go: noop, refresh: async () => {}, notify: noop, checked: new Set(), setChecked: noop, target: '',
+  }
+  const usageHtml = renderToStaticMarkup(React.createElement(HubContext.Provider, { value: ctx }, React.createElement(Usage)))
+  assert.ok(usageHtml.includes('统计分析'))
+  assert.ok(usageHtml.includes('按用途分类 (2)'))
+  assert.ok(usageHtml.includes('工程制造'))
+  const historyHtml = renderToStaticMarkup(React.createElement(HubContext.Provider, { value: ctx }, React.createElement(HistoryPage)))
+  assert.ok(historyHtml.includes('操作记录'))
+
+  // SSR-safe stored set helper
+  assert.deepEqual([...readStoredSet('lsh-collapsed:test')], [])
+  writeStoredSet('lsh-collapsed:test', new Set(['g1']))
+})
+
+test('content status is independent of the local commit and still supports metadata-only alignment', () => {
+  const same = { key: 'old-sha', status: 'same', sync_metadata: true }
+  const change = { key: 'content', status: 'update' }
+  const blocked = [{ key: 'absent', status: 'missing' }, { key: 'broken', status: 'conflict' }]
+  const items = [same, change, ...blocked]
+  assert.deepEqual(items.filter(canPull), [same, change])
+  assert.equal(statusText({ items: [same], revision: 'new-sha' }), '内容一致')
+  assert.equal(statusText({ items }), '1 项可更新 · 2 项需处理')
+  const partial = comparedItems(items, new Set(['old-sha']))
+  assert.equal(partial[0].sync_metadata, false)
+  assert.equal(partial[1].status, 'update')
+  assert.deepEqual(partial.slice(2), blocked)
+  const done = comparedItems([same, change], new Set(['old-sha', 'content']))
+  assert.equal(statusText({items:done}), '内容一致')
+  assert.deepEqual(done.filter(canPull), [])
+  assert.deepEqual(comparedItems([{key:'other',status:'new'}], new Set()), [])
+})
+
+test('one download per repo and ref keeps each channel, resource type and comparison result separate', () => {
+  const demo = skill('first', 'first', antDesignRepo)
+  const second = skill('second', 'second', { ...antDesignRepo, channel: 'team' })
+  const third = skill('third', 'third', { ...antDesignRepo, ref: 'release', channel: 'release' })
+  const agent = {...demo, kind:'subagent', id:'subagent/first'}
+  const groups = upstreamGroups([demo, second, third, agent])
+  assert.equal(groups.length, 4)
+  const batch = releaseQueue(groups)
+  assert.equal(batch.length, 3)
+  assert.deepEqual(batch.find(items=>items.length===2).map(g=>g.source.channel).sort(), ['default','team'])
+  assert.equal(batch.find(items=>items[0].source.kind==='subagent').length,1)
+})
+
+test('the unified library distinguishes local groups from tracked Skill and Subagent sources', () => {
+  const local = skill('local-task', 'local-task', null, { group: '发布组' })
+  const linked = skill('tracked-task', 'tracked-task', antDesignRepo)
+  const agent = { ...linked, id: 'subagent/reviewer', kind: 'subagent', name: 'reviewer' }
+  const detached = { ...local, id: 'skill/forked', name: 'forked', managed_source: linked.upstream }
+  const entries = [linked, agent, local, detached]
+  const match = (origin, filters = {}) =>
+    results(entries, { ...defaults, origin, ...filters }, new Map(), []).map(a => a.id).sort()
+  assert.deepEqual(match('本地'), ['skill/forked', 'skill/local-task'])
+  assert.deepEqual(match('已关联'), ['skill/tracked-task', 'subagent/reviewer'])
+  assert.deepEqual(match('已关联', { kind: 'subagent' }), ['subagent/reviewer'])
+  assert.deepEqual(match('已关联', { query: '发布组' }), [])
+  assert.deepEqual(match('', { query: '发布组' }), ['skill/forked', 'skill/local-task'])
+  assert.deepEqual(match('本地', { upstream: repoKey(antDesignRepo) }), [])
+  assert.equal(match('').length, 4)
 })
