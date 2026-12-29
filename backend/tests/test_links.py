@@ -1,5 +1,6 @@
 import errno
 import os
+import shutil
 import sqlite3
 import sys
 from pathlib import Path
@@ -380,6 +381,61 @@ def test_adopt_reject_nested_symlinks(hub):
     (destination / "SKILL.md").write_bytes((source / "SKILL.md").read_bytes())
     (destination / "scripts").symlink_to(source / "scripts", target_is_directory=True)
     assert _plan(hub)[0]["action"] == "conflict"
+
+
+def test_project_adoption_keeps_bytecode_in_original_backup(hub):
+    db, root, targets, assets, _ = hub
+    _assign(hub, 1)
+    dest = Path(targets[1]["path"]) / ".agents/skills/example"
+    source = root / assets[0]["source"]
+    shutil.copytree(source, dest)
+    cache = dest / "scripts/__pycache__"
+    cache.mkdir()
+    data = cache / "demo.cpython-314.pyc"
+    data.write_bytes(b"old")
+    stale = _plan(hub)
+    assert stale[0]["action"] == "adopt"
+    data.write_bytes(b"cache")
+    with pytest.raises(ValueError, match="计划已变更"):
+        _apply(hub, stale)
+    (cache / "notes.txt").write_text("must not be ignored")
+    assert _plan(hub)[0]["action"] == "conflict"
+    (cache / "notes.txt").unlink()
+    assert _apply(hub)["applied"] == 1
+    assert_link(dest, source)
+    assert not data.exists()
+    event = links.history(db)[0]
+    assert event["can_rollback"]
+    assert links.rollback(*hub, event["id"])["applied"] == 1
+    assert not dest.is_symlink() and data.read_bytes() == b"cache"
+    assert not (source / "scripts/__pycache__").exists()
+
+
+@pytest.mark.parametrize("relative", [True, False])
+def test_adopt_alias_only_through_same_managed_project_skill(hub, relative):
+    db, root, targets, assets, _ = hub
+    other = root.parent / "other"
+    other.mkdir()
+    targets.append({"id": "other", "name": "Other", "path": str(other), "assignments": {}})
+    _assign(hub, 1)
+    _assign(hub, 2)
+    peer = Path(targets[1]["path"]) / ".agents/skills/example"
+    dest = other / ".agents/skills/example"
+    dest.parent.mkdir(parents=True)
+    dest.symlink_to(os.path.relpath(peer, dest.parent) if relative else peer, target_is_directory=True)
+    original = os.readlink(dest)
+    assert next(r for r in _plan(hub) if r["target_id"] == "other")["action"] == "conflict"
+    assert _apply(hub, selected=lambda r: r["target_id"] == "project")["applied"] == 1
+    assert next(r for r in _plan(hub) if r["target_id"] == "other")["action"] == "adopt"
+    assert _apply(hub)["applied"] == 1
+    assert_link(dest, root / assets[0]["source"])
+    assert os.readlink(dest) != original
+    assert all(r["action"] == "keep" for r in _plan(hub))
+    event = links.history(db)[0]
+    assert event["action"] == "adopt" and event["can_rollback"]
+    assert links.rollback(*hub, event["id"])["applied"] == 1
+    assert os.readlink(dest) == original and dest.samefile(peer)
+    assert not links.target_linked(db, "other")
 
 
 def test_failed_relink_restores_original(hub, monkeypatch):
