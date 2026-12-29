@@ -313,7 +313,7 @@ function App() {
             {page === 'sources' && <Sources />}
             {page === 'git' && <GitPage />}
             {page === 'history' && <HistoryPage />}
-            {page === 'settings' && <Settings key={JSON.stringify(data.homes)} />}
+            {page === 'settings' && <Settings key={JSON.stringify([data.homes, data.project_dirs])} />}
           </HubContext.Provider>
         </main>
       </div>

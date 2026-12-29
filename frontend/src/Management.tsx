@@ -3,7 +3,6 @@ import {
   ArrowDownToLine,
   ArrowUpFromLine,
   Check,
-  ChevronDown,
   FileClock,
   FolderGit2,
   GitBranch,
@@ -18,12 +17,16 @@ import {
   actionLabels,
   errorText,
   time,
+  linkedToolNames,
+  linkTools,
   toolNames,
   tools,
+  type Tool,
   type ActionResult,
   type HistoryRow,
   type LinkRow,
 } from './api'
+import { allToolPaths, effectivePath, globalResourcePath, sharedDirectory } from './toolPaths'
 import { useHub } from './state'
 import {
   Alert,
@@ -44,11 +47,14 @@ export function Plan() {
   const { busy, error, run } = useTask()
   const [filter, setFilter] = useState('')
   const [scope, setScope] = useState('')
+  const [tool, setTool] = useState('')
   const [confirm, setConfirm] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
-  const rows = data.plan.filter((r) => (!scope || scope === r.target_id) && (!filter || filter === r.action))
+  const rows = data.plan.filter((r) => (!scope || scope === r.target_id) && (!filter || filter === r.action) &&
+    (!tool || linkTools(r).includes(tool as Tool)))
   const eligible = rows.filter(actionable)
   const chosen = eligible.filter((r) => selected.includes(r.key))
+  const hiddenSelections = data.plan.filter((r) => actionable(r) && selected.includes(r.key)).length - chosen.length
   const adopting = chosen.some((r) => r.action === 'adopt')
   const removing = chosen.some((r) => r.action === 'remove')
   const changes = data.plan.filter(actionable).length
@@ -93,6 +99,12 @@ export function Plan() {
                 </option>
               ))}
             </Select>
+            <Select label="工具" value={tool} onChange={setTool}>
+              <option value="">全部工具</option>
+              {tools.filter((tool) => data.plan.some((r) => linkTools(r).includes(tool))).map((tool) => (
+                <option key={tool} value={tool}>{toolNames[tool]}</option>
+              ))}
+            </Select>
             <Select label="状态" value={filter} onChange={setFilter}>
               <option value="">全部状态</option>
               {[...new Set(data.plan.map((row) => row.action))].map((s) => (
@@ -101,11 +113,19 @@ export function Plan() {
                 </option>
               ))}
             </Select>
+            {hiddenSelections > 0 && <small>另有 {hiddenSelections} 项已选，当前筛选已隐藏</small>}
             <label className="toolbar-end">
               <input
                 type="checkbox"
                 disabled={!eligible.length || busy}
-                onChange={(e) => setSelected(e.target.checked ? eligible.map((r) => r.key) : [])}
+                ref={(box) => {
+                  if (box) box.indeterminate = chosen.length > 0 && chosen.length < eligible.length
+                }}
+                onChange={(e) => {
+                  const keys = new Set(eligible.map((r) => r.key))
+                  const outside = selected.filter((key) => !keys.has(key))
+                  setSelected(e.target.checked ? [...outside, ...keys] : outside)
+                }}
                 checked={!!eligible.length && eligible.length === chosen.length}
               />
               全选当前可操作项
@@ -118,7 +138,7 @@ export function Plan() {
                 <input
                   type="checkbox"
                   disabled={!actionable(r) || busy}
-                  aria-label={'选择 ' + r.name + ' ' + r.target_name + ' ' + r.tool}
+                  aria-label={'选择 ' + r.name + ' ' + r.target_name + ' ' + linkedToolNames(r)}
                   checked={chosen.some((row) => row.key === r.key)}
                   onChange={(e) =>
                     setSelected(
@@ -132,7 +152,7 @@ export function Plan() {
                     <span className={'chip ' + r.action}>{label(r.action)}</span>
                   </div>
                   <small>
-                    {r.target_name} · {toolNames[r.tool]} · {r.reason}
+                    {r.target_name} · {linkedToolNames(r)} · {r.reason}
                   </small>
                   {r.destination && <CopyPath text={r.destination} />}
                   {r.source && (
@@ -195,6 +215,7 @@ export function Plan() {
                         <strong>
                           {label(r.action)} · {r.name}
                         </strong>
+                        <small>{linkedToolNames(r)}</small>
                         <code>{r.destination}</code>
                       </div>
                     ))}
@@ -236,12 +257,14 @@ export function HistoryPage() {
   const { refresh, data } = useHub()
   const { busy, error, run, setError } = useTask()
   const [events, setEvents] = useState<HistoryRow[]>()
+  const [tool, setTool] = useState('')
   const [selected, setSelected] = useState<HistoryRow>()
   useEffect(() => {
     hub<HistoryRow[]>('history')
       .then(setEvents)
       .catch((e) => setError(errorText(e)))
   }, [data])
+  const visible = events?.filter((row) => !tool || linkTools(row).includes(tool as Tool))
   return (
     <>
       <div className="page-heading">
@@ -249,6 +272,14 @@ export function HistoryPage() {
           <h1>操作记录</h1>
           <p>此设备最近 100 次链接操作。回滚会还原本机链接，保留共享分配清单。</p>
         </div>
+        {!!events?.length && (
+          <Select label="按工具查看操作记录" value={tool} onChange={setTool}>
+            <option value="">全部工具</option>
+            {tools.filter((key) => events.some((row) => linkTools(row).includes(key))).map((key) => (
+              <option key={key} value={key}>{toolNames[key]}</option>
+            ))}
+          </Select>
+        )}
       </div>
       {!selected && <Alert>{error}</Alert>}
       {!events && !error && <Loading />}
@@ -261,7 +292,8 @@ export function HistoryPage() {
           />
         ) : (
           <div className="table-panel">
-            {events.map((r) => (
+            {!visible?.length && <p className="pad">当前工具没有操作记录。</p>}
+            {visible?.map((r) => (
               <div key={r.id} className="event">
                 <div className="flex">
                   <div className="row row-wrap">
@@ -272,7 +304,7 @@ export function HistoryPage() {
                   </div>
                   <small>
                     {time(r.created_at)} · {r.target_id === 'global' ? '全局' : r.target_id} ·{' '}
-                    {toolNames[r.tool]}
+                    {linkedToolNames(r)}
                   </small>
                   <CopyPath text={r.destination} />
                   {r.status === 'error' && <Alert>{r.message}</Alert>}
@@ -455,8 +487,25 @@ export function GitPage() {
 
 export function Settings() {
   const { data, refresh } = useHub()
-  const [homes, setHomes] = useState(data.homes)
+  const [homes, setHomes] = useState(() => allToolPaths(data.homes))
+  const [projectDirs, setProjectDirs] = useState(() => allToolPaths(data.project_dirs))
+  const [activeTool, setActiveTool] = useState<Tool>('codex')
   const { run, error, busy } = useTask()
+  const defaultHomes = allToolPaths(data.defaults)
+  const defaultProjects = allToolPaths(data.default_project_dirs)
+  const resolvedHomes = allToolPaths(Object.fromEntries(tools.map((tool) => [tool, effectivePath(homes[tool], defaultHomes[tool])])))
+  const resolvedProjects = allToolPaths(Object.fromEntries(tools.map((tool) => [tool, effectivePath(projectDirs[tool], defaultProjects[tool])])))
+  const sharedGlobal = sharedDirectory(resolvedHomes, activeTool, data.platform)
+  const sharedProject = sharedDirectory(resolvedProjects, activeTool, data.platform)
+  const changed = (tool: Tool) =>
+    resolvedHomes[tool] !== (data.homes[tool] ?? '') ||
+    resolvedProjects[tool] !== (data.project_dirs?.[tool] ?? '')
+  const changedCount = tools.filter(changed).length
+  const toolNote: Partial<Record<Tool, string>> = {
+    openclaw: 'OpenClaw 项目需要加载工作区外的软链时，可能要在客户端 skills.load.allowSymlinkTargets 中配置可信的资源库目录。',
+    hermes: 'Hermes 的项目级技能发现依赖项目的信任状态。可信项目可通过 hermes skills trust 确认。',
+    workbuddy: 'WorkBuddy 项目目录按其代码开发配置设置，请在桌面客户端技能列表确认此版本支持外部目录软链接。',
+  }
   return (
     <>
       <div className="page-heading">
@@ -464,37 +513,98 @@ export function Settings() {
           <h1>本机设置</h1>
           <p>配置仅作用于当前设备，不随 Git 同步。</p>
         </div>
+        <button className="primary" disabled={busy} type="submit" form="tool-settings-form">
+          <Save />
+          保存配置
+        </button>
       </div>
       <form
+        id="tool-settings-form"
         className="panel settings"
         onSubmit={(e) => {
           e.preventDefault()
           void run(async () => {
-            await hub('settings', homes)
+            await hub('settings', { ...homes, project_dirs: projectDirs })
             await refresh('本机配置已保存，请检查链接计划')
           })
         }}
       >
-        <h2>全局配置目录</h2>
-        {tools.map((tool) => (
-          <PathField
-            key={tool}
-            label={toolNames[tool]}
-            required
-            disabled={busy}
-            value={homes[tool]}
-            onChange={(path) => setHomes((current) => ({ ...current, [tool]: path }))}
-            hint={'Skill → skills/' + (tool === 'codex' ? '　·　Subagent → agents/' : '')}
-          />
-        ))}
+        <div className="settings-title">
+          <h2>工具目录</h2>
+          <small>{tools.length} 个工具</small>
+        </div>
+        <div className="tool-settings-layout">
+          <div className="tool-settings-list" role="group" aria-label="选择配置工具">
+            {tools.map((tool) => {
+              const complete = !!resolvedHomes[tool] && !!resolvedProjects[tool]
+              return (
+                <button type="button" key={tool} aria-pressed={tool === activeTool} disabled={busy}
+                  onClick={() => setActiveTool(tool)}
+                >
+                  <span>{toolNames[tool]}</span>
+                  <small className={changed(tool) ? 'tool-path-changed' : ''}>
+                    {changed(tool) ? '未保存' : complete ? '已配置' : '待配置'}
+                  </small>
+                </button>
+              )
+            })}
+          </div>
+          <div className="tool-settings-detail">
+            <h3>{toolNames[activeTool]}</h3>
+            <PathField
+              label="全局配置目录"
+              disabled={busy}
+              value={homes[activeTool]}
+              placeholder={defaultHomes[activeTool] || '选择本机工具的配置目录'}
+              onChange={(path) => setHomes((current) => ({ ...current, [activeTool]: path }))}
+              hint={defaultHomes[activeTool] ? '留空时使用默认目录 ' + defaultHomes[activeTool] : '该工具需手动配置全局目录。'}
+            />
+            {resolvedHomes[activeTool] && (
+              <div className="tool-path-example">
+                <small>全局 Skill 链接位置</small>
+                <code>{globalResourcePath(resolvedHomes[activeTool], 'skill', data.platform)}</code>
+              </div>
+            )}
+            <label>
+              项目 Skill 相对目录
+              <input
+                disabled={busy}
+                value={projectDirs[activeTool]}
+                onChange={(e) => setProjectDirs((current) => ({ ...current, [activeTool]: e.target.value }))}
+                placeholder={defaultProjects[activeTool] || '例如 .agents/skills'}
+                spellCheck={false}
+                autoComplete="off"
+                aria-describedby="project-tool-path-hint"
+              />
+              <small id="project-tool-path-hint">
+                {defaultProjects[activeTool] ? '留空时使用 ' + defaultProjects[activeTool] : '该工具需手动配置项目内的 Skill 目录。'} 相对于已绑定的项目根目录。
+              </small>
+            </label>
+            {activeTool === 'codex' && (
+              <div className="tool-path-example">
+                <small>Subagent TOML 链接位置</small>
+                {resolvedHomes.codex && <code>{globalResourcePath(resolvedHomes.codex, 'subagent', data.platform)}</code>}
+                <code>.codex/agents/（项目）</code>
+              </div>
+            )}
+            {sharedGlobal.length > 0 && <div className="tool-path-shared">全局目录与 {sharedGlobal.map((tool) => toolNames[tool]).join('、')} 共用。</div>}
+            {sharedProject.length > 0 && <div className="tool-path-shared">项目目录与 {sharedProject.map((tool) => toolNames[tool]).join('、')} 共用。</div>}
+            <button type="button" disabled={busy} className="link reset-tool" onClick={() => {
+              setHomes((current) => ({ ...current, [activeTool]: defaultHomes[activeTool] }))
+              setProjectDirs((current) => ({ ...current, [activeTool]: defaultProjects[activeTool] }))
+            }}>恢复当前工具默认值</button>
+            <p className="form-hint">共用目录内的同一 Skill 只创建一次链接，保留任一工具的分配时链接会继续使用。</p>
+            {toolNote[activeTool] && <p className="form-hint">{toolNote[activeTool]}</p>}
+          </div>
+        </div>
         <div className="buttons">
-          <button className="primary" disabled={busy} type="submit">
-            <Save />
-            保存配置
+          <button type="button" disabled={busy} onClick={() => {
+            setHomes(defaultHomes)
+            setProjectDirs(defaultProjects)
+          }}>
+            恢复所有默认值
           </button>
-          <button type="button" onClick={() => setHomes(data.defaults)}>
-            恢复默认值
-          </button>
+          {changedCount > 0 && <small role="status">{changedCount} 个工具有未保存修改</small>}
         </div>
         <Alert>{error}</Alert>
       </form>
@@ -511,18 +621,6 @@ export function Settings() {
           <small>设备路径与安装记录</small>
           <code>.local/device.toml · .local/state.sqlite</code>
         </div>
-        <details>
-          <summary>
-            <ChevronDown />
-            项目链接路径
-          </summary>
-          <p>
-            Codex　<code>.agents/skills/</code> 和 <code>.codex/agents/</code>
-          </p>
-          <p>
-            Claude Code　<code>.claude/skills/</code>
-          </p>
-        </details>
         {data.platform === 'Windows' && <p>Windows 需要开启开发者模式或拥有创建符号链接的权限。</p>}
       </section>
     </>

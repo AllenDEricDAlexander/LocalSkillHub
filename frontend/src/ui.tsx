@@ -290,15 +290,17 @@ export function Select({
   onChange,
   children,
   label,
+  disabled = false,
 }: {
   value: string
   onChange: (s: string) => void
   children: ReactNode
   label: string
+  disabled?: boolean
 }) {
   return (
     <div className="select">
-      <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
+      <select aria-label={label} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
         {children}
       </select>
       <ChevronDown />

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChartNoAxesCombined, ChevronRight, LoaderCircle, RefreshCw } from 'lucide-react'
-import { hub, errorText, time, toolNames, tools, type UsageDailyRow, type UsageReport } from './api'
+import { hub, errorText, time, toolNames, usageTools, type UsageDailyRow, type UsageReport } from './api'
 import { upstreamOptions } from './catalog'
 import { usageSummary, trendBuckets, type Ranked } from './usageStats'
 import { useHub } from './state'
@@ -217,7 +217,7 @@ export function Usage() {
       <header className="page-heading">
         <div>
           <h1>调用统计</h1>
-          <p>当前设备的 Skill 使用频率与分布</p>
+          <p>当前设备 Codex 与 Claude Code 的 Skill 使用频率与分布</p>
         </div>
         <button type="button" className="primary" disabled={busy} onClick={() => void load(false)}>
           {busy ? <LoaderCircle className="spin" /> : <RefreshCw />} {busy ? '正在扫描' : '刷新统计'}
@@ -237,8 +237,8 @@ export function Usage() {
           ))}
         </div>
         <Select label="按工具筛选" value={tool} onChange={setTool}>
-          <option value="">全部工具</option>
-          {tools.map((key) => (
+          <option value="">Codex 和 Claude Code</option>
+          {usageTools.map((key) => (
             <option key={key} value={key}>
               {toolNames[key]}
             </option>

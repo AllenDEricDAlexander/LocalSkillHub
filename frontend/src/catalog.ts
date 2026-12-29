@@ -1,4 +1,4 @@
-import { providerLabels, toolNames, tools, type Asset, type Project, type Kind, type Upstream } from './api'
+import { assignedIds, providerLabels, toolNames, tools, type Asset, type Project, type Kind, type Upstream } from './api'
 
 export type Filters = {
   kind: Kind | 'all'
@@ -101,13 +101,11 @@ function isGlobal(name: string) {
 
 export function scopeNames(asset: Asset, refs: Project[]) {
   if (!refs.length) return [importedScope(asset)].filter(Boolean)
-  return refs.flatMap((ref) =>
-    ref.id === 'global'
-      ? tools
-          .filter((tool) => ref.assignments[tool].includes(asset.id))
-          .map((tool) => toolNames[tool] + ' 全局')
-      : [ref.name],
-  )
+  return refs.map((ref) => {
+    if (ref.id !== 'global') return ref.name
+    const names = tools.filter((tool) => assignedIds(ref.assignments, tool).includes(asset.id))
+    return names.length === 1 ? toolNames[names[0]] + ' 全局' : '全局 · ' + names.length + ' 个工具'
+  })
 }
 
 export function scopeDetails(asset: Asset, refs: Project[]) {
@@ -115,11 +113,13 @@ export function scopeDetails(asset: Asset, refs: Project[]) {
     const previous = importedScope(asset)
     return previous ? [previous + '（导入时，未分配）'] : ['未分配']
   }
-  return refs.flatMap((ref) =>
-    tools
-      .filter((tool) => ref.assignments[tool].includes(asset.id))
-      .map((tool) => (ref.id === 'global' ? toolNames[tool] + ' 全局' : ref.name + ' · ' + toolNames[tool])),
-  )
+  return refs.map((ref) => {
+    const names = tools
+      .filter((tool) => assignedIds(ref.assignments, tool).includes(asset.id))
+      .map((tool) => toolNames[tool])
+    if (ref.id !== 'global') return ref.name + ' · ' + names.join('、')
+    return names.length === 1 ? names[0] + ' 全局' : '全局 · ' + names.join('、')
+  })
 }
 
 export const generalScopes = [
@@ -138,7 +138,7 @@ export function scopeOptions(assets: Asset[], targets: Project[]) {
     assets
       .filter(
         (asset) =>
-          !targets.some((target) => tools.some((tool) => target.assignments[tool].includes(asset.id))),
+          !targets.some((target) => tools.some((tool) => assignedIds(target.assignments, tool).includes(asset.id))),
       )
       .map(importedScope)
       .filter(
@@ -203,7 +203,7 @@ export function textMatch(a: Asset, query: string, refs: Project[] = []) {
 export function assignments(assets: Asset[], targets: Project[]) {
   const assigned = new Map<string, Project[]>(assets.map((a) => [a.id, []]))
   for (const t of targets)
-    for (const id of new Set(tools.flatMap((key) => t.assignments[key]))) assigned.get(id)?.push(t)
+    for (const id of new Set(tools.flatMap((key) => assignedIds(t.assignments, key)))) assigned.get(id)?.push(t)
   return assigned
 }
 export function results(

@@ -20,14 +20,17 @@ import {
   kindNames,
   toolNames,
   tools,
+  supportsKind,
   type Asset,
   type Candidate,
   type Detail,
   type Kind,
+  type Tool,
 } from './api'
 import { useHub } from './state'
 import { assignments, scopeDetails, sourceLabel } from './catalog'
-import { Alert, CopyPath, DialogButtons, Loading, Modal, PathField, ResourceIcon, useTask } from './ui'
+import { Alert, CopyPath, DialogButtons, Loading, Modal, PathField, ResourceIcon, Select, useTask } from './ui'
+import { globalResourcePath } from './toolPaths'
 import { CatalogView, readFilters } from './CatalogView'
 import { AssignPicker } from './Assignments'
 
@@ -381,6 +384,7 @@ function ImportDialog({ close, initial }: { close: () => void; initial: Kind }) 
   const { data, refresh } = useHub()
   const { busy, error, run, setError } = useTask()
   const [kind, setKind] = useState<Kind>(initial)
+  const [shortcut, setShortcut] = useState<Tool>('codex')
   const [folder, setFolder] = useState('')
   const [category, setCategory] = useState('')
   const [tags, setTags] = useState('')
@@ -392,8 +396,7 @@ function ImportDialog({ close, initial }: { close: () => void; initial: Kind }) 
     setError('')
     setSelected({})
   }
-  const defaultPath = (folder: string) =>
-    folder + (data.platform === 'Windows' ? '\\' : '/') + (kind === 'skill' ? 'skills' : 'agents')
+  const defaultPath = globalResourcePath(data.homes[shortcut] ?? '', kind, data.platform)
   function change(path: string) {
     clear()
     setFolder(path)
@@ -454,6 +457,7 @@ function ImportDialog({ close, initial }: { close: () => void; initial: Kind }) 
                 aria-pressed={kind === k}
                 onClick={() => {
                   setKind(k)
+                  if (!supportsKind(shortcut, k)) setShortcut('codex')
                   change('')
                 }}
               >
@@ -475,19 +479,15 @@ function ImportDialog({ close, initial }: { close: () => void; initial: Kind }) 
           />
           <div className="shortcuts">
             <small>快捷填入</small>
-            {tools
-              .filter((tool) => kind === 'skill' || tool === 'codex')
-              .map((tool) => (
-                <button
-                  type="button"
-                  disabled={busy}
-                  key={tool}
-                  onClick={() => change(defaultPath(data.homes[tool]))}
-                >
-                  <FolderOpen />
-                  {toolNames[tool]}
-                </button>
+            <Select label="选择工具默认导入位置" value={shortcut} onChange={(tool) => setShortcut(tool as Tool)} disabled={busy}>
+              {tools.filter((tool) => supportsKind(tool, kind)).map((tool) => (
+                <option key={tool} value={tool}>{toolNames[tool]}{data.homes[tool] ? '' : '（待配置）'}</option>
               ))}
+            </Select>
+            <button type="button" disabled={busy || !defaultPath} onClick={() => change(defaultPath)}>
+              <FolderOpen />
+              填入全局目录
+            </button>
           </div>
           {items && items.length > 0 && (
             <>

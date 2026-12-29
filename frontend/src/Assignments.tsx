@@ -11,7 +11,10 @@ import {
   Save,
   Trash2,
 } from 'lucide-react'
-import { hub, kindNames, toolNames, tools, type Assignment, type Project, type Tool } from './api'
+import {
+  assignedIds, hub, kindNames, normalizeAssignment, supportsKind, toolNames, tools,
+  type Assignment, type Project, type Tool,
+} from './api'
 import {
   assignments,
   categories,
@@ -22,29 +25,25 @@ import {
   upstreamOptions,
 } from './catalog'
 import { UpstreamFilter } from './UpstreamFilter'
+import { ToolSelect } from './ToolSelect'
+import { changedTools, sameAssignment, updateAssignment } from './assignmentModel'
+import { globalResourcePath } from './toolPaths'
 import { useHub } from './state'
 import { Alert, DialogButtons, Empty, Modal, PathField, ResourceIcon, SearchBox, Select, useTask } from './ui'
 
-function updated(value: Assignment, tool: Tool, ids: string[], selected: boolean): Assignment {
-  return {
-    ...value,
-    [tool]: selected ? [...new Set([...value[tool], ...ids])] : value[tool].filter((x) => !ids.includes(x)),
-  }
-}
 function save(project: Project, value: Assignment) {
-  return hub('assign', { key: project.id, ...value, previous: project.assignments })
-}
-function same(a: Assignment, b: Assignment) {
-  return tools.every((t) => a[t].length === b[t].length && a[t].every((id) => b[t].includes(id)))
+  return hub('assign', { key: project.id, ...normalizeAssignment(value), previous: normalizeAssignment(project.assignments) })
 }
 function Choice({
-  tool,
+  label,
+  accessibleLabel,
   checked,
   onChange,
   disabled = false,
   partial = false,
 }: {
-  tool: Tool
+  label: string
+  accessibleLabel?: string
   checked: boolean
   onChange: (selected: boolean) => void
   disabled?: boolean
@@ -53,10 +52,10 @@ function Choice({
   return (
     <label
       className={'tool-choice' + (disabled ? ' disabled' : '')}
-      title={disabled ? 'Subagent TOML 仅支持 Codex' : undefined}
     >
       <input
         type="checkbox"
+        aria-label={accessibleLabel}
         disabled={disabled}
         checked={checked}
         ref={(el) => {
@@ -64,14 +63,15 @@ function Choice({
         }}
         onChange={(e) => onChange(e.target.checked)}
       />
-      {toolNames[tool]}
+      {label}
     </label>
   )
 }
 export function AssignPicker({ ids, close }: { ids: string[]; close: () => void }) {
   const { data, refresh, go, setChecked } = useHub()
   const { busy, run, error } = useTask()
-  const [targets] = useState(data.targets)
+  const [targets, setTargets] = useState(data.targets)
+  const [activeTool, setActiveTool] = useState<Tool>('codex')
   const [draft, setDraft] = useState<Record<string, Assignment>>(
     Object.fromEntries(targets.map((t) => [t.id, t.assignments])),
   )
@@ -96,8 +96,10 @@ export function AssignPicker({ ids, close }: { ids: string[]; close: () => void 
       ))}
     </div>
   )
-  const changed = targets.filter((t) => !same(t.assignments, draft[t.id]))
-  const compatible = (tool: Tool) => (tool === 'claude' ? ids.filter((id) => id.startsWith('skill/')) : ids)
+  const changed = targets.filter((t) => !sameAssignment(t.assignments, draft[t.id]))
+  const compatible = (tool: Tool) => tool === 'codex' ? ids : ids.filter((id) => id.startsWith('skill/'))
+  const allowed = compatible(activeTool)
+  const changedToolCount = new Set(changed.flatMap((target) => changedTools(target.assignments, draft[target.id]))).size
   return (
     <Modal title="分配资源" close={close} locked={busy}>
       <form
@@ -105,7 +107,12 @@ export function AssignPicker({ ids, close }: { ids: string[]; close: () => void 
           e.preventDefault()
           void run(async () => {
             try {
-              for (const t of changed) await save(t, draft[t.id])
+              for (const t of changed) {
+                await save(t, draft[t.id])
+                setTargets((previous) => previous.map((target) =>
+                  target.id === t.id ? { ...target, assignments: draft[t.id] } : target,
+                ))
+              }
             } finally {
               await refresh()
             }
@@ -124,41 +131,48 @@ export function AssignPicker({ ids, close }: { ids: string[]; close: () => void 
               {identity}
             </details>
           )}
+          <div className="tool-switch">
+            <ToolSelect value={activeTool} change={setActiveTool} disabled={busy}
+              count={(tool) => targets.reduce((sum, target) => sum + compatible(tool).filter((id) => assignedIds(draft[target.id], tool).includes(id)).length, 0)}
+              available={tools.filter((tool) => compatible(tool).length > 0)}
+            />
+            {changed.length > 0 && <small role="status">待保存 · {changed.length} 个作用域 / {changedToolCount} 个工具</small>}
+          </div>
           <div className="table-panel">
-            {targets.map((t) => (
-              <div className="assign-row" key={t.id}>
+            <div className="assign-row head">
+              <span>作用域</span>
+              <span>{toolNames[activeTool]} · {allowed.length} 项可分配</span>
+            </div>
+            {targets.map((t) => {
+              const count = allowed.filter((id) => assignedIds(draft[t.id], activeTool).includes(id)).length
+              return <div className="assign-row" key={t.id}>
                 <div className="identity">
                   {t.id === 'global' ? <Globe2 /> : <Folder />}
                   <div>
                     <strong>{t.name}</strong>
                     {t.id !== 'global' && !t.path && <small>待绑定</small>}
+                    {!(t.id === 'global' ? data.homes[activeTool] : data.project_dirs?.[activeTool]) && (
+                      <small>待配置工具路径</small>
+                    )}
                   </div>
                 </div>
-                <div className="pair">
-                  {tools.map((tool) => {
-                    const allowed = compatible(tool)
-                    const count = allowed.filter((id) => draft[t.id][tool].includes(id)).length
-                    return (
-                      <Choice
-                        key={tool}
-                        tool={tool}
-                        disabled={!allowed.length || busy}
-                        checked={count > 0 && count === allowed.length}
-                        partial={count > 0 && count < allowed.length}
-                        onChange={(v) =>
-                          setDraft({ ...draft, [t.id]: updated(draft[t.id], tool, allowed, v) })
-                        }
-                      />
-                    )
-                  })}
-                </div>
+                <Choice
+                  label={count + ' / ' + allowed.length + ' 项'}
+                  accessibleLabel={toolNames[activeTool] + ' · 分配至' + t.name}
+                  disabled={!allowed.length || busy}
+                  checked={count > 0 && count === allowed.length}
+                  partial={count > 0 && count < allowed.length}
+                  onChange={(v) =>
+                    setDraft((previous) => ({ ...previous, [t.id]: updateAssignment(previous[t.id], activeTool, allowed, v) }))
+                  }
+                />
               </div>
-            ))}
+            })}
           </div>
           {ids.some((id) => id.startsWith('subagent/')) && (
-            <small>Claude Code 只会分配所选的 Skill，跳过 Subagent TOML。</small>
+            <small>Subagent TOML 仅支持 Codex，其他工具只分配所选的 Skill。</small>
           )}
-          <span className="form-hint">保存只更新分配清单，可以在下一步预览并应用链接。</span>
+          <span className="form-hint">切换工具会保留已选内容。保存后可以在下一步预览并应用链接。</span>
           <Alert>{error}</Alert>
         </div>
         <DialogButtons busy={busy} close={close} action="保存并预览" disabled={!changed.length} />
@@ -312,6 +326,9 @@ export function Projects() {
 export function Assignments({ project, edit }: { project: Project; edit?: () => void }) {
   const { data, go, refresh } = useHub()
   const [pending, setPending] = useState<{ original: Project; value: Assignment }>()
+  const [activeTool, setActiveTool] = useState<Tool>(() =>
+    tools.find((tool) => assignedIds(project.assignments, tool).length > 0) ?? 'codex',
+  )
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('')
   const [area, setArea] = useState('')
@@ -319,7 +336,9 @@ export function Assignments({ project, edit }: { project: Project; edit?: () => 
   const repos = upstreamOptions(data.assets)
   const { run, busy, error } = useTask()
   const value = pending?.value || project.assignments
+  const activeIds = assignedIds(value, activeTool)
   const global = project.id === 'global'
+  const directory = global ? data.homes[activeTool] : data.project_dirs?.[activeTool]
   const assigned = assignments(data.assets, data.targets)
   const missing = [
     ...new Set(
@@ -330,17 +349,20 @@ export function Assignments({ project, edit }: { project: Project; edit?: () => 
   ]
   const visible = data.assets.filter(
     (a) =>
+      supportsKind(activeTool, a.kind) &&
       (!area || a.category === area) &&
       matchesUpstream(a, upstream) &&
       textMatch(a, search, assigned.get(a.id)) &&
-      (filter === 'active' ? tools.some((k) => value[k].includes(a.id)) : filter === '' || a.kind === filter),
+      (filter === 'active' ? activeIds.includes(a.id) : filter === '' || a.kind === filter),
   )
-  const select = (tool: Tool, ids: string[], checked: boolean) => {
-    const next = updated(value, tool, ids, checked)
+  const select = (ids: string[], checked: boolean) => {
+    const next = updateAssignment(value, activeTool, ids, checked)
     setPending(
-      same(next, project.assignments) ? undefined : { original: pending?.original || project, value: next },
+      sameAssignment(next, project.assignments) ? undefined : { original: pending?.original || project, value: next },
     )
   }
+  const activeVisible = visible.filter((asset) => activeIds.includes(asset.id)).length
+  const pendingToolCount = pending ? changedTools(pending.original.assignments, value).length : 0
   return (
     <>
       <div className="page-heading">
@@ -386,8 +408,8 @@ export function Assignments({ project, edit }: { project: Project; edit?: () => 
       <Alert>{error}</Alert>
       {pending && (
         <div className="notice">
-          分配有未保存的修改。
-          <button className="link" onClick={() => setPending(undefined)}>
+          {pendingToolCount} 个工具有未保存的修改。
+          <button className="link" disabled={busy} onClick={() => setPending(undefined)}>
             放弃修改
           </button>
         </div>
@@ -397,8 +419,9 @@ export function Assignments({ project, edit }: { project: Project; edit?: () => 
           清单引用了无法读取的资源：{missing.join('、')}{' '}
           <button
             className="link"
+            disabled={busy}
             onClick={() => {
-              const next = updated(updated(value, 'codex', missing, false), 'claude', missing, false)
+              const next = tools.reduce((current, tool) => updateAssignment(current, tool, missing, false), value)
               setPending({ original: pending?.original || project, value: next })
             }}
           >
@@ -415,6 +438,27 @@ export function Assignments({ project, edit }: { project: Project; edit?: () => 
         </Empty>
       ) : (
         <>
+          <div className="assignment-tool-bar">
+            <div className="tool-switch">
+              <ToolSelect value={activeTool} count={(tool) => assignedIds(value, tool).length}
+                disabled={busy}
+                change={(tool) => {
+                  setActiveTool(tool)
+                  if (tool !== 'codex' && filter === 'subagent') setFilter('')
+                }}
+              />
+              <small>{activeIds.length} 项已分配</small>
+            </div>
+            <div className="assignment-location">
+              {directory ? (
+                <small title={directory}>Skill · <code>{global ? globalResourcePath(directory, 'skill', data.platform) : directory}</code></small>
+              ) : (
+                <button className="link" disabled={!!pending || busy} onClick={() => go('settings')}>
+                  待配置工具路径
+                </button>
+              )}
+            </div>
+          </div>
           <div className="toolbar">
             <SearchBox value={search} set={setSearch} />
             {filter !== 'subagent' && (repos.length > 0 || upstream) && (
@@ -436,30 +480,25 @@ export function Assignments({ project, edit }: { project: Project; edit?: () => 
             >
               <option value="">全部资源</option>
               <option value="skill">Skill</option>
-              <option value="subagent">Subagent</option>
+              {activeTool === 'codex' && <option value="subagent">Subagent</option>}
               <option value="active">已分配</option>
             </Select>
           </div>
           <div className="table-panel">
             <div className="assign-row head">
               <span>当前结果 · {visible.length}</span>
-              <div className="pair">
-                {tools.map((tool) => {
-                  const valid = visible.filter((a) => a.kind === 'skill' || tool === 'codex').map((a) => a.id)
-                  const count = valid.filter((id) => value[tool].includes(id)).length
-                  return (
-                    <Choice
-                      key={tool}
-                      tool={tool}
-                      checked={count > 0 && count === valid.length}
-                      partial={count > 0 && count < valid.length}
-                      disabled={!valid.length || busy}
-                      onChange={(v) => select(tool, valid, v)}
-                    />
-                  )
-                })}
+              <div className="assignment-choice">
+                <Choice
+                  label="全选当前结果"
+                  accessibleLabel={toolNames[activeTool] + ' · 全选当前结果'}
+                  checked={activeVisible > 0 && activeVisible === visible.length}
+                  partial={activeVisible > 0 && activeVisible < visible.length}
+                  disabled={!visible.length || busy}
+                  onChange={(v) => select(visible.map((a) => a.id), v)}
+                />
               </div>
             </div>
+            {!visible.length && <p className="pad">当前工具没有符合筛选条件的资源。</p>}
             {visible.map((asset) => (
               <div className="assign-row" key={asset.id}>
                 <div className="identity">
@@ -471,31 +510,27 @@ export function Assignments({ project, edit }: { project: Project; edit?: () => 
                         .filter(Boolean)
                         .join(' · ')}
                     </small>
-                    <small title={scopeDetails(asset, assigned.get(asset.id) || []).join('、')}>
+                    <small className="assignment-scope" title={scopeDetails(asset, assigned.get(asset.id) || []).join('、')}>
                       作用域 · {scopeDetails(asset, assigned.get(asset.id) || []).join('、')}
                     </small>
                   </div>
                 </div>
-                <div className="pair">
-                  {tools.map((tool) => {
-                    const inherited = !global && data.targets[0].assignments[tool].includes(asset.id)
-                    return (
-                      <div key={tool}>
-                        <Choice
-                          tool={tool}
-                          checked={value[tool].includes(asset.id)}
-                          disabled={busy || (asset.kind === 'subagent' && tool === 'claude')}
-                          onChange={(v) => select(tool, [asset.id], v)}
-                        />
-                        {inherited && <small className="inherited">继承全局</small>}
-                      </div>
-                    )
-                  })}
+                <div className="assignment-choice">
+                  <Choice
+                    label="分配"
+                    accessibleLabel={toolNames[activeTool] + ' · 分配 ' + asset.name + ' · ' + asset.id}
+                    checked={activeIds.includes(asset.id)}
+                    disabled={busy}
+                    onChange={(v) => select([asset.id], v)}
+                  />
+                  {!global && assignedIds(data.targets[0].assignments, activeTool).includes(asset.id) && (
+                    <small className="inherited">全局已分配</small>
+                  )}
                 </div>
               </div>
             ))}
           </div>
-          <div className="undertext">Subagent TOML 只支持 Codex。保存后可在链接计划中确认文件变更。</div>
+          <div className="undertext">切换工具会保留未保存修改。Subagent TOML 仅支持 Codex。保存后可在链接计划中确认文件变更。</div>
         </>
       )}
     </>

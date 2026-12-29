@@ -13,8 +13,28 @@ export interface Upstream {
   modified: boolean
 }
 export type Kind = 'skill' | 'subagent'
-export type Tool = 'codex' | 'claude'
-export type Assignment = Record<Tool, string[]>
+export const toolNames = {
+  codex: 'Codex',
+  claude: 'Claude Code',
+  gemini: 'Gemini CLI',
+  grok: 'Grok',
+  opencode: 'OpenCode',
+  openclaw: 'OpenClaw',
+  hermes: 'Hermes',
+  pi: 'Pi',
+  minimax: 'MiniMax Code',
+  kimi: 'Kimi Code',
+  deepseek: 'DeepSeek Harness',
+  agy: 'agy',
+  omp: 'omp',
+  copilot: 'Copilot CLI',
+  workbuddy: 'WorkBuddy',
+} as const
+export type Tool = keyof typeof toolNames
+export const tools = Object.keys(toolNames) as Tool[]
+export const usageTools = ['codex', 'claude'] as const
+export type UsageTool = (typeof usageTools)[number]
+export type Assignment = Partial<Record<Tool, string[]>>
 export type Project = { id: string; name: string; path: string | null; assignments: Assignment }
 export type Asset = {
   id: string
@@ -53,6 +73,7 @@ export type LinkRow = {
   target_id: string
   target_name: string
   tool: Tool
+  tools?: Tool[]
   source: string
   destination: string
   reason: string
@@ -62,6 +83,8 @@ export interface Workspace {
   platform: string
   homes: Record<Tool, string>
   defaults: Record<Tool, string>
+  project_dirs: Record<Tool, string>
+  default_project_dirs: Record<Tool, string>
   targets: Project[]
   assets: Asset[]
   issues: string[]
@@ -76,6 +99,7 @@ export type HistoryRow = {
   asset_id: string
   target_id: string
   tool: Tool
+  tools?: Tool[]
   destination: string
   status: 'success' | 'error'
   message: string
@@ -84,7 +108,7 @@ export type HistoryRow = {
 export type UsageDailyRow = {
   date: string
   asset_id: string
-  tool: Tool
+  tool: UsageTool
   target_id: string
   calls: number
   reads: number
@@ -111,9 +135,26 @@ export type GitInfo = {
   can_pull: boolean
   message: string
 }
-export const tools: Tool[] = ['codex', 'claude']
-export const toolNames: Record<Tool, string> = { codex: 'Codex', claude: 'Claude Code' }
 export const kindNames = { skill: 'Skill', subagent: 'Subagent' }
+export function assignedIds(assignment: Assignment, tool: Tool) {
+  return assignment[tool] ?? []
+}
+
+export function normalizeAssignment(assignment: Assignment): Record<Tool, string[]> {
+  return Object.fromEntries(tools.map((tool) => [tool, assignedIds(assignment, tool)])) as Record<Tool, string[]>
+}
+
+export function supportsKind(tool: Tool, kind: Kind) {
+  return kind === 'skill' || tool === 'codex'
+}
+
+export function linkTools(row: { tool: Tool; tools?: Tool[] }) {
+  return row.tools?.length ? row.tools : [row.tool]
+}
+
+export function linkedToolNames(row: { tool: Tool; tools?: Tool[] }) {
+  return linkTools(row).map((tool) => toolNames[tool]).join('、')
+}
 export function actionable(row: LinkRow) {
   return ['create', 'remove', 'adopt', 'relink'].includes(row.action)
 }

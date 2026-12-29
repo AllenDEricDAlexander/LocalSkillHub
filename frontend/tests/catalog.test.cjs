@@ -24,18 +24,30 @@ function loadCatalog() {
         '--moduleResolution',
         'node',
         '--skipLibCheck',
+        '--jsx',
+        'react-jsx',
         '--noEmitOnError',
         '--outDir',
         directory,
         'src/catalog.ts',
         'src/api.ts',
         'src/usageStats.ts',
+        'src/assignmentModel.ts',
+        'src/toolPaths.ts',
+        'src/Assignments.tsx',
+        'src/Management.tsx',
       ],
       { cwd: frontend, stdio: 'inherit' },
     )
     return {
       ...require(join(directory, 'catalog.js')),
       ...require(join(directory, 'usageStats.js')),
+      ...require(join(directory, 'api.js')),
+      ...require(join(directory, 'assignmentModel.js')),
+      ...require(join(directory, 'toolPaths.js')),
+      ...require(join(directory, 'Assignments.js')),
+      ...require(join(directory, 'Management.js')),
+      ...require(join(directory, 'state.js')),
     }
   } finally {
     rmSync(directory, { recursive: true, force: true })
@@ -51,6 +63,27 @@ const {
   toggleVisible,
   usageSummary,
   trendBuckets,
+  tools,
+  toolNames,
+  usageTools,
+  normalizeAssignment,
+  assignedIds,
+  supportsKind,
+  linkTools,
+  scopeNames,
+  scopeDetails,
+  changedTools,
+  sameAssignment,
+  updateAssignment,
+  globalResourcePath,
+  allToolPaths,
+  sharedDirectory,
+  effectivePath,
+  Assignments,
+  AssignPicker,
+  Settings,
+  Plan,
+  HubContext,
 } = loadCatalog()
 
 const antDesignRepo = { provider: 'github', repo: 'ant-design/antd-skill' }
@@ -288,4 +321,104 @@ test('usage filters, ranking, unused entries and missing months agree', () => {
     { date: '2026-01', calls: 0, reads: 0 },
     { date: '2026-02', calls: 0, reads: 6 },
   ])
+})
+
+test('all fifteen tools preserve legacy assignments and expose Codable subagents only to Codex', () => {
+  assert.deepEqual(tools, ['codex', 'claude', 'gemini', 'grok', 'opencode', 'openclaw', 'hermes', 'pi', 'minimax', 'kimi', 'deepseek', 'agy', 'omp', 'copilot', 'workbuddy'])
+  assert.deepEqual(usageTools, ['codex', 'claude'])
+  const old = { codex: ['skill/demo'], claude: [] }
+  const normalized = normalizeAssignment(old)
+  assert.equal(Object.keys(normalized).length, tools.length)
+  assert.deepEqual(assignedIds(normalized, 'codex'), ['skill/demo'])
+  assert.deepEqual(assignedIds(old, 'workbuddy'), [])
+  assert.deepEqual(tools.filter((tool) => supportsKind(tool, 'subagent')), ['codex'])
+  assert.ok(tools.every((tool) => supportsKind(tool, 'skill')))
+  assert.equal(sameAssignment(old, normalized), true)
+})
+
+test('tool switch and partial unassignment retain all the other draft selections', () => {
+  const original = { codex: ['skill/a'], claude: ['skill/b'], opencode: ['skill/a'] }
+  let draft = updateAssignment(original, 'gemini', ['skill/a', 'skill/b'], true)
+  draft = updateAssignment(draft, 'workbuddy', ['skill/b'], true)
+  draft = updateAssignment(draft, 'gemini', ['skill/b'], false)
+  assert.deepEqual(assignedIds(draft, 'codex'), ['skill/a'])
+  assert.deepEqual(assignedIds(draft, 'opencode'), ['skill/a'])
+  assert.deepEqual(assignedIds(draft, 'gemini'), ['skill/a'])
+  assert.deepEqual(assignedIds(draft, 'workbuddy'), ['skill/b'])
+  assert.deepEqual(changedTools(original, draft), ['gemini', 'workbuddy'])
+  assert.equal(sameAssignment(updateAssignment(draft, 'gemini', ['skill/a'], true), draft), true)
+  draft = updateAssignment(draft, 'gemini', ['skill/a'], false)
+  draft = updateAssignment(draft, 'workbuddy', ['skill/b'], false)
+  assert.equal(sameAssignment(draft, original), true)
+})
+
+test('scope calculations include all assigned tools and count one project once', () => {
+  const asset = antDesign[0]
+  const targets = [
+    { id: 'global', name: '全局', path: null, assignments: { codex: [asset.id], grok: [asset.id] } },
+    { id: 'demo', name: 'Demo', path: '/demo', assignments: { hermes: [asset.id], opencode: [asset.id], workbuddy: [asset.id] } },
+  ]
+  const scopes = assignments([asset], targets).get(asset.id)
+  assert.deepEqual(scopeNames(asset, scopes), ['全局 · 2 个工具', 'Demo'])
+  assert.deepEqual(scopeDetails(asset, scopes), ['全局 · Codex、Grok', 'Demo · OpenCode、Hermes、WorkBuddy'])
+  assert.deepEqual(results([asset], { ...defaults, query: 'WorkBuddy', scope: 'demo' }, assignments([asset], targets), targets), [asset])
+  assert.deepEqual(linkTools({ tool: 'codex', tools: ['codex', 'gemini'] }), ['codex', 'gemini'])
+  assert.deepEqual(linkTools({ tool: 'claude' }), ['claude'])
+})
+
+test('tool configuration paths distinguish unset entries and shared directories', () => {
+  const dirs = allToolPaths({ codex: '.agents/skills', gemini: '.agents/skills', workbuddy: '.codebuddy/skills' })
+  assert.deepEqual(sharedDirectory(dirs, 'codex', 'macOS'), ['gemini'])
+  assert.deepEqual(sharedDirectory(dirs, 'claude', 'Linux'), [])
+  assert.deepEqual(sharedDirectory(allToolPaths({ codex: '.AGENTS\\SKILLS\\', gemini: '.agents/skills' }), 'codex', 'Windows'), ['gemini'])
+  assert.equal(effectivePath('', '.agents/skills'), '.agents/skills')
+  assert.equal(effectivePath(' .custom/skills ', ''), '.custom/skills')
+  assert.equal(globalResourcePath('/home/demo/.gemini/', 'skill', 'Linux'), '/home/demo/.gemini/skills')
+  assert.equal(globalResourcePath('C:\\Users\\Demo\\.codex\\', 'subagent', 'Windows'), 'C:\\Users\\Demo\\.codex\\agents')
+  assert.equal(globalResourcePath('', 'skill', 'Linux'), '')
+})
+
+test('assignment, bulk, settings and shared plan render actual fifteen-tool controls', () => {
+  const React = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const skill = antDesign[0]
+  const subagent = { ...skill, id: 'subagent/demo', kind: 'subagent', name: 'demo-subagent', slug: 'demo' }
+  const target = { id: 'global', name: '全局', path: null, assignments: { codex: [skill.id], claude: [] } }
+  const paths = allToolPaths({ codex: '/home/demo/.codex', claude: '/home/demo/.claude' })
+  const dirs = allToolPaths({ codex: '.agents/skills', gemini: '.agents/skills' })
+  const sharedRow = {
+    key: 'shared', action: 'keep', asset_id: skill.id, name: skill.name, target_id: 'global',
+    target_name: '全局', tool: 'codex', tools: ['codex', 'gemini'], source: '/library/demo',
+    destination: '/project/.agents/skills/demo', reason: '共享目录',
+  }
+  const noop = () => {}
+  const ctx = {
+    data: {
+      root: '/hub', platform: 'Linux', targets: [target], assets: [skill, subagent],
+      homes: paths, defaults: paths, project_dirs: dirs, default_project_dirs: dirs,
+      issues: [], plan: [sharedRow], revision: 'demo-revision',
+    },
+    go: noop, refresh: async () => {}, notify: noop, checked: new Set(), setChecked: noop, target: 'global',
+  }
+  function render(component, props = {}) {
+    return renderToStaticMarkup(React.createElement(HubContext.Provider, { value: ctx }, React.createElement(component, props)))
+  }
+  const global = render(Assignments, { project: target })
+  for (const key of tools) assert.ok(global.includes('value="' + key + '"'), 'tool option ' + key)
+  assert.equal((global.match(/type="checkbox"/g) || []).length, 3)
+  const picker = render(AssignPicker, { ids: [skill.id], close: noop })
+  assert.equal((picker.match(/type="checkbox"/g) || []).length, 1)
+  for (const key of tools) assert.ok(picker.includes('value="' + key + '"'), 'bulk tool ' + key)
+  const subagentOnly = render(AssignPicker, { ids: [subagent.id], close: noop })
+  assert.ok(subagentOnly.includes('value="codex"'))
+  assert.ok(!subagentOnly.includes('value="claude"') && !subagentOnly.includes('value="workbuddy"'))
+  const settings = render(Settings)
+  assert.ok(settings.includes('15 个工具'))
+  for (const name of Object.values(toolNames)) assert.ok(settings.includes(name), 'settings tool ' + name)
+  assert.ok(settings.includes('项目目录与 Gemini CLI 共用'))
+  assert.ok(settings.includes('待配置'))
+  const plan = render(Plan)
+  assert.ok(plan.includes('Codex、Gemini CLI'))
+  assert.ok(plan.includes('value="gemini"'))
+  assert.equal((plan.match(/class="plan-row"/g) || []).length, 1)
 })
