@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import ssl
 import stat
+import sys
 import tempfile
 import unicodedata
 import urllib.error
@@ -69,7 +71,17 @@ def _read_response(url: str, target: BinaryIO, limit: int, *, accept: str) -> No
     request = urllib.request.Request(
         url, headers={"User-Agent": "LocalSkillHub/1.0", "Accept": accept}, method="GET"
     )
-    opener = urllib.request.build_opener(_TrustedRedirects())
+    context = ssl.create_default_context()
+    # Frozen applications may run on systems without the certificate files
+    # belonging to the Python installation that produced the executable.
+    # Prefer the system/custom trust store and fall back to bundled roots.
+    if getattr(sys, "frozen", False) and not context.cert_store_stats()["x509_ca"]:
+        import certifi
+
+        context.load_verify_locations(certifi.where())
+    opener = urllib.request.build_opener(
+        _TrustedRedirects(), urllib.request.HTTPSHandler(context=context)
+    )
     try:
         with opener.open(request, timeout=45) as response:
             _validate_url(response.geturl())

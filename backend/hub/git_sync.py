@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import stat
 import subprocess
+import sys
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit, urlunsplit
 
@@ -84,6 +87,65 @@ def _diagnostic(raw: bytes) -> str:
     return text.strip()[-1500:]
 
 
+def _external_git_environment() -> dict[str, str]:
+    env = os.environ.copy()
+    if getattr(sys, "frozen", False):
+        # PyInstaller adjusts library search paths for its bundled interpreter.
+        # Git and its credential helpers need their original system libraries.
+        if sys.platform.startswith("linux"):
+            if "LD_LIBRARY_PATH_ORIG" in env:
+                env["LD_LIBRARY_PATH"] = env["LD_LIBRARY_PATH_ORIG"]
+            else:
+                env.pop("LD_LIBRARY_PATH", None)
+        bundle = Path(sys._MEIPASS)
+        for key in ("PATH", "DYLD_LIBRARY_PATH"):
+            if key in env:
+                env[key] = os.pathsep.join(
+                    part
+                    for part in env[key].split(os.pathsep)
+                    if part and not Path(part).is_relative_to(bundle)
+                )
+        if sys.platform == "darwin":
+            # Finder provides a shorter PATH than Terminal. Include common
+            # Homebrew and system Git locations when opening the installed app.
+            entries = env.get("PATH", "").split(os.pathsep)
+            env["PATH"] = os.pathsep.join(
+                dict.fromkeys(
+                    [
+                        *filter(None, entries),
+                        "/opt/homebrew/bin",
+                        "/usr/local/bin",
+                        "/usr/bin",
+                        "/bin",
+                        "/usr/sbin",
+                        "/sbin",
+                    ]
+                )
+            )
+    return env
+
+
+@contextmanager
+def _system_dll_search():
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        # On Windows the bootloader also modifies the inherited DLL search
+        # directory. Scope the reset to the external child process creation.
+        import ctypes
+        from ctypes import wintypes
+
+        set_directory = ctypes.WinDLL("kernel32", use_last_error=True).SetDllDirectoryW
+        set_directory.argtypes = [wintypes.LPCWSTR]
+        set_directory.restype = wintypes.BOOL
+        if not set_directory(None):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            yield
+        finally:
+            set_directory(sys._MEIPASS)
+    else:
+        yield
+
+
 def _git(
     root: Path,
     *args: str,
@@ -91,7 +153,7 @@ def _git(
     remote: bool = False,
     input_data: bytes | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
-    env = os.environ.copy()
+    env = _external_git_environment()
     for key in (
         "GIT_DIR",
         "GIT_COMMON_DIR",
@@ -105,17 +167,27 @@ def _git(
     env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", SSH_ASKPASS_REQUIRE="never")
     if remote:
         env.setdefault("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
+    executable = shutil.which("git", path=env.get("PATH"))
+    if not executable:
+        raise ValueError("无法执行 Git，请检查 Git 是否已安装及仓库路径")
     try:
-        result = subprocess.run(
-            ["git", "--literal-pathspecs", *args],
-            cwd=root,
-            env=env,
-            stdin=subprocess.DEVNULL if input_data is None else None,
-            input=input_data,
-            capture_output=True,
-            timeout=90 if remote else 30,
-            check=False,
-        )
+        with _system_dll_search():
+            process = subprocess.Popen(
+                [executable, "--literal-pathspecs", *args],
+                cwd=root,
+                env=env,
+                stdin=subprocess.DEVNULL if input_data is None else subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            )
+        with process:
+            try:
+                stdout, stderr = process.communicate(input_data, timeout=90 if remote else 30)
+            except BaseException:
+                process.kill()
+                raise
+        result = subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
     except subprocess.TimeoutExpired:
         raise ValueError("Git 操作超时，请检查网络或 Git 凭证") from None
     except OSError:

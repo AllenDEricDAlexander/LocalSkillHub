@@ -1,18 +1,17 @@
-"""HTTP interface for user-triggered upstream checks, staging and adoption."""
+"""Register an existing local resource with its upstream source."""
 
 import tomllib
 from typing import Literal
 
 import tomli_w
-from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import catalog, links, upstream, upstream_fetch
+from . import catalog, links, upstream
 from .core import Hub
 
 
 class Coordinate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     provider: Literal["github", "skillhub"]
     repo: str = Field(min_length=1, max_length=258)
     ref: str = Field(default="", max_length=256)
@@ -24,7 +23,7 @@ class Preview(Coordinate):
 
 
 class Update(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     token: str
     keys: list[str] = Field(min_length=1)
     allow_modified: bool = False
@@ -87,33 +86,3 @@ def attach(hub: Hub, item: Bind) -> dict:
 
 def _group_key(source: dict):
     return source["provider"], source["repo"].casefold(), source["channel"].casefold()
-
-
-def router(hub: Hub) -> APIRouter:
-    routes = APIRouter(prefix="/api/upstreams", tags=["上游来源"])
-
-    @routes.post("/check")
-    def check(item: Coordinate):
-        catalog.upstream_path(hub.root, item.model_dump())
-        return {"revision": upstream_fetch.latest(item.provider, item.repo, item.ref)}
-
-    @routes.post("/preview")
-    def preview(item: Preview):
-        return upstream.preview(hub.root, workspace_lock=hub.lock, **item.model_dump())
-
-    @routes.post("/apply")
-    def apply(item: Update):
-        with hub.lock:
-            return upstream.apply(hub.root, **item.model_dump())
-
-    @routes.delete("/preview/{token}")
-    def discard(token: str):
-        with hub.lock:
-            return upstream.discard(hub.root, token)
-
-    @routes.post("/bind")
-    def bind(item: Bind):
-        with hub.lock:
-            return attach(hub, item)
-
-    return routes

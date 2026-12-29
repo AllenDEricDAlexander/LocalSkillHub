@@ -1,4 +1,4 @@
-"""Application services shared by the browser and CLI."""
+"""Application services shared by the desktop worker and CLI."""
 
 import os
 import sqlite3

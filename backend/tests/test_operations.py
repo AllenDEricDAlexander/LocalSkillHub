@@ -1,0 +1,197 @@
+"""Exercise the desktop operations with isolated workspace and home directories."""
+
+import os
+import sqlite3
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from hub.core import Hub
+from hub.operations import Operations
+
+
+@pytest.fixture
+def workspace(tmp_path):
+    base = tmp_path.resolve()
+    root = base / "hub"
+    (root / "targets").mkdir(parents=True)
+    (root / "targets/global.toml").write_text("[assignments]\ncodex = []\nclaude = []\n")
+    return root, Operations(root, base / "home").dispatch
+
+
+def check_links(base: Path):
+    if os.name == "nt":
+        try:
+            (base / "test-link").symlink_to(base, target_is_directory=True)
+            (base / "test-link").unlink()
+        except OSError:
+            pytest.skip("Windows needs Developer Mode or symlink privilege")
+
+
+def info(call):
+    return call("workspace", {})
+
+
+def assign(call, key, codex, claude):
+    previous = next(t for t in info(call)["targets"] if t["id"] == key)["assignments"]
+    return call("assign", {"key": key, "codex": codex, "claude": claude, "previous": previous})
+
+
+def execute(call, data):
+    return call(
+        "apply",
+        {
+            "revision": data["revision"],
+            "keys": [x["key"] for x in data["plan"] if x["action"] in ("create", "remove", "adopt")],
+        },
+    )
+
+
+SKILL = {"kind": "skill", "slug": "demo", "content": "---\nname: demo\ndescription: Demo\n---\n# Test\n"}
+AGENT = {
+    "kind": "subagent",
+    "slug": "review",
+    "content": 'name="review"\ndescription="checks"\ndeveloper_instructions="Check the changes."\n',
+}
+
+
+def test_end_to_end_links_and_undo(workspace):
+    root, call = workspace
+    check_links(root)
+    repo = root.parent / "带 空格的工作区"
+    repo.mkdir()
+    call("project_create", {"id": "demo", "name": "测试", "path": str(repo)})
+    assert str(repo) not in (root / "targets/projects/demo.toml").read_text(encoding="utf-8")
+    first = call("asset_save", SKILL)
+    call("asset_save", AGENT)
+    assert assign(call, "global", [first["id"]], []) == {"id": "global"}
+    assert assign(call, "demo", ["subagent/review"], ["skill/demo"]) == {"id": "demo"}
+    state = info(call)
+    assert len(state["plan"]) == 3
+    assert execute(call, state)["applied"] == 3
+    assert all(x["action"] == "keep" for x in info(call)["plan"])
+    skill = root.parent / "home/.codex/skills/demo"
+    cc = repo / ".claude/skills/demo"
+    agent = repo / ".codex/agents/review.toml"
+    assert agent.is_symlink() and agent.read_text().startswith("name=")
+    assert (
+        skill.is_symlink()
+        and cc.is_symlink()
+        and cc.samefile(skill)
+        and skill.samefile(root / first["source"])
+    )
+    saved = call(
+        "asset_save",
+        {**SKILL, "content": SKILL["content"] + "Updated", "updated_at": first["updated_at"]},
+    )
+    assert (cc / "SKILL.md").read_text().endswith("Updated")
+    with pytest.raises(ValueError, match="资源仍被分配"):
+        call("asset_remove", {"asset_id": "skill/demo"})
+    with pytest.raises(ValueError, match="移除项目链接"):
+        call("project_remove", {"key": "demo"})
+    assert assign(call, "demo", [], []) == {"id": "demo"}
+    assert execute(call, info(call))["applied"] == 2
+    assert not cc.is_symlink() and (root / saved["source"]).exists()
+    events = call("history", {})
+    assert call("rollback", {"event_id": events[0]["id"]})["applied"] == 1
+    assert execute(call, info(call))["applied"] == 1
+    assert call("project_remove", {"key": "demo"}) == {"removed": "demo"}
+
+
+def test_invalid_targets_and_project_isolation(workspace, monkeypatch):
+    root, call = workspace
+    call("project_create", {"id": "portal", "name": "Portal"})
+    call("asset_save", AGENT)
+    with pytest.raises(ValueError, match="不支持 Codex Subagent"):
+        assign(call, "portal", [], ["subagent/review"])
+    assert assign(call, "portal", ["subagent/review"], []) == {"id": "portal"}
+    assert info(call)["plan"][0]["action"] == "unbound"
+    for key in ("global", "LPT1", "..", "sub/dir"):
+        with pytest.raises(ValueError, match="项目 ID"):
+            call("project_create", {"id": key, "name": key})
+    with pytest.raises(ValueError, match="绝对路径"):
+        call("settings", {"codex": "relative", "claude": ""})
+    output = root / ".local" / "catalog.sqlite"
+    (root / "backend").mkdir()
+    monkeypatch.chdir(root / "backend")
+    Hub(root).snapshot(Path("../.local/catalog.sqlite"), "abc")
+    with pytest.raises(ValueError, match="独立"):
+        Hub(root).snapshot(Path("../.local/state.sqlite"), "abc")
+    with sqlite3.connect(output) as db:
+        assert db.execute("SELECT * FROM assignments").fetchone() == (
+            "portal",
+            "codex",
+            "subagent/review",
+        )
+        assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+    db.close()
+
+
+def test_import_revision_and_stale_target(workspace):
+    root, call = workspace
+    folder = root.parent / "demo"
+    folder.mkdir()
+    (folder / "SKILL.md").write_text(SKILL["content"])
+    found = call("scan", {"path": str(folder), "kind": "skill"})
+    assert len(found) == 1
+    item = call("import_asset", {"kind": "skill", "path": str(folder), "slug": "demo"})
+    assert item["id"] == "skill/demo"
+    assert assign(call, "global", [item["id"]], []) == {"id": "global"}
+    preview = info(call)
+    assert assign(call, "global", [], []) == {"id": "global"}
+    with pytest.raises(ValueError, match="计划"):
+        call("apply", {"revision": preview["revision"], "keys": [preview["plan"][0]["key"]]})
+    assert call("asset_remove", {"asset_id": "skill/demo"}) == {"removed": "skill/demo"}
+    assert (folder / "SKILL.md").is_file()
+    assert info(call)["assets"] == []
+
+
+def test_dispatch_allows_only_declared_operations_and_fields(workspace):
+    root, call = workspace
+    for invalid in ("__dict__", "../workspace", "git", "open", "settings\n"):
+        with pytest.raises(ValueError, match="未知的本地操作"):
+            call(invalid, {})
+    with pytest.raises(ValueError, match="请求参数必须为对象"):
+        call("workspace", [])
+    with pytest.raises(ValueError, match="请求参数无效"):
+        call("workspace", {"root": str(root.parent)})
+    with pytest.raises(ValueError, match="请求参数无效"):
+        call("asset_save", {**SKILL, "root": str(root.parent)})
+    assert not (root / "library").exists()
+    assert info(call)["root"] == str(root)
+
+
+def test_metadata_patch_updates_only_metadata_and_checks_revision(workspace):
+    root, call = workspace
+    asset = call("asset_save", {**SKILL, "summary": "旧用途"})
+    entry = root / asset["source"] / "SKILL.md"
+    meta = entry.parent.parent / "meta.toml"
+    with meta.open("ab") as stream:
+        stream.write('origin = "Codex 全局"\norigin_tags = ["全局"]\nextra = 42\n'.encode())
+    ref = {"asset_id": "skill/demo"}
+    old = call("asset_detail", ref)
+    payload_before = entry.read_bytes(), entry.stat().st_mtime_ns, entry.stat().st_ino
+    fields = {
+        **ref,
+        "category": "硬件",
+        "tags": ["KiCad"],
+        "summary": "电路板设计与检查",
+        "updated_at": old["updated_at"],
+    }
+    with pytest.raises(ValueError, match="请求参数无效"):
+        call("asset_labels", {**fields, "content": "rewritten"})
+    result = call("asset_labels", fields)
+    assert result["category"] == fields["category"]
+    assert result["tags"] == fields["tags"]
+    assert result["summary"] == fields["summary"]
+    assert result["origin"] == "Codex 全局"
+    assert result["origin_tags"] == ["全局"]
+    assert call("asset_detail", ref)["summary"] == result["summary"]
+    assert info(call)["assets"] == [result]
+    with pytest.raises(ValueError, match="资源已变更"):
+        call("asset_labels", fields)
+    with pytest.raises(ValueError, match="请求参数无效"):
+        call("asset_labels", {**fields, "updated_at": result["updated_at"], "origin": "other"})
+    assert tomllib.loads(meta.read_text(encoding="utf-8"))["extra"] == 42
+    assert (entry.read_bytes(), entry.stat().st_mtime_ns, entry.stat().st_ino) == payload_before

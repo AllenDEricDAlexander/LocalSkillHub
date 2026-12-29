@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -325,6 +326,23 @@ def test_status_without_repository_or_remote_and_diagnostic_redaction(tmp_path):
         b"Could not access https://user:secret@example.invalid/repo?token=private"
     )
     assert "secret" not in diagnostic and "private" not in diagnostic
+
+
+def test_frozen_git_uses_system_library_paths(tmp_path, monkeypatch):
+    bundle = tmp_path / "bundle"
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(bundle), raising=False)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setenv("LD_LIBRARY_PATH", str(bundle))
+    monkeypatch.setenv("LD_LIBRARY_PATH_ORIG", "/system/lib")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(bundle), str(bundle / "bin"), "/usr/bin"]))
+    monkeypatch.setenv("DYLD_LIBRARY_PATH", os.pathsep.join([str(bundle), "/system/lib"]))
+    env = git_sync._external_git_environment()
+    assert env["PATH"] == "/usr/bin"
+    assert env["DYLD_LIBRARY_PATH"] == env["LD_LIBRARY_PATH"] == "/system/lib"
+    assert os.environ["LD_LIBRARY_PATH"] == str(bundle)
+    monkeypatch.delenv("LD_LIBRARY_PATH_ORIG")
+    assert "LD_LIBRARY_PATH" not in git_sync._external_git_environment()
 
 
 def test_new_device_restores_project_and_sees_updates_from_git(clones):
