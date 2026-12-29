@@ -1,0 +1,15 @@
+name = "elderlywatch"
+
+[assignments]
+claude = []
+codex = [
+    "skill/elderlywatch-cad",
+    "skill/elderlywatch-render",
+    "skill/elderlywatch-sendcutsend",
+    "skill/engineering-drawing",
+    "skill/fea",
+    "skill/implicits",
+    "skill/pcb",
+    "skill/print3d",
+    "skill/robot-simulation",
+]
