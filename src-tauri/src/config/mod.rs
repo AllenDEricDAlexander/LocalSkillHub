@@ -1,3 +1,6 @@
+pub mod device_id;
+pub mod tool_profiles;
+
 use chrono::Utc;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -7,9 +10,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use super::catalog::{self, is_link, is_reserved_windows_name, Asset};
-use super::device_id::{detect_device, normalize_mac, DetectedDevice};
-use super::tool_profiles::{
+use crate::catalog::{self, is_link, is_reserved_windows_name, Asset};
+use self::device_id::{detect_device, normalize_mac, DetectedDevice};
+use self::tool_profiles::{
     default_homes, default_project_dir, expand_tilde, is_valid_tool, label, user_home_dir, TOOLS,
 };
 

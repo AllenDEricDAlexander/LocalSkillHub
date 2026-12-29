@@ -7,9 +7,9 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
 
-use super::catalog::{self, is_link, Asset};
-use super::tool_profiles::{expand_tilde, is_valid_tool, label, user_home_dir, TOOLS};
-use super::{
+use crate::catalog::{self, is_link, Asset};
+use crate::config::tool_profiles::{expand_tilde, is_valid_tool, label, user_home_dir, TOOLS};
+use crate::ops::{
     operation_schema, Operations, ALL_OPERATIONS, READ_ONLY_OPERATIONS,
 };
 

@@ -1,14 +1,4 @@
-pub mod catalog;
-pub mod cli;
-pub mod config;
-pub mod device_id;
-pub mod git_sync;
-pub mod links;
-pub mod tool_profiles;
-pub mod upstream;
-pub mod upstream_fetch;
-pub mod usage;
-pub mod workspace_lock;
+pub mod lock;
 
 #[cfg(test)]
 mod tests;
@@ -22,10 +12,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use catalog::{Asset, NewBatchItem};
-use config::Config;
-use tool_profiles::{default_project_dir, expand_tilde, is_valid_tool, TOOLS};
-use workspace_lock::WorkspaceLock;
+use crate::catalog::{self, Asset, NewBatchItem};
+use crate::config::device_id;
+use crate::config::tool_profiles::{default_project_dir, expand_tilde, is_valid_tool, TOOLS};
+use crate::config::{self, Config};
+use crate::distribution as links;
+use crate::sync as git_sync;
+use crate::upstream;
+use crate::upstream::fetch as upstream_fetch;
+use crate::usage;
+use self::lock::WorkspaceLock;
 
 pub const ALL_OPERATIONS: &[&str] = &[
     "apply",

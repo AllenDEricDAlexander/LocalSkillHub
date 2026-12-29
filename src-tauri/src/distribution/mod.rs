@@ -8,9 +8,9 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use uuid::Uuid;
 
-use super::catalog::{is_reserved_windows_name, is_symlink_meta, Asset};
-use super::config::{project_skill_dir, TargetInfo};
-use super::tool_profiles::{default_project_dir, label, TOOLS};
+use crate::catalog::{is_reserved_windows_name, is_symlink_meta, Asset};
+use crate::config::{project_skill_dir, TargetInfo};
+use crate::config::tool_profiles::{default_project_dir, label, TOOLS};
 
 const ACTIONS: &[&str] = &["create", "remove", "relink", "adopt"];
 
@@ -124,7 +124,7 @@ fn absolute(path: &Path) -> Result<PathBuf, String> {
             let alias_path = Path::new("/").join(alias);
             if let Ok(rel) = norm.strip_prefix(&alias_path) {
                 let real = Path::new("/private").join(alias);
-                if super::catalog::is_link(&alias_path)
+                if crate::catalog::is_link(&alias_path)
                     && fs::canonicalize(&alias_path).ok().as_deref() == Some(real.as_path())
                 {
                     return Ok(real.join(rel));

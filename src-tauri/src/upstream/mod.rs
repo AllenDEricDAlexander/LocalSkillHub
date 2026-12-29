@@ -1,3 +1,5 @@
+pub mod fetch;
+
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -9,17 +11,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
-use super::catalog::{
+use crate::catalog::{
     self, atomic_write, canonicalize_meta_table, check_kind, check_portable_name, check_root,
     check_slug, check_stat, check_upstream_kind, detail, inventory, is_blocked_name,
     is_ignored_name, parse_asset_key, parse_asset_metadata, parse_content, path_identity,
     paths_overlap, repo_path, require_directory, require_file, to_posix_rel, upstream_parts,
     upstream_path, upstream_to_toml, walk_payload, Asset, UpstreamMeta,
 };
-use super::links;
-use super::upstream_fetch;
-use super::workspace_lock::WorkspaceLock;
-use super::Hub;
+use crate::distribution as links;
+use self::fetch as upstream_fetch;
+use crate::ops::lock::WorkspaceLock;
+use crate::ops::Hub;
 
 pub const PREVIEW_TTL: f64 = 60.0 * 60.0;
 pub const PREVIEWS_DIR: &str = "upstream-preview";

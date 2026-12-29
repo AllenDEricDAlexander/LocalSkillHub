@@ -10,8 +10,8 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
-use super::catalog::{self, is_link};
-use super::Hub;
+use crate::catalog::{self, is_link};
+use crate::ops::Hub;
 
 static USAGE_MUTEX: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 

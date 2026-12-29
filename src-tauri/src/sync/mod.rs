@@ -9,8 +9,8 @@ use std::process::{Command, Output, Stdio};
 use std::sync::LazyLock;
 use url::Url;
 
-use super::catalog::is_symlink_meta;
-use super::config::write_toml_table;
+use crate::catalog::is_symlink_meta;
+use crate::config::write_toml_table;
 
 const DEVICES_PATH: &str = "targets/devices.toml";
 

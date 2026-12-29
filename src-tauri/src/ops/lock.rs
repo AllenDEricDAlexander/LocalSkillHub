@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::thread::{self, ThreadId};
 
-use super::catalog;
+use crate::catalog;
 
 static REGISTRY: LazyLock<Mutex<HashMap<String, Arc<WorkspaceLock>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));

@@ -10,7 +10,7 @@ use unicode_normalization::UnicodeNormalization;
 use url::Url;
 use zip::ZipArchive;
 
-use super::catalog::{is_reserved_windows_name, is_symlink_meta};
+use crate::catalog::{is_reserved_windows_name, is_symlink_meta};
 
 const GITHUB_URL: &str = "https://github.com";
 const GITHUB_ARCHIVES: &str = "https://codeload.github.com";
@@ -345,7 +345,7 @@ fn parse_selected_paths(paths: Option<&[String]>) -> Result<Vec<Vec<String>>, St
 }
 
 fn check_destination(destination: &Path) -> Result<(), String> {
-    if !destination.is_absolute() || super::catalog::has_parent_dir_component(destination) {
+    if !destination.is_absolute() || crate::catalog::has_parent_dir_component(destination) {
         return Err("上游快照目标必须使用有效的绝对路径".into());
     }
     let mut ancestors: Vec<&Path> = destination.ancestors().collect();
@@ -535,7 +535,7 @@ pub fn fetch(
     destination: &Path,
     paths: Option<&[String]>,
 ) -> Result<String, String> {
-    let destination = super::catalog::absolute_path(destination);
+    let destination = crate::catalog::absolute_path(destination);
     check_destination(&destination)?;
     parse_selected_paths(paths)?;
     let revision = latest(provider, repo, git_ref)?;
