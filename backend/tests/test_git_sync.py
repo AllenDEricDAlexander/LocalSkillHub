@@ -117,6 +117,54 @@ def test_rename_across_scope_is_protected(clones):
         git_sync.publish(first, "Move outside scope")
 
 
+def test_publish_rename_within_scope_and_skip_untracked_caches(clones):
+    first, second, _ = clones
+    write(first, "targets/old.toml")
+    git_sync.publish(first, "Create target")
+    git(first, "mv", "targets/old.toml", "targets/new.toml")
+    write(first, "library/skill/ui/ui/SKILL.md")
+    write(first, "library/skill/ui/ui/.cache/output.dat")
+    write(first, "library/skill/ui/ui/node_modules/example/index.js")
+    write(first, "library/skill/ui/ui/__pycache__/data.pyc")
+    write(first, "library/skill/ui/ui/.DS_Store")
+    git_sync.publish(first, "Rename and add skill")
+    git_sync.pull(second)
+    assert not (second / "targets/old.toml").exists()
+    assert (second / "targets/new.toml").is_file()
+    assert (second / "library/skill/ui/ui/SKILL.md").is_file()
+    assert not (second / "library/skill/ui/ui/node_modules").exists()
+    assert not git_sync.status(first)["changes"]
+
+
+def test_publish_does_not_silently_omit_ignored_payload(clones):
+    first, _, origin = clones
+    git(first, "config", "core.excludesFile", str(write(first.parent, "excludes", "*.bin\n")))
+    write(first, "library/skill/a/SKILL.md")
+    write(first, "library/skill/a/image.bin")
+    assert not git_sync.status(first)["can_push"]
+    with pytest.raises(ValueError, match="资源文件被 Git 忽略"):
+        git_sync.publish(first, "Do not omit binary resource")
+    assert not git(origin, "ls-tree", "-r", "--name-only", "main", "--", "library")
+
+
+def test_explicit_fetch_and_push_override_unrelated_config(clones):
+    first, second, origin = clones
+    git(first, "config", "remote.origin.fetch", "+refs/heads/other:refs/remotes/origin/other")
+    git(first, "config", "push.followTags", "true")
+    git(first, "tag", "-a", "local-tag", "-m", "local tag")
+    write(second, "targets/new.toml")
+    git_sync.publish(second, "Remote change")
+    write(first, "targets/old.toml")
+    with pytest.raises(ValueError, match="远端包含新提交"):
+        git_sync.publish(first, "Do not push stale state")
+    (first / "targets/old.toml").unlink()
+    assert git_sync.pull(first)["behind"] == 0
+    write(first, "targets/old.toml")
+    assert git_sync.publish(first, "Local change")["ahead"] == 0
+    assert git(first, "rev-parse", "HEAD") == git(origin, "rev-parse", "main")
+    assert not git(origin, "tag", "--list")
+
+
 def test_pull_dirty_and_publish_diverged(clones):
     first, second, origin = clones
     write(first, "targets/a.toml")

@@ -4,11 +4,26 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import subprocess
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit, urlunsplit
 
 _MANAGED = ("library", "targets")
+_CACHE_NAMES = {
+    ".cache",
+    ".venv",
+    "venv",
+    "node_modules",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".ds_store",
+    "thumbs.db",
+    ".coverage",
+}
+_CACHE_SUFFIXES = (".pyc", ".pyo")
 _PRIVATE_NAMES = {
     ".git",
     ".svn",
@@ -25,16 +40,6 @@ _PRIVATE_NAMES = {
     ".gitconfig",
     "auth.json",
     "token.json",
-    ".cache",
-    ".venv",
-    "venv",
-    "node_modules",
-    "__pycache__",
-    ".pytest_cache",
-    ".mypy_cache",
-    ".ruff_cache",
-    ".ds_store",
-    "thumbs.db",
     "id_rsa",
     "id_dsa",
     "id_ecdsa",
@@ -44,7 +49,7 @@ _PRIVATE_NAMES = {
     "secrets.json",
     "secrets.toml",
 }
-_PRIVATE_SUFFIXES = (".key", ".pem", ".p12", ".pfx", ".kdbx", ".pyc", ".pyo")
+_PRIVATE_SUFFIXES = (".key", ".pem", ".p12", ".pfx", ".kdbx")
 _ENV_TEMPLATES = {".env.example", ".env.sample", ".env.template"}
 _URL = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s<>\x22\x27]+")
 _SECRETS = re.compile(
@@ -152,6 +157,42 @@ def _managed(path: str) -> bool:
     return path.startswith(("library/", "targets/"))
 
 
+def _cache_path(path: str) -> bool:
+    return any(
+        part.casefold() in _CACHE_NAMES or part.casefold().endswith(_CACHE_SUFFIXES)
+        for part in PurePosixPath(path).parts
+    )
+
+
+def _ignored_payloads(root: Path) -> list[str]:
+    raw = _git(
+        root,
+        "ls-files",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "-z",
+        "--",
+        *_MANAGED,
+    ).stdout
+    return [path for entry in raw.split(b"\0") if entry if not _cache_path(path := os.fsdecode(entry))]
+
+
+def _fetch_origin(root: Path) -> None:
+    # Explicit refs ensure the comparison uses current origin tips even when a
+    # developer cloned a single branch or customized origin's fetch refspec.
+    _git(
+        root,
+        "fetch",
+        "--prune",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "origin",
+        "+refs/heads/*:refs/remotes/origin/*",
+        remote=True,
+    )
+
+
 def _changes(root: Path) -> list[tuple[str, str, str | None]]:
     raw = _git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all").stdout
     parts = raw.split(b"\0")
@@ -166,6 +207,8 @@ def _changes(root: Path) -> list[tuple[str, str, str | None]]:
         if "R" in change or "C" in change:
             original = os.fsdecode(parts[index])
             index += 1
+        if change == "??" and _managed(path) and _cache_path(path):
+            continue
         result.append((change, path, original))
     return result
 
@@ -196,6 +239,8 @@ def _commits(root: Path, local: str, remote: str) -> list[str]:
 
 
 def _validate_path(path: str) -> None:
+    if _cache_path(path):
+        raise ValueError(f"待发布数据包含缓存，请先通过 Git 忽略或移除：{path}")
     for part in PurePosixPath(path).parts:
         lowered = part.casefold()
         if (
@@ -210,6 +255,23 @@ def _validate_tree_entry(path: str, mode: str) -> None:
     _validate_path(path)
     if mode not in ("100644", "100755"):
         raise ValueError(f"仓库资源必须使用普通文件，不能发布软链接或嵌套 Git 仓库：{path}")
+
+
+def _validate_worktree_entry(root: Path, path: str) -> None:
+    # Git on Windows may materialize links as ordinary files when core.symlinks
+    # is disabled. Check the filesystem before staging as well as the Git mode.
+    entry = root
+    for part in PurePosixPath(path).parts:
+        entry = entry / part
+        try:
+            info = entry.lstat()
+        except FileNotFoundError:
+            return  # Deletion.
+        if stat.S_ISLNK(info.st_mode) or (
+            getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+        ):
+            raise ValueError(f"仓库资源必须使用普通文件，不能发布软链接或重解析点：{path}")
+    _validate_path(path)
 
 
 def _check_blobs(root: Path, objects: dict[str, str]) -> None:
@@ -314,6 +376,9 @@ def status(root: Path) -> dict:
         state["message"] = "远端包含新提交，请先拉取或解决分叉"
     else:
         try:
+            ignored = _ignored_payloads(root)
+            if ignored:
+                raise ValueError(f"资源文件被 Git 忽略，请检查忽略规则：{ignored[0]}")
             _commit_objects(root, local, remote_tip, inspect=False)
         except ValueError as exc:
             state["message"] = str(exc)
@@ -336,7 +401,7 @@ def _require_branch_remote(root: Path) -> str:
 
 def fetch(root: Path) -> dict:
     _require_branch_remote(root)
-    _git(root, "fetch", "--prune", "origin", remote=True)
+    _fetch_origin(root)
     return status(root)
 
 
@@ -344,7 +409,7 @@ def pull(root: Path) -> dict:
     branch = _require_branch_remote(root)
     if _changes(root):
         raise ValueError("工作区存在未提交的变更，请先处理后拉取")
-    _git(root, "fetch", "--prune", "origin", remote=True)
+    _fetch_origin(root)
     if branch != _branch(root) or _changes(root):
         raise ValueError("拉取期间工作区已变化，请重新操作")
     tip = _remote_head(root, branch)
@@ -381,12 +446,13 @@ def publish(root: Path, message: str) -> dict:
     branch = _require_branch_remote(root)
     if not isinstance(message, str) or not message.strip() or "\0" in message:
         raise ValueError("请填写有效的提交说明")
-    if _remote(root) != _optional(root, "remote", "get-url", "--push", "origin"):
+    push_urls = _optional(root, "remote", "get-url", "--push", "--all", "origin").splitlines()
+    if push_urls != [_remote(root)]:
         raise ValueError("origin 的读取与推送地址不同，无法验证待推送历史，请通过 Git 处理")
     if any(not _managed_change(change) for change in _changes(root)):
         raise ValueError("工作区存在资源库之外的变更，请先通过 Git 处理")
 
-    _git(root, "fetch", "--prune", "origin", remote=True)
+    _fetch_origin(root)
     remote_tip = _remote_head(root, branch)
     local = _head(root)
     if _counts(root, local, remote_tip)[1]:
@@ -399,15 +465,36 @@ def publish(root: Path, message: str) -> dict:
         raise ValueError("发布期间工作区已变化，请重新检查")
     if any(change[:1] == "U" or "U" in change or change in ("AA", "DD") for change, _, _ in changes):
         raise ValueError("工作区存在合并冲突，请先解决")
+    ignored = _ignored_payloads(root)
+    if ignored:
+        raise ValueError(f"资源文件被 Git 忽略，请检查忽略规则：{ignored[0]}")
     if changes:
-        scopes = sorted({path.split("/")[0] for _, path, _ in changes})
-        # A rename across the two managed directories also touches the source.
-        scopes = sorted(set(scopes) | {old.split("/")[0] for _, _, old in changes if old})
-        _git(root, "add", "--all", "--", *scopes)
+        for _, path, _ in changes:
+            _validate_worktree_entry(root, path)
+        unstaged = {path for change, path, _ in changes if change[1] != " "}
+        paths = {path for _, path, _ in changes} | {old for _, _, old in changes if old}
+        if unstaged:
+            _git(
+                root,
+                "add",
+                "--all",
+                "--pathspec-from-file=-",
+                "--pathspec-file-nul",
+                input_data=b"".join(os.fsencode(path) + b"\0" for path in sorted(unstaged)),
+            )
         _check_blobs(root, _staged_objects(root))
         staged = _git(root, "diff", "--cached", "--quiet", allow_failure=True)
         if staged.returncode == 1:
-            _git(root, "commit", "--only", "-m", message.strip(), "--", *scopes)
+            _git(
+                root,
+                "commit",
+                "--only",
+                "-m",
+                message.strip(),
+                "--pathspec-from-file=-",
+                "--pathspec-file-nul",
+                input_data=b"".join(os.fsencode(path) + b"\0" for path in sorted(paths)),
+            )
         elif staged.returncode:
             raise ValueError("无法检查 Git 暂存区")
 
@@ -416,7 +503,20 @@ def publish(root: Path, message: str) -> dict:
     if _branch(root) != branch:
         raise ValueError("发布期间分支已变化，请重新检查")
     if local and local != remote_tip:
-        _git(root, "push", "origin", f"{local}:refs/heads/{branch}", remote=True)
+        _git(
+            root,
+            "push",
+            "--no-follow-tags",
+            "--recurse-submodules=no",
+            "origin",
+            f"{local}:refs/heads/{branch}",
+            remote=True,
+        )
+        cached = _remote_head(root, branch)
+        if cached == remote_tip and cached != local:
+            _git(root, "update-ref", f"refs/remotes/origin/{branch}", local, cached)
         if _remote_head(root, branch):
-            _git(root, "branch", "--set-upstream-to", f"origin/{branch}", branch)
+            _git(
+                root, "branch", "--set-upstream-to", f"origin/{branch}", "--", branch, allow_failure=True
+            )
     return status(root)

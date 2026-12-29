@@ -15,3 +15,8 @@ frontend/dist/
 frontend/*.tsbuildinfo
 *.sqlite-wal
 *.sqlite-shm
+!.env.sample
+!.env.template
+.cache/
+venv/
+.mypy_cache/
