@@ -109,7 +109,7 @@ def test_end_to_end_links_and_undo(workspace):
     assert client.delete("/api/projects/demo").is_success
 
 
-def test_invalid_targets_and_project_isolation(workspace):
+def test_invalid_targets_and_project_isolation(workspace, monkeypatch):
     root, client = workspace
     post(client, "projects", {"id": "portal", "name": "Portal"})
     post(client, "assets", AGENT)
@@ -120,7 +120,11 @@ def test_invalid_targets_and_project_isolation(workspace):
         assert client.post("/api/projects", json={"id": key, "name": key}).status_code == 409
     assert client.put("/api/settings", json={"codex": "relative", "claude": ""}).status_code == 409
     output = root / ".local" / "catalog.sqlite"
-    Hub(root).snapshot(output, "abc")
+    (root / "backend").mkdir()
+    monkeypatch.chdir(root / "backend")
+    Hub(root).snapshot(Path("../.local/catalog.sqlite"), "abc")
+    with pytest.raises(ValueError, match="独立"):
+        Hub(root).snapshot(Path("../.local/state.sqlite"), "abc")
     with sqlite3.connect(output) as db:
         assert db.execute("SELECT * FROM assignments").fetchone() == (
             "portal",
