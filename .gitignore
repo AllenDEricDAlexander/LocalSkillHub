@@ -1,0 +1,17 @@
+.local/
+.DS_Store
+Thumbs.db
+.env
+.env.*
+!.env.example
+**/__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+node_modules/
+frontend/dist/
+frontend/*.tsbuildinfo
+*.sqlite-wal
+*.sqlite-shm
