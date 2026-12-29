@@ -6,8 +6,10 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import catalog, git_sync, links, upstream, upstream_fetch
+from .config import assignment_data
 from .core import Hub
 from .source_binding import Bind, Coordinate, Preview, Update, attach
+from .tool_profiles import TOOLS
 from .usage import UsageIndex
 
 Kind = Literal["skill", "subagent"]
@@ -63,14 +65,19 @@ class TargetRef(Body):
 
 
 class Assignments(TargetRef):
+    model_config = ConfigDict(extra="allow", hide_input_in_errors=True)
+    __pydantic_extra__: dict[str, list[str]] = Field(init=False)
     codex: list[str]
     claude: list[str]
     previous: dict[str, list[str]]
 
 
 class Homes(Body):
+    model_config = ConfigDict(extra="allow", hide_input_in_errors=True)
+    __pydantic_extra__: dict[str, str] = Field(init=False)
     codex: str
     claude: str
+    project_dirs: dict[str, str] | None = None
 
 
 class Apply(Body):
@@ -226,24 +233,39 @@ class Operations:
 
     def project_remove(self, item: TargetRef):
         with self.hub.lock, self.hub.database() as db:
-            if links.target_linked(db, item.key):
+            rows = links.plan(
+                db,
+                self.root,
+                self.cfg.targets(),
+                catalog.inventory(self.root)[0],
+                self.cfg.homes(),
+                self.cfg.project_dirs(),
+            )
+            if links.target_linked(db, item.key, rows):
                 raise ValueError("请先在链接计划中移除项目链接")
             self.cfg.delete_project(item.key)
             return {"removed": item.key}
 
     def assign(self, item: Assignments):
         with self.hub.lock:
+            values = {"codex": item.codex, "claude": item.claude, **(item.model_extra or {})}
+            if not set(values).issubset(TOOLS) or not set(item.previous).issubset(TOOLS):
+                raise ValueError("请求参数无效：未知工具")
+            previous = assignment_data(item.previous)
             current = next((t for t in self.cfg.targets() if t["id"] == item.key), None)
-            if not current or current["assignments"] != item.previous:
+            if (
+                not current
+                or not set(values).issubset(item.previous)
+                or any(current["assignments"][tool] != previous[tool] for tool in item.previous)
+            ):
                 raise ValueError("分配清单已变更，请重新加载")
-            self.cfg.assign(
-                item.key, {"codex": item.codex, "claude": item.claude}, catalog.inventory(self.root)[0]
-            )
+            self.cfg.assign(item.key, values, catalog.inventory(self.root)[0])
             return {"id": item.key}
 
     def settings(self, item: Homes):
         with self.hub.lock:
-            self.cfg.set_homes(item.model_dump())
+            values = {"codex": item.codex, "claude": item.claude, **(item.model_extra or {})}
+            self.cfg.set_homes(values, item.project_dirs)
             return {"ok": True}
 
     def apply(self, item: Apply):

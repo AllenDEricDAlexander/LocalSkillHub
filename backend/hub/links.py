@@ -16,7 +16,9 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
-TOOLS = ("codex", "claude")
+from .config import project_skill_dir
+from .tool_profiles import LABELS, PROJECT_DIRS, TOOLS
+
 ACTIONS = ("create", "remove", "relink", "adopt")
 RECORD_FIELDS = (
     "key",
@@ -186,13 +188,15 @@ def _validate_source(root: Path, source: Path, kind: str) -> None:
         raise ValueError(f"未知资源类型：{kind}")
 
 
-def _destination(target: dict, tool: str, asset: dict, homes: dict[str, Path]) -> Path:
+def _destination(
+    target: dict, tool: str, asset: dict, homes: dict[str, Path], project_dirs: dict[str, str]
+) -> Path:
     name = asset["name"]
     _validate_name(name)
     kind = asset["kind"]
     if kind == "subagent":
-        if tool == "claude":
-            raise ValueError("Claude Code 不支持分发 Codex subagent TOML")
+        if tool != "codex":
+            raise ValueError(f"{LABELS[tool]} 不支持分发 Codex subagent TOML")
         name += ".toml"
         folder = "agents"
     elif kind == "skill":
@@ -203,18 +207,20 @@ def _destination(target: dict, tool: str, asset: dict, homes: dict[str, Path]) -
     if target["id"] == "global":
         if tool not in homes:
             raise ValueError(f"未配置 {tool} 全局目录")
-        return _absolute(homes[tool]) / folder / name
+        home = _absolute(homes[tool])
+        if home == Path(home.anchor):
+            raise ValueError("不能将文件系统根目录作为工具配置目录")
+        return home / folder / name
 
     project = _absolute(target["path"])
     _validate_parents(project)
     project_stat = _lstat(project)
     if project_stat is None or not stat.S_ISDIR(project_stat.st_mode) or _is_link(project_stat):
         raise ValueError(f"项目路径不存在、不是目录或是软链接：{project}")
-    if tool == "codex":
-        config_dir = ".agents" if kind == "skill" else ".codex"
-    else:
-        config_dir = ".claude"
-    return project / config_dir / folder / name
+    directory = ".codex/agents" if kind == "subagent" else project_skill_dir(project_dirs[tool])
+    if not directory:
+        raise ValueError(f"未配置 {LABELS[tool]} 项目 Skill 目录")
+    return project / directory / name
 
 
 def _inspect(path: Path) -> dict:
@@ -366,11 +372,19 @@ def is_linked(db: sqlite3.Connection, asset_id: str) -> bool:
     )
 
 
-def target_linked(db: sqlite3.Connection, target_id: str) -> bool:
+def target_linked(db: sqlite3.Connection, target_id: str, rows: list[dict] | None = None) -> bool:
     _init(db)
-    return (
-        db.execute("SELECT 1 FROM links WHERE target_id = ? LIMIT 1", (target_id,)).fetchone()
-        is not None
+    if rows is None:
+        return (
+            db.execute("SELECT 1 FROM links WHERE target_id = ? LIMIT 1", (target_id,)).fetchone()
+            is not None
+        )
+    # The original record remains stable for history and rollback as long as
+    # another assignment uses its physical destination. Such a link does not
+    # prevent the old, unassigned target from being removed.
+    return any(
+        row["target_id"] == target_id and row["destination"] and _records_at(db, row["destination"])
+        for row in rows
     )
 
 
@@ -390,10 +404,15 @@ class _Assignment:
     record: dict
     action: str | None = None
     reason: str = ""
+    preserve: bool = False
 
 
 def _assignments(
-    root: Path, targets: list[dict], assets: list[dict], homes: dict[str, Path]
+    root: Path,
+    targets: list[dict],
+    assets: list[dict],
+    homes: dict[str, Path],
+    project_dirs: dict[str, str],
 ) -> list[_Assignment]:
     asset_by_id = {asset["id"]: asset for asset in assets}
     if len(asset_by_id) != len(assets):
@@ -402,12 +421,21 @@ def _assignments(
     if len(target_by_id) != len(targets):
         raise ValueError("目标 ID 重复")
     global_assignments = target_by_id.get("global", {}).get("assignments", {})
-    global_names = {}
+    # Use actual path identity for inheritance. The planner separately rejects
+    # case-only destination collisions for portable installation names.
+    global_roots = {
+        tool: _path_key(homes[tool]) if os.name == "nt" else os.path.abspath(homes[tool])
+        for tool in TOOLS
+        if homes.get(tool)
+    }
+    global_names: dict[tuple[str, str, str], set[str]] = {}
     for tool in TOOLS:
+        if tool not in global_roots:
+            continue
         for asset_id in global_assignments.get(tool, []):
             asset = asset_by_id.get(asset_id)
-            if asset is not None:
-                name_key = (tool, asset["kind"], asset["name"].casefold())
+            if asset is not None and (tool == "codex" or asset["kind"] == "skill"):
+                name_key = (global_roots[tool], asset["kind"], asset["name"].casefold())
                 global_names.setdefault(name_key, set()).add(asset_id)
     results = []
 
@@ -426,38 +454,71 @@ def _assignments(
                     continue
                 source = destination = ""
                 error = None
+                preserve = False
                 try:
                     source = str(_source_path(root, asset["source"]))
                 except (ValueError, OSError) as exc:
                     error = str(exc)
 
-                if tool == "claude" and asset["kind"] == "subagent":
-                    action, reason = "conflict", "Claude Code 不支持分发 Codex subagent TOML"
+                if tool != "codex" and asset["kind"] == "subagent":
+                    action, reason = "conflict", f"{LABELS[tool]} 不支持分发 Codex subagent TOML"
                 elif target["id"] != "global" and target.get("path") is None:
                     action, reason = "unbound", "本机尚未绑定项目路径"
+                elif target["id"] == "global" and not homes.get(tool):
+                    action, reason = "unbound", f"未配置 {LABELS[tool]} 全局目录"
+                    preserve = True
+                elif (
+                    target["id"] != "global" and asset["kind"] == "skill" and not project_dirs.get(tool)
+                ):
+                    action, reason = "unbound", f"未配置 {LABELS[tool]} 项目 Skill 目录"
+                    preserve = True
                 else:
                     try:
-                        destination = str(_destination(target, tool, asset, homes))
+                        destination = str(_destination(target, tool, asset, homes, project_dirs))
                     except (ValueError, OSError) as exc:
                         error = str(exc)
+                    own_global = (
+                        global_names.get(
+                            (global_roots[tool], asset["kind"], asset["name"].casefold()), set()
+                        )
+                        if tool in global_roots
+                        else set()
+                    )
+                    conflicting_global = own_global - {asset_id}
+                    if target["id"] != "global" and asset["kind"] == "skill":
+                        # A directory visible to several CLIs cannot safely
+                        # host a variant shadowing one of their global skills.
+                        for peer in TOOLS:
+                            if (
+                                peer in global_roots
+                                and project_dirs.get(peer)
+                                and _same_path(project_dirs[peer], project_dirs[tool])
+                            ):
+                                conflicting_global |= global_names.get(
+                                    (global_roots[peer], asset["kind"], asset["name"].casefold()),
+                                    set(),
+                                ) - {asset_id}
                     if error:
                         action, reason = "conflict", error
-                    elif target["id"] != "global" and asset_id in global_assignments.get(tool, []):
-                        action, reason = "inherited", "已配置同一工具的全局分发"
-                    elif target["id"] != "global" and global_names.get(
-                        (tool, asset["kind"], asset["name"].casefold())
-                    ):
-                        action, reason = "conflict", "项目分配与全局分配使用同一名称的不同资源"
+                    elif target["id"] != "global" and conflicting_global:
+                        action, reason = "conflict", "项目分配与共享目录可见的全局分配使用同名的不同资源"
+                    elif target["id"] != "global" and asset_id in own_global:
+                        action, reason = "inherited", "已配置共享全局目录分发"
                     else:
                         action, reason = None, ""
 
                 record = _record(target, tool, asset, source, destination)
-                results.append(_Assignment(record, action, reason))
+                results.append(_Assignment(record, action, reason, preserve))
     return results
 
 
 def _build_plan(
-    db: sqlite3.Connection, root: Path, targets: list[dict], assets: list[dict], homes: dict[str, Path]
+    db: sqlite3.Connection,
+    root: Path,
+    targets: list[dict],
+    assets: list[dict],
+    homes: dict[str, Path],
+    project_dirs: dict[str, str] | None = None,
 ) -> tuple[list[dict], dict[str, _Operation]]:
     _init(db)
     root = _absolute(root)
@@ -466,40 +527,95 @@ def _build_plan(
     target_names = {target["id"]: target["name"] for target in targets}
     wanted: set[str] = set()
     protected_assignments: set[tuple[str, str, str]] = set()
+    unplaced_assets: set[tuple[str, str]] = set()
     rows: list[dict] = []
     operations: dict[str, _Operation] = {}
-    assignments = _assignments(root, targets, assets, homes)
-    requested = {a.record["key"] for a in assignments if a.action is None}
-    destinations: dict[str, int] = {}
+    assignments = _assignments(
+        root, targets, assets, homes, project_dirs if project_dirs is not None else PROJECT_DIRS
+    )
+    groups: dict[str, list[_Assignment]] = {}
     for assignment in assignments:
         record = assignment.record
-        if record["destination"] and assignment.action not in ("unbound", "inherited"):
-            destination_key = _path_key(record["destination"])
-            destinations[destination_key] = destinations.get(destination_key, 0) + 1
+        if record["destination"] and assignment.action != "unbound":
+            groups.setdefault(_path_key(record["destination"]), []).append(assignment)
+
+    shared: dict[str, list[str]] = {}
+    duplicates: set[str] = set()
+    requested: set[str] = set()
+    for destination_key, group in groups.items():
+        physical = [item for item in group if item.action != "inherited"]
+        if not physical:
+            continue
+        for item in physical:
+            wanted.add(item.record["key"])
+        old = existing_destinations.get(destination_key)
+        # Logical ownership can change while the underlying link remains
+        # identical. Keep the original installation record and its history.
+        if old is not None and any(
+            item.record["asset_id"] == old["asset_id"]
+            and _same_path(item.record["destination"], old["destination"])
+            for item in physical
+        ):
+            wanted.add(old["key"])
+        representative = next(
+            (item for item in physical if old is not None and item.record["key"] == old["key"]),
+            physical[0],
+        )
+        record = representative.record
+        if (
+            any(
+                item.record["asset_id"] != record["asset_id"]
+                or not _same_path(item.record["destination"], record["destination"])
+                for item in group
+            )
+            or len(physical) > 1
+            and any(item.action is not None for item in physical)
+        ):
+            for item in physical:
+                if item.action is None:
+                    item.action = "conflict"
+                    item.reason = "多个分配使用同一安装名称或目标路径"
+            continue
+        if representative.action is not None:
+            continue
+        requested.add(record["key"])
+        if old is not None and old["key"] in wanted and old["asset_id"] == record["asset_id"]:
+            requested.add(old["key"])
+        if len(physical) > 1:
+            shared[record["key"]] = list(dict.fromkeys(item.record["tool"] for item in physical))
+            duplicates.update(item.record["key"] for item in physical if item is not representative)
 
     for assignment in assignments:
         record = assignment.record
         key = record["key"]
+        if key in duplicates:
+            continue
         action, reason = assignment.action, assignment.reason
-        if record["destination"] and action not in ("unbound", "inherited"):
-            wanted.add(key)
 
         if action is not None:
-            if action == "conflict" and (not record["destination"] or not record["source"]):
+            if assignment.preserve or (
+                action == "conflict" and (not record["destination"] or not record["source"])
+            ):
                 protected_assignments.add((record["target_id"], record["tool"], record["asset_id"]))
+                if not record["destination"]:
+                    unplaced_assets.add((record["target_id"], record["asset_id"]))
             rows.append(_row(record, action, reason))
             continue
 
         source = Path(record["source"])
         destination = Path(record["destination"])
-        old = existing.get(key)
+        other = existing_destinations.get(_path_key(destination))
+        old = (
+            other
+            if other is not None
+            and other["asset_id"] == record["asset_id"]
+            and _same_path(other["destination"], destination)
+            else None
+        )
         actual = None
         adoption_digest = ""
         try:
-            if destinations[_path_key(destination)] > 1:
-                raise ValueError("多个分配使用同一安装名称或目标路径")
-            other = existing_destinations.get(_path_key(destination))
-            if other is not None and other["key"] != key:
+            if other is not None and old is None:
                 raise ValueError("该路径由另一条受管链接占用，请先移除原链接")
             try:
                 _validate_source(root, source, _asset_kind(record["asset_id"]))
@@ -508,8 +624,11 @@ def _build_plan(
                 raise
             if source == destination or source in destination.parents or destination in source.parents:
                 raise ValueError("目标路径与资源源路径重叠")
-            if destination.is_relative_to(root / ".local") or destination.is_relative_to(root / ".git"):
-                raise ValueError("目标路径位于本地状态或 Git 目录")
+            if any(
+                destination.is_relative_to(root / part)
+                for part in ("library", "targets", ".local", ".git")
+            ):
+                raise ValueError("目标路径位于资源库、分配配置、本地状态或 Git 目录")
             actual = _inspect(destination)
 
             if actual["kind"] == "missing":
@@ -570,12 +689,19 @@ def _build_plan(
             action, reason = "conflict", str(exc)
 
         row = _row(record, action, reason, digest=adoption_digest)
+        if key in shared:
+            row["tools"] = shared[key]
+            row["reason"] += "（共享链接：" + "、".join(LABELS[tool] for tool in shared[key]) + "）"
         rows.append(row)
         if action in ACTIONS:
             operations[row["key"]] = _Operation(row, old, record, actual, _link_state(record))
 
     for key, old in existing.items():
-        if key in wanted or (old["target_id"], old["tool"], old["asset_id"]) in protected_assignments:
+        if (
+            key in wanted
+            or (old["target_id"], old["tool"], old["asset_id"]) in protected_assignments
+            or (old["target_id"], old["asset_id"]) in unplaced_assets
+        ):
             continue
         record = {**old, "target_name": target_names.get(old["target_id"], old["target_name"])}
         destination = Path(old["destination"])
@@ -607,9 +733,14 @@ def _build_plan(
 
 
 def plan(
-    db: sqlite3.Connection, root: Path, targets: list[dict], assets: list[dict], homes: dict[str, Path]
+    db: sqlite3.Connection,
+    root: Path,
+    targets: list[dict],
+    assets: list[dict],
+    homes: dict[str, Path],
+    project_dirs: dict[str, str] | None = None,
 ) -> list[dict]:
-    return _build_plan(db, root, targets, assets, homes)[0]
+    return _build_plan(db, root, targets, assets, homes, project_dirs)[0]
 
 
 def _mkdir_parents(path: Path, created: list[Path]) -> None:
@@ -869,11 +1000,12 @@ def apply(
     homes: dict[str, Path],
     revision: str,
     keys: list[str],
+    project_dirs: dict[str, str] | None = None,
 ) -> dict:
     root = _absolute(root)
     _begin(db)
     try:
-        rows, operations = _build_plan(db, root, targets, assets, homes)
+        rows, operations = _build_plan(db, root, targets, assets, homes, project_dirs)
         if _hash(sorted(rows, key=lambda row: row["key"])) != revision:
             raise ValueError("分发计划已变更，请重新生成计划")
         selected = list(dict.fromkeys(keys))

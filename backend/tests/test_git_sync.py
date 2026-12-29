@@ -55,6 +55,15 @@ def clones(tmp_path):
     return first, second, origin
 
 
+def test_impeccable_runtime_is_not_a_portable_payload(clones):
+    first, _, _ = clones
+    (first / ".git/info/exclude").write_text("/library/**/impeccable/.runtime/\n**/other/.runtime/\n")
+    write(first, "library/github/example/tools/default/impeccable/.runtime/bin/.consolidate.lock")
+    other = "library/skill/other/other/.runtime/rules.md"
+    write(first, other)
+    assert git_sync._ignored_payloads(first) == [other]
+
+
 def test_publish_then_fetch_and_fast_forward(clones):
     first, second, origin = clones
     asset = "library/skill/ui/ui/SKILL.md"

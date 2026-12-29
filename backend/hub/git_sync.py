@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 from contextlib import contextmanager
+from itertools import pairwise
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit, urlunsplit
 
@@ -230,9 +231,12 @@ def _managed(path: str) -> bool:
 
 
 def _cache_path(path: str) -> bool:
+    parts = PurePosixPath(path).parts
+    if ("impeccable", ".runtime") in pairwise(parts):
+        return True
     return any(
         part.casefold() in _CACHE_NAMES or part.casefold().endswith(_CACHE_SUFFIXES)
-        for part in PurePosixPath(path).parts
+        for part in parts
     )
 
 

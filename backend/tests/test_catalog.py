@@ -336,8 +336,8 @@ def test_snapshot_contains_shared_catalog_and_omits_device_paths(root, tmp_path)
     db = sqlite3.connect(destination.as_uri() + "?mode=ro", uri=True)
     try:
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
-        assert db.execute("PRAGMA user_version").fetchone() == (3,)
-        assert dict(db.execute("SELECT key, value FROM metadata"))["schema_version"] == "3"
+        assert db.execute("PRAGMA user_version").fetchone() == (4,)
+        assert dict(db.execute("SELECT key, value FROM metadata"))["schema_version"] == "4"
         assert dict(db.execute("SELECT key, value FROM metadata"))["commit"] == "abc123"
         assert db.execute("SELECT name FROM categories").fetchall() == [("Document",)]
         stored, tags, origin, origin_tags, imported_scope, summary = db.execute(

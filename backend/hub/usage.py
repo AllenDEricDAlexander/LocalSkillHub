@@ -35,7 +35,10 @@ class Resolver:
     """Resolve exact paths first and use the active project for name-only invocations."""
 
     def __init__(self, hub: Hub):
-        self.homes = hub.config.homes()
+        self.homes = {
+            tool: path for tool, path in hub.config.homes().items() if tool in ("codex", "claude")
+        }
+        project_dirs = hub.config.project_dirs()
         self.home = hub.config.home
         self.projects = {_path(hub.root): "@workspace"}
         self.paths = defaultdict(set)
@@ -54,14 +57,15 @@ class Resolver:
                     continue
                 self.projects[_path(target["path"])] = scope
             for tool, assigned in target["assignments"].items():
+                if tool not in self.homes:
+                    continue
                 if scope == "global":
                     dirs = [self.homes[tool] / "skills"]
                     if tool == "codex":
                         dirs.append(self.home / ".agents/skills")
                     origin = "Codex 全局" if tool == "codex" else "Claude Code 全局"
                 else:
-                    folder = ".agents" if tool == "codex" else ".claude"
-                    dirs = [Path(target["path"]) / folder / "skills"]
+                    dirs = [Path(target["path"]) / project_dirs[tool]] if project_dirs[tool] else []
                     origin = target["name"]
                 # Imported versions remain identifiable before first distribution.
                 by_name = defaultdict(set)
@@ -169,6 +173,8 @@ _MAX_LINE = 8 * 1024 * 1024
 
 
 def _scan(path: Path, tool: str, resolver: Resolver):
+    if tool not in ("codex", "claude"):
+        raise ValueError("当前工具未支持日志解析")
     session, turn, cwd = path.stem, "", ""
     skipped = unmatched = 0
     pending, failed = {}, set()
@@ -284,8 +290,10 @@ def _logs(homes, warnings):
         ("codex", "archived_sessions"),
         ("claude", "projects"),
     ):
+        if tool not in homes:
+            continue
         root = homes[tool] / directory
-        if is_link(root) or not root.is_dir():
+        if any(is_link(part) for part in (root, *root.parents)) or not root.is_dir():
             continue
         for folder, dirs, files in os.walk(root, onerror=onerror):
             base = Path(folder)

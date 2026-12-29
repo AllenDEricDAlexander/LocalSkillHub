@@ -8,6 +8,7 @@ from threading import RLock
 
 from . import catalog, links
 from .config import Config
+from .tool_profiles import PROJECT_DIRS, TOOLS
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -29,16 +30,19 @@ class Hub:
     def workspace(self):
         targets = self.config.targets()
         homes = self.config.homes()
+        project_dirs = self.config.project_dirs()
         assets, issues = catalog.inventory(self.root)
         with self.database() as db:
-            rows = links.plan(db, self.root, targets, assets, homes)
+            rows = links.plan(db, self.root, targets, assets, homes, project_dirs)
         return {
             "root": str(self.root),
             "platform": os.uname().sysname.replace("Darwin", "macOS")
             if hasattr(os, "uname")
             else "Windows",
-            "homes": {tool: str(path) for tool, path in homes.items()},
-            "defaults": {tool: str(path) for tool, path in self.config.defaults.items()},
+            "homes": {tool: str(homes.get(tool, "")) for tool in TOOLS},
+            "defaults": {tool: str(self.config.defaults.get(tool, "")) for tool in TOOLS},
+            "project_dirs": project_dirs,
+            "default_project_dirs": {tool: PROJECT_DIRS.get(tool, "") for tool in TOOLS},
             "targets": targets,
             "assets": assets,
             "issues": issues,
@@ -50,7 +54,14 @@ class Hub:
         assets, _ = catalog.inventory(self.root)
         with self.database() as db:
             return links.apply(
-                db, self.root, self.config.targets(), assets, self.config.homes(), revision, keys
+                db,
+                self.root,
+                self.config.targets(),
+                assets,
+                self.config.homes(),
+                revision,
+                keys,
+                self.config.project_dirs(),
             )
 
     def snapshot(self, output: Path, commit: str):

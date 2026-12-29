@@ -22,8 +22,10 @@ from pathlib import Path
 import tomli_w
 import yaml
 
+from .tool_profiles import TOOLS
+
 KINDS = {"skill", "subagent"}
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 _ORIGINS = {"github": "GitHub", "skillhub": "SkillHub"}
 _RESERVED_NAMES = {
     "CON",
@@ -382,7 +384,11 @@ def _blocked(path: Path) -> bool:
 
 def _ignored(path: Path) -> bool:
     name = path.name.casefold()
-    return name in _IGNORED_NAMES or name.endswith((".pyc", ".pyo"))
+    return (
+        name in _IGNORED_NAMES
+        or name.endswith((".pyc", ".pyo"))
+        or (name == ".runtime" and path.parent.name.casefold() == "impeccable")
+    )
 
 
 def _raise_walk_error(error: OSError) -> None:
@@ -837,7 +843,8 @@ def export_snapshot(root: Path, targets: list[dict], destination: Path, commit: 
         with closing(sqlite3.connect(temp)) as db, db:
             db.execute("PRAGMA foreign_keys = ON")
             db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-            db.executescript("""
+            supported_tools = ", ".join(f"'{tool}'" for tool in TOOLS)
+            db.executescript(f"""
                 CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 CREATE TABLE categories (name TEXT PRIMARY KEY);
                 CREATE TABLE assets (
@@ -852,7 +859,7 @@ def export_snapshot(root: Path, targets: list[dict], destination: Path, commit: 
                 CREATE TABLE targets (id TEXT PRIMARY KEY, name TEXT NOT NULL);
                 CREATE TABLE assignments (
                     target_id TEXT NOT NULL REFERENCES targets(id),
-                    tool TEXT NOT NULL CHECK(tool IN ('codex', 'claude')),
+                    tool TEXT NOT NULL CHECK(tool IN ({supported_tools})),
                     asset_id TEXT NOT NULL REFERENCES assets(id),
                     PRIMARY KEY(target_id, tool, asset_id)
                 );
