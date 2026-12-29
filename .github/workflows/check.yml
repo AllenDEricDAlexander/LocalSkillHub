@@ -35,26 +35,43 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
       - name: Use current Rust stable
         run: rustup update stable --no-self-update
-      - name: Install frontend dependencies and run UI tests
+      - name: Build frontend and run UI tests
         run: |
           npm ci --no-audit --no-fund
           npm test
+          npm run build
       - name: Native Rust engine and workspace tests
         run: cargo +stable test --manifest-path src-tauri/Cargo.toml --release --locked --features tauri/custom-protocol
-      - name: Build desktop bundle
-        run: npx tauri build
+      - name: Build macOS DMG installer
+        if: runner.os == 'macOS'
         env:
           RUSTUP_TOOLCHAIN: stable
-      - name: Preserve application permissions in macOS artifact
-        if: runner.os == 'macOS'
-        working-directory: src-tauri/target/release/bundle/macos
-        run: ditto -c -k --keepParent LocalSkillHub.app LocalSkillHub-macOS.zip
+        run: |
+          npx tauri build --ci --no-sign --bundles app -- --locked
+          mkdir -p mac-stage
+          ditto src-tauri/target/release/bundle/macos/LocalSkillHub.app mac-stage/LocalSkillHub.app
+          codesign --force --deep --sign - mac-stage/LocalSkillHub.app
+          codesign --verify --deep --strict mac-stage/LocalSkillHub.app
+          ln -s /Applications mac-stage/Applications
+          mkdir -p src-tauri/target/release/bundle/dmg
+          hdiutil create -volname "LocalSkillHub" -srcfolder mac-stage -format UDZO src-tauri/target/release/bundle/dmg/LocalSkillHub-macOS.dmg
+          hdiutil verify src-tauri/target/release/bundle/dmg/LocalSkillHub-macOS.dmg
+      - name: Build Windows installer
+        if: runner.os == 'Windows'
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: npx tauri build --ci --bundles nsis -- --locked
+      - name: Build Linux installer
+        if: runner.os == 'Linux'
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: npx tauri build --ci --bundles deb -- --locked
       - name: Desktop artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: LocalSkillHub-${{ runner.os }}-${{ runner.arch }}
           path: |
-            src-tauri/target/release/bundle/macos/*.zip
+            src-tauri/target/release/bundle/dmg/*.dmg
             src-tauri/target/release/bundle/nsis/*-setup.exe
             src-tauri/target/release/bundle/deb/*.deb
           if-no-files-found: error
