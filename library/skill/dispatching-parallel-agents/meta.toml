@@ -1,0 +1,16 @@
+category = "研发工具"
+tags = [
+    "开发流程",
+]
+summary = "拆分相互独立的任务并交给多个智能体"
+imported_scope = "Claude Code 全局"
+
+[upstream]
+provider = "github"
+repo = "obra/superpowers"
+channel = "default"
+ref = ""
+path = "skills/dispatching-parallel-agents"
+revision = "bb92a77741419a4ab5f06e711a283343f1ada0c3"
+modified = false
+digest = "e73cc18abc413cfb147b700848d282180e15a5eaa945d489ae7d651fddff00e1"

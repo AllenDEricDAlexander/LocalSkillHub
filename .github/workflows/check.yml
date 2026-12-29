@@ -23,22 +23,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          # Bundled with the pinned setup-uv release on all three runner platforms.
-          version: "0.13.12"
-          require-checksums: true
-          python-version: "3.13"
-          enable-cache: true
-          cache-dependency-glob: backend/uv.lock
-      - name: Engine tests
-        working-directory: backend
-        run: uv run --frozen pytest
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: package-lock.json
       - name: Linux desktop dependencies
         if: runner.os == 'Linux'
         run: |
@@ -46,26 +35,26 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
       - name: Use current Rust stable
         run: rustup update stable --no-self-update
-      - name: Build and verify the desktop bundle
-        run: uv run --no-project --python 3.13 python run.py --build
+      - name: Install frontend dependencies and run UI tests
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+      - name: Native Rust engine and workspace tests
+        run: cargo +stable test --manifest-path src-tauri/Cargo.toml --release --locked --features tauri/custom-protocol
+      - name: Build desktop bundle
+        run: npx tauri build
         env:
           RUSTUP_TOOLCHAIN: stable
-      - name: Catalog, usage and multi-tool assignment tests
-        working-directory: frontend
-        run: npm test
-      - name: Desktop IPC and workspace tests
-        working-directory: frontend/src-tauri
-        run: cargo +stable test --release --locked --features tauri/custom-protocol
       - name: Preserve application permissions in macOS artifact
         if: runner.os == 'macOS'
-        working-directory: frontend/src-tauri/target/release/bundle/macos
+        working-directory: src-tauri/target/release/bundle/macos
         run: ditto -c -k --keepParent LocalSkillHub.app LocalSkillHub-macOS.zip
       - name: Desktop artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: LocalSkillHub-${{ runner.os }}-${{ runner.arch }}
           path: |
-            frontend/src-tauri/target/release/bundle/macos/*.zip
-            frontend/src-tauri/target/release/bundle/nsis/*-setup.exe
-            frontend/src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/macos/*.zip
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/release/bundle/deb/*.deb
           if-no-files-found: error

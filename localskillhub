@@ -1,27 +1,30 @@
-#!/usr/bin/env python3
-"""Run the repository CLI without changing the caller's working directory."""
+#!/usr/bin/env sh
+# Run the native Rust CLI from the source repository while preserving the caller's working directory.
+set -eu
 
-import os
-import shutil
-import sys
-from pathlib import Path
+SCRIPT="$0"
+while [ -L "$SCRIPT" ]; do
+  DIR="$(CDPATH= cd -- "$(dirname -- "$SCRIPT")" && pwd)"
+  TARGET="$(readlink "$SCRIPT")"
+  case "$TARGET" in
+    /*) SCRIPT="$TARGET" ;;
+    *) SCRIPT="$DIR/$TARGET" ;;
+  esac
+done
+ROOT="$(CDPATH= cd -- "$(dirname -- "$SCRIPT")" && pwd)"
+MANIFEST="$ROOT/src-tauri/Cargo.toml"
+BIN="$ROOT/src-tauri/target/release/localskillhub"
 
-backend = Path(__file__).resolve().parent / "backend"
-python = backend / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-if python.is_file():
-    launch = [str(python)]
-elif shutil.which("uv"):
-    launch = ["uv", "run", "--project", str(backend), "--frozen", "python"]
-else:
-    sys.exit('{"error":"请安装 uv 或通过桌面程序的 cli 命令运行。"}')
-os.execvp(
-    launch[0],
-    [
-        *launch,
-        "-I",
-        "-c",
-        "import runpy, sys; sys.path.insert(0,sys.argv.pop(1)); runpy.run_module('hub',run_name='__main__')",
-        str(backend),
-        *sys.argv[1:],
-    ],
-)
+export LOCALSKILLHUB_SOURCE_ROOT="$ROOT"
+
+if [ -x "$BIN" ] && [ -z "$(find "$ROOT/src-tauri/src" "$MANIFEST" -newer "$BIN" 2>/dev/null | head -n 1)" ]; then
+  exec "$BIN" cli "$@"
+fi
+
+if command -v cargo >/dev/null 2>&1; then
+  cargo build --quiet --release --manifest-path "$MANIFEST"
+  exec "$BIN" cli "$@"
+fi
+
+printf '%s\n' '{"error":"请安装 Rust 工具链 (cargo)，或直接通过已安装的桌面应用运行 cli 命令。"}' >&2
+exit 2

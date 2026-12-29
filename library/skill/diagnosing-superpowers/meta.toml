@@ -1,0 +1,16 @@
+category = "研发工具"
+tags = [
+    "开发流程",
+]
+summary = "分析开发会话中的重复工作和计划偏差"
+imported_scope = "Claude Code 全局"
+
+[upstream]
+provider = "github"
+repo = "obra/superpowers"
+channel = "default"
+ref = ""
+path = "skills/diagnosing-superpowers"
+revision = "bb92a77741419a4ab5f06e711a283343f1ada0c3"
+modified = false
+digest = "bfaab77536ada97218168dec8c1c64a5191b2f1ad869be8b36b1dc59c470b9e9"

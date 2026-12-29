@@ -1,0 +1,16 @@
+category = "研发工具"
+tags = [
+    "开发流程",
+]
+summary = "核实评审意见并逐项处理修改建议"
+imported_scope = "Claude Code 全局"
+
+[upstream]
+provider = "github"
+repo = "obra/superpowers"
+channel = "default"
+ref = ""
+path = "skills/receiving-code-review"
+revision = "bb92a77741419a4ab5f06e711a283343f1ada0c3"
+modified = false
+digest = "2fecdfb73b3147ce8af4cc920f247f1a54c3322d6e09192fb9ccb072ee9bd6ca"
