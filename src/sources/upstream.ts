@@ -1,5 +1,5 @@
-import type { Asset, Kind, Upstream } from './api'
-import { repoKey } from './catalog'
+import type { Asset, Kind, Upstream } from '../platform/api'
+import { repoKey } from '../library/catalog'
 
 export type Coordinate = Pick<Upstream, 'provider' | 'repo' | 'channel' | 'ref'> & { kind: Kind }
 export type Group = { id: string; source: Coordinate; assets: Asset[]; revisions: string[] }

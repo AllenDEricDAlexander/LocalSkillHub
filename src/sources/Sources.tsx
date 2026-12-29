@@ -10,11 +10,11 @@ import {
   Plus,
   RefreshCw,
 } from 'lucide-react'
-import { hub, errorText, providerLabels, type Asset, type Provider, type Kind, kindNames } from './api'
-import { autoSyncSubscribedAssets } from './assignmentModel'
-import { assignments, repoKey, scopeDetails, sourceLabel } from './catalog'
-import { Alert, DialogButtons, Modal, SearchBox, useTask } from './ui'
-import { useHub } from './state'
+import { hub, errorText, providerLabels, type Asset, type Provider, type Kind, kindNames } from '../platform/api'
+import { autoSyncSubscribedAssets } from '../assignments/assignmentModel'
+import { assignments, repoKey, scopeDetails, sourceLabel } from '../library/catalog'
+import { Alert, DialogButtons, Modal, SearchBox, useTask } from '../components/ui'
+import { useHub } from '../app/state'
 
 import {
   type Coordinate,

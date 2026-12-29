@@ -15,9 +15,9 @@ import {
   Settings2,
   Tags,
 } from 'lucide-react'
-import { toolNames, type Asset, type Detail } from './api'
+import { toolNames, type Asset, type Detail } from '../platform/api'
 import { ResourceSheet } from './ResourceSheet'
-import { hasDifference, LibraryBar, UpdateBadge, type LibraryUpstream } from './Sources'
+import { hasDifference, LibraryBar, UpdateBadge, type LibraryUpstream } from '../sources/Sources'
 import { ResourceGroupDialog } from './ResourceGroupDialog'
 import { TagManagerModal, allWorkspaceTags } from './TagManagerModal'
 import {
@@ -45,9 +45,9 @@ import {
   type ResourceGroup,
   type SortBy,
 } from './catalog'
-import { Empty, Modal, ResourceIcon, Select } from './ui'
-import { storageGet, storageSet, useHub, usePersistedSet } from './state'
-import { UpstreamFilter } from './UpstreamFilter'
+import { Empty, Modal, ResourceIcon, Select } from '../components/ui'
+import { storageGet, storageSet, useHub, usePersistedSet } from '../app/state'
+import { UpstreamFilter } from '../sources/UpstreamFilter'
 
 const validGroupModes: GroupBy[] = ['source', 'category', 'scope', 'none']
 const validSortModes: SortBy[] = ['name', 'updated', 'assigned']

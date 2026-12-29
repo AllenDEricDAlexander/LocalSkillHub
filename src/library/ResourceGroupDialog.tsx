@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { Folder, GitFork } from 'lucide-react'
-import { hub, providerLabels, type Asset } from './api'
-import { autoSyncSubscribedAssets } from './assignmentModel'
+import { hub, providerLabels, type Asset } from '../platform/api'
+import { autoSyncSubscribedAssets } from '../assignments/assignmentModel'
 import { assignments, scopeDetails } from './catalog'
-import { useHub } from './state'
-import { Alert, DialogButtons, Modal, ResourceIcon, Select, useTask } from './ui'
+import { useHub } from '../app/state'
+import { Alert, DialogButtons, Modal, ResourceIcon, Select, useTask } from '../components/ui'
 
 type Action = 'local' | 'fork'
 

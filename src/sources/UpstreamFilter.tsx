@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Check, ChevronDown, FolderGit2 } from 'lucide-react'
-import { providerLabels } from './api'
-import type { UpstreamOption } from './catalog'
+import { providerLabels } from '../platform/api'
+import type { UpstreamOption } from '../library/catalog'
 
 type Props = {
   value: string

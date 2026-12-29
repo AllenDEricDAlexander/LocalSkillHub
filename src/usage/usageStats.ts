@@ -11,7 +11,7 @@ import {
   type Tool,
   type UsageDailyRow,
   type UsageReport,
-} from './api'
+} from '../platform/api'
 import {
   assignments,
   categories,
@@ -21,7 +21,7 @@ import {
   matchesUpstream,
   repoKey,
   sourceLabel,
-} from './catalog'
+} from '../library/catalog'
 
 type Counts = { calls: number; reads: number }
 export type Ranked = Counts & { asset: Asset; lastUsed: string; rows: UsageDailyRow[] }

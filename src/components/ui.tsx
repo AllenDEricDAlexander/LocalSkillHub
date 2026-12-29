@@ -26,7 +26,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react'
-import { copyText, errorText, pickPath, selectWorkspace, showFolder, type Kind } from './api'
+import { copyText, errorText, pickPath, selectWorkspace, showFolder, type Kind } from '../platform/api'
 
 const topics: Record<string, LucideIcon> = {
   前端: CodeXml,

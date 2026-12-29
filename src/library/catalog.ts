@@ -8,7 +8,7 @@ import {
   type Kind,
   type Tool,
   type Upstream,
-} from './api'
+} from '../platform/api'
 
 export type GroupBy = 'source' | 'category' | 'scope' | 'none'
 export type SortBy = 'name' | 'updated' | 'assigned'

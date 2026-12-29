@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Check, Filter, LoaderCircle, Pencil, Plus, Search, Tag, Trash2 } from 'lucide-react'
-import { hub, type Asset } from './api'
+import { hub, type Asset } from '../platform/api'
 import { sourceLabel } from './catalog'
-import { useHub } from './state'
-import { Alert, Modal, ResourceIcon, SearchBox, useTask } from './ui'
+import { useHub } from '../app/state'
+import { Alert, Modal, ResourceIcon, SearchBox, useTask } from '../components/ui'
 
 export function allWorkspaceTags(data: { assets: Asset[]; tags?: string[] }): string[] {
   const unique = new Set<string>()

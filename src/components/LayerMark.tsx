@@ -1,5 +1,5 @@
 import { useId } from 'react'
-import type { Kind } from './api'
+import type { Kind } from '../platform/api'
 import { resourceGlyph } from './ui'
 
 /** A larger, isometric version of the three layers on the app mark. */

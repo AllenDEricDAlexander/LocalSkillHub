@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { errorText, hub, type Workspace } from './api'
-import { useHub } from './state'
+import { errorText, hub, type Workspace } from '../platform/api'
+import { useHub } from '../app/state'
 import {
   canPull,
   comparedItems,

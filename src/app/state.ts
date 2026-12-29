@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, type Dispatch, type SetStateAction } from 'react'
-import type { GitInfo, Workspace } from './api'
+import type { GitInfo, Workspace } from '../platform/api'
 
 export type Page = 'library' | 'usage' | 'global' | 'projects' | 'git' | 'history' | 'settings'
 export interface AppState {

@@ -10,8 +10,8 @@ import {
   type Project,
   type Tool,
   type Workspace,
-} from './api'
-import { assetGroupKeys } from './catalog'
+} from '../platform/api'
+import { assetGroupKeys } from '../library/catalog'
 
 export function updateAssignment(
   value: Assignment,

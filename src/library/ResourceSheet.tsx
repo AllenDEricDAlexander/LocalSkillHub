@@ -26,12 +26,12 @@ import {
   type Asset,
   type Detail,
   type Project,
-} from './api'
+} from '../platform/api'
 import { importedScope, sourceLabel, type Filters } from './catalog'
-import { useHub } from './state'
-import { Alert, CopyPath, DialogButtons, Loading, Modal, ResourceIcon, useTask } from './ui'
+import { useHub } from '../app/state'
+import { Alert, CopyPath, DialogButtons, Loading, Modal, ResourceIcon, useTask } from '../components/ui'
 import { ResourceGroupDialog } from './ResourceGroupDialog'
-import { UpdateBadge, type LibraryUpstream } from './Sources'
+import { UpdateBadge, type LibraryUpstream } from '../sources/Sources'
 
 type Props = {
   asset: Asset

@@ -1,4 +1,4 @@
-import { assignedIds, toolNames, tools, type Assignment, type Tool } from './api'
+import { assignedIds, toolNames, tools, type Assignment, type Tool } from '../platform/api'
 import { Select } from './ui'
 
 const PRIORITY_TOOLS: readonly Tool[] = ['codex', 'agy', 'gemini', 'opencode', 'copilot', 'claude']

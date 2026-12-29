@@ -1,0 +1,300 @@
+import { useEffect, useRef, useState } from 'react'
+import { Check, GitBranch, Moon, RefreshCw, Settings as SettingsIcon, Sun, X } from 'lucide-react'
+import { hub, actionable, errorText, type ActionResult, type GitInfo, type Workspace } from '../platform/api'
+import { Alert, Loading, WorkspaceChooser } from '../components/ui'
+import { HubContext, type Page } from './state'
+import { Library } from '../library'
+import { Usage } from '../usage'
+import { Assignments, Projects } from '../assignments'
+import { GitPage, HistoryPage, Settings } from '../management'
+
+const navigation = {
+  library: '资源库',
+  usage: '统计分析',
+  global: '全局分配',
+  projects: '项目管理',
+  history: '操作记录',
+  git: 'Git 同步',
+  settings: '本机设置',
+}
+function route() {
+  const [raw, target = '', tool = ''] = location.hash.replace(/^#\/?/, '').split('/')
+  const p = raw === 'plan' ? 'projects' : raw
+  return {
+    page: (Object.hasOwn(navigation, p) ? p : 'library') as Page,
+    target,
+    preferredTool: p === 'global' ? target : tool,
+  }
+}
+export function App() {
+  const [{ page, target, preferredTool }, setRoute] = useState(route)
+  const [data, setData] = useState<Workspace>()
+  // Keep the selection when visiting another upstream, only in this window.
+  const [checked, setChecked] = useState<Set<string>>(new Set())
+  const [git, setGit] = useState<GitInfo>()
+  const [gitError, setGitError] = useState('')
+  const [error, setError] = useState('')
+  const [toast, setToast] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [dark, setDark] = useState(() => localStorage.getItem('lsh-theme') === 'dark')
+  const timer = useRef(0)
+  const request = useRef(0)
+  const autoSyncedOnBoot = useRef(false)
+  const autoSyncRoot = useRef('')
+  function go(page: Page, target = '', tool = '') {
+    location.hash = '/' + page + (target ? '/' + target : '') + (tool ? '/' + tool : '')
+  }
+  function notify(text: string) {
+    window.clearTimeout(timer.current)
+    setToast(text)
+    timer.current = window.setTimeout(() => setToast(''), 3600)
+  }
+  async function refresh(msg?: string) {
+    const id = ++request.current
+    let latest: Workspace | undefined
+    setBusy(true)
+    const gitRequest = hub<GitInfo>('git_status')
+      .then((info) => {
+        if (id === request.current) {
+          setGit(info)
+          setGitError('')
+        }
+      })
+      .catch((err) => {
+        if (id === request.current) {
+          setGitError(errorText(err))
+          setGit(undefined)
+        }
+      })
+    try {
+      const response = await hub<Workspace>('workspace')
+      if (id === request.current) {
+        latest = response
+        setData(response)
+        setChecked((previous) => {
+          if (!previous.size) return previous
+          const available = new Set(response.assets.map((a) => a.id))
+          return new Set([...previous].filter((id) => available.has(id)))
+        })
+        setError('')
+        if (msg) notify(msg)
+        if (autoSyncRoot.current !== response.root) {
+          autoSyncRoot.current = response.root
+          autoSyncedOnBoot.current = false
+        }
+        if (!autoSyncedOnBoot.current) {
+          autoSyncedOnBoot.current = true
+          const hasAdopt = response.plan.some((r) => r.action === 'adopt')
+          const safeRows = response.plan.filter(
+            (r) => r.action === 'create' || r.action === 'relink' || r.action === 'remove',
+          )
+          if (response.current_device && safeRows.length > 0 && !hasAdopt) {
+            void hub<ActionResult>('apply', {
+              revision: response.revision,
+              keys: safeRows.map((r) => r.key),
+            })
+              .then((res) => {
+                if (res.applied > 0) {
+                  return refresh(`已按本机 MAC 绑定自动同步 ${res.applied} 条软连接`)
+                }
+              })
+              .catch(() => {
+                // Non-blocking background auto-sync on boot
+              })
+          }
+        }
+      }
+    } catch (err) {
+      if (id === request.current) setError(errorText(err))
+    }
+    await gitRequest
+    if (id === request.current) setBusy(false)
+    return id === request.current ? latest : undefined
+  }
+  useEffect(() => {
+    const changed = () => {
+      setRoute(route())
+      window.scrollTo(0, 0)
+    }
+    window.addEventListener('hashchange', changed)
+    void refresh()
+    return () => window.removeEventListener('hashchange', changed)
+  }, [])
+  useEffect(() => {
+    document.title = navigation[page] + ' · LocalSkillHub'
+  }, [page])
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+    localStorage.setItem('lsh-theme', dark ? 'dark' : 'light')
+  }, [dark])
+  useEffect(() => {
+    function shortcuts(event: KeyboardEvent) {
+      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.repeat) return
+      const modal = document.querySelector('dialog[open]')
+      switch (event.key.toLowerCase()) {
+        case 'r':
+          event.preventDefault()
+          // Refreshing underneath a form could invalidate its pending edits.
+          if (!busy && !modal) void refresh()
+          break
+        case 'f': {
+          event.preventDefault()
+          const search = (modal || document.querySelector('main'))?.querySelector<HTMLInputElement>(
+            'input[type="search"]:not([disabled])',
+          )
+          search?.focus()
+          search?.select()
+          break
+        }
+      }
+    }
+    window.addEventListener('keydown', shortcuts)
+    return () => window.removeEventListener('keydown', shortcuts)
+  }, [busy, refresh])
+  if (!data) {
+    const needsWorkspace = error.includes('尚未选择资源库')
+    return (
+      <main className="workspace-start">
+        <section className="panel">
+          <div className="setup-brand">
+            <img src="/mark.svg" alt="" />
+            <strong>LocalSkillHub</strong>
+          </div>
+          {error ? (
+            <>
+              <img className="setup-art" src="/library.svg" alt="" />
+              <h1>打开资源库</h1>
+              <p>选择已克隆的 LocalSkillHub 资源库目录（目录中需包含 library，分配配置 targets/ 将按需自动创建）。</p>
+              {!needsWorkspace && <Alert>{error}</Alert>}
+              <WorkspaceChooser disabled={busy} />
+              {!needsWorkspace && (
+                <button className="link" disabled={busy} onClick={() => refresh()}>
+                  <RefreshCw />
+                  重新加载
+                </button>
+              )}
+            </>
+          ) : (
+            <Loading />
+          )}
+        </section>
+      </main>
+    )
+  }
+  const globalPlanCount = data.plan.filter((r) => r.target_id === 'global' && actionable(r)).length
+  const projectPlanCount = data.plan.filter((r) => r.target_id !== 'global' && actionable(r)).length
+  const branch = git?.branch || 'Git'
+  return (
+    <div className="shell" data-page={page}>
+      <header className="app-header">
+        <a className="brand" href="#/library" aria-label="LocalSkillHub">
+          <img src="/mark.svg" alt="" />
+          <span>LocalSkillHub</span>
+        </a>
+        <nav aria-label="工作区">
+          {(['library', 'usage', 'global', 'projects', 'history'] as const).map((key) => {
+            const badge = key === 'global' ? globalPlanCount : key === 'projects' ? projectPlanCount : 0
+            return (
+              <a
+                key={key}
+                className="navitem"
+                href={'#/' + key}
+                aria-label={navigation[key]}
+                aria-current={page === key ? 'page' : undefined}
+              >
+                {navigation[key]}
+                {badge > 0 && (
+                  <span className="navcount" title={badge + ' 项链接待同步'}>
+                    {badge}
+                  </span>
+                )}
+              </a>
+            )
+          })}
+        </nav>
+        <div className="app-tools">
+          <a
+            className="branch"
+            href="#/git"
+            aria-label={navigation.git}
+            aria-current={page === 'git' ? 'page' : undefined}
+            title={navigation.git + ' · ' + branch + (git?.changes.length ? ' · 资源有待提交的变更' : '')}
+          >
+            <GitBranch />
+            <code>{branch}</code>
+            {!!git?.changes.length && <i />}
+          </a>
+          <button
+            aria-label="刷新工作区"
+            title={'刷新工作区 (' + (data.platform === 'macOS' ? '⌘R' : 'Ctrl+R') + ')'}
+            className="icon-btn"
+            disabled={busy}
+            onClick={() => refresh('已刷新工作区')}
+          >
+            <RefreshCw className={busy ? 'spin' : ''} />
+          </button>
+          <a
+            className="settings-link"
+            href="#/settings"
+            aria-label={navigation.settings}
+            title={navigation.settings}
+            aria-current={page === 'settings' ? 'page' : undefined}
+          >
+            <SettingsIcon />
+          </a>
+          <button
+            className="icon-btn"
+            aria-label={dark ? '切换浅色' : '切换深色'}
+            title={dark ? '切换浅色' : '切换深色'}
+            onClick={() => setDark(!dark)}
+          >
+            {dark ? <Sun /> : <Moon />}
+          </button>
+        </div>
+      </header>
+      <div className="workspace">
+        <main className={page === 'library' && data.assets.length ? 'library-main' : undefined}>
+          {error && (
+            <Alert>
+              {error}{' '}
+              <button className="link" disabled={busy} onClick={() => refresh()}>
+                重新加载
+              </button>
+              <button className="link recovery-link" onClick={() => go('settings')}>
+                资源库设置
+              </button>
+            </Alert>
+          )}
+          <HubContext.Provider
+            value={{ data, git, gitError, go, target, preferredTool, refresh, notify, checked, setChecked }}
+          >
+            {data.issues.length > 0 && (
+              <details className="issues">
+                <summary>{data.issues.length} 项资源未通过校验</summary>
+                {data.issues.map((issue, i) => (
+                  <p key={i}>{issue}</p>
+                ))}
+              </details>
+            )}
+            {page === 'library' && <Library />}
+            {page === 'usage' && <Usage />}
+            {page === 'global' && <Assignments project={data.targets[0]} />}
+            {page === 'projects' && <Projects key={target} />}
+            {page === 'git' && <GitPage />}
+            {page === 'history' && <HistoryPage />}
+            {page === 'settings' && <Settings key={JSON.stringify([data.homes, data.project_dirs])} />}
+          </HubContext.Provider>
+        </main>
+      </div>
+      {toast && (
+        <div className="toast" role="status">
+          <Check />
+          {toast}
+          <button aria-label="关闭提示" className="icon-btn small" onClick={() => setToast('')}>
+            <X />
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}

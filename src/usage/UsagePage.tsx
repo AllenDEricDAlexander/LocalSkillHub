@@ -23,8 +23,8 @@ import {
   type Project,
   type Tool,
   type UsageReport,
-} from './api'
-import { assignments, defaults, saveFilters, scopeDetails, sourceLabel, type Filters } from './catalog'
+} from '../platform/api'
+import { assignments, defaults, saveFilters, scopeDetails, sourceLabel, type Filters } from '../library/catalog'
 import {
   libraryStats,
   usageSummary,
@@ -32,8 +32,8 @@ import {
   type Ranked,
   type UsagePeriod,
 } from './usageStats'
-import { storageGet, storageSet, useHub } from './state'
-import { Alert, Empty, Modal, PaginationBar, ResourceIcon, SearchBox, Select } from './ui'
+import { storageGet, storageSet, useHub } from '../app/state'
+import { Alert, Empty, Modal, PaginationBar, ResourceIcon, SearchBox, Select } from '../components/ui'
 
 const periods: { value: UsagePeriod; label: string }[] = [
   { value: 'today', label: '今天' },

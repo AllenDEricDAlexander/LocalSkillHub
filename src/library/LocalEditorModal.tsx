@@ -1,39 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import {
-  ArrowUpRight,
-  Bot,
-  Check,
-  CodeXml,
-  FilePlus2,
-  FileText,
-  FolderInput,
-  FolderOpen,
-  Plus,
-  X,
-} from 'lucide-react'
-import {
-  hub,
-  errorText,
-  kindNames,
-  toolNames,
-  tools,
-  supportsKind,
-  type Asset,
-  type Candidate,
-  type Detail,
-  type Kind,
-  type Tool,
-} from './api'
-import { useHub } from './state'
-import { autoSyncSubscribedAssets } from './assignmentModel'
-import { assignments, defaults, saveFilters, scopeDetails, sourceLabel, type ResourceGroup } from './catalog'
-import { useLibraryUpstream } from './Sources'
-import { Alert, DialogButtons, Modal, PathField, ResourceIcon, Select, useTask } from './ui'
-import { globalResourcePath } from './toolPaths'
-import { CatalogView, readFilters } from './CatalogView'
-import { AssignPicker } from './Assignments'
+import { Check, Plus, X } from 'lucide-react'
+import { hub, errorText, kindNames, type Asset, type Detail, type Kind } from '../platform/api'
+import { useHub } from '../app/state'
+import { autoSyncSubscribedAssets } from '../assignments/assignmentModel'
+import { assignments, scopeDetails, sourceLabel } from './catalog'
+import { Alert, DialogButtons, Modal, ResourceIcon, useTask } from '../components/ui'
 import { allWorkspaceTags } from './TagManagerModal'
-import './local-editor.css'
 
 const starters = {
   skill:
@@ -41,13 +13,13 @@ const starters = {
   subagent:
     'name = "my-agent"\ndescription = "说明这个子代理负责的任务。"\n\ndeveloper_instructions = """\n说明职责、执行步骤和输出要求。\n"""\n',
 }
-function metadata(tags: string) {
+export function metadata(tags: string) {
   return tags
     .split(/[,，]/)
     .map((t) => t.trim())
     .filter(Boolean)
 }
-function MetaFields({
+export function MetaFields({
   category,
   setCategory,
   tags,
@@ -129,7 +101,7 @@ function MetaFields({
   )
 }
 
-function GroupField({
+export function GroupField({
   value,
   set,
   required = false,
@@ -200,7 +172,7 @@ function renameDraft(member: ResourceDraft, slug: string): ResourceDraft {
   return { ...member, slug, contents }
 }
 
-function Editor({
+export function LocalEditorModal({
   existing,
   initial,
   initialGroup = '',
@@ -495,7 +467,7 @@ function Editor({
   )
 }
 
-function LabelEditor({ asset, close }: { asset: Asset; close: () => void }) {
+export function LabelEditor({ asset, close }: { asset: Asset; close: () => void }) {
   const { data, refresh } = useHub()
   const { busy, error, run } = useTask()
   const [category, setCategory] = useState(asset.category)
@@ -557,316 +529,3 @@ function LabelEditor({ asset, close }: { asset: Asset; close: () => void }) {
   )
 }
 
-function ImportDialog({ close, initial }: { close: () => void; initial: Kind }) {
-  const { data, refresh } = useHub()
-  const { busy, error, run, setError } = useTask()
-  const [kind, setKind] = useState<Kind>(initial)
-  const [shortcut, setShortcut] = useState<Tool>('codex')
-  const [folder, setFolder] = useState('')
-  const [group, setGroup] = useState('')
-  const [category, setCategory] = useState('')
-  const [tags, setTags] = useState('')
-  const [items, setItems] = useState<Candidate[]>()
-  const [selected, setSelected] = useState<Record<string, string>>({})
-  const [progress, setProgress] = useState('')
-  const clear = () => {
-    setItems(undefined)
-    setError('')
-    setSelected({})
-  }
-  const defaultPath = globalResourcePath(data.homes[shortcut] ?? '', kind, data.platform)
-  function change(path: string) {
-    clear()
-    setFolder(path)
-  }
-  function scan() {
-    clear()
-    return run(async () => {
-      const found = await hub<Candidate[]>('scan', { path: folder, kind })
-      setItems(found)
-      if (found.length === 1 && !found[0].error) setSelected({ [found[0].path]: found[0].name })
-    })
-  }
-  const amount = Object.keys(selected).length
-  const submit = () =>
-    run(async () => {
-      const errors: string[] = [],
-        failed: Record<string, string> = {}
-      const importedIds: string[] = []
-      let i = 0
-      for (const [path, slug] of Object.entries(selected)) {
-        setProgress('正在导入 ' + ++i + ' / ' + amount)
-        try {
-          const imported = await hub<Asset>('import_asset', {
-            path,
-            kind,
-            slug,
-            group: group.trim(),
-            category: category.trim() || '未分类',
-            tags: metadata(tags),
-          })
-          importedIds.push(imported.id)
-        } catch (err) {
-          errors.push(slug + ' · ' + errorText(err))
-          failed[path] = slug
-        }
-      }
-      setProgress('')
-      const baseMsg = '成功导入 ' + (amount - errors.length) + ' 项资源'
-      const latest = await refresh(baseMsg)
-      const autoLinked = await autoSyncSubscribedAssets(latest, importedIds)
-      if (autoLinked > 0) {
-        await refresh(`${baseMsg}，并自动纳入同步 ${autoLinked} 项本机链接`)
-      }
-      if (errors.length) {
-        setError(errors.join('\n'))
-        setItems(items?.filter((item) => item.path in failed))
-        setSelected(failed)
-      } else close()
-    })
-  const available = items?.filter((i) => !i.error) || []
-  return (
-    <Modal wide title="导入本地资源" close={close} locked={busy}>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault()
-          void (items ? submit() : scan())
-        }}
-      >
-        <div className="modal-body">
-          <div className="segments">
-            {(['skill', 'subagent'] as const).map((k) => (
-              <button
-                type="button"
-                disabled={busy}
-                key={k}
-                aria-pressed={kind === k}
-                onClick={() => {
-                  setKind(k)
-                  if (!supportsKind(shortcut, k)) setShortcut('codex')
-                  change('')
-                }}
-              >
-                {kindNames[k]}
-              </button>
-            ))}
-          </div>
-          <PathField
-            label="本机路径"
-            required
-            disabled={busy}
-            value={folder}
-            onChange={change}
-            autoFocus
-            allowToml={kind === 'subagent'}
-            placeholder={kind === 'skill' ? '选择 Skill 文件夹或其上级目录' : '选择 TOML 文件或其上级目录'}
-          />
-          <div className="shortcuts">
-            <small>快捷填入</small>
-            <Select
-              label="选择工具默认导入位置"
-              value={shortcut}
-              onChange={(tool) => setShortcut(tool as Tool)}
-              disabled={busy}
-            >
-              {tools
-                .filter((tool) => supportsKind(tool, kind))
-                .map((tool) => (
-                  <option key={tool} value={tool}>
-                    {toolNames[tool]}
-                    {data.homes[tool] ? '' : '（待配置）'}
-                  </option>
-                ))}
-            </Select>
-            <button type="button" disabled={busy || !defaultPath} onClick={() => change(defaultPath)}>
-              <FolderOpen />
-              填入全局目录
-            </button>
-          </div>
-          {items && items.length > 0 && (
-            <>
-              <div className="row">
-                <strong>找到 {items.length} 项</strong>
-                <button
-                  type="button"
-                  className="link"
-                  disabled={busy}
-                  onClick={() =>
-                    setSelected(
-                      amount === available.length
-                        ? {}
-                        : Object.fromEntries(available.map((a) => [a.path, a.name])),
-                    )
-                  }
-                >
-                  {amount === available.length ? '取消全选' : '全选可导入项'}
-                </button>
-              </div>
-              <div className="candidate-list">
-                {items.map((item) => (
-                  <div className="candidate" key={item.path}>
-                    <label>
-                      <input
-                        type="checkbox"
-                        disabled={busy || !!item.error}
-                        checked={item.path in selected}
-                        onChange={() => {
-                          const next = { ...selected }
-                          if (item.path in next) delete next[item.path]
-                          else next[item.path] = item.name
-                          setSelected(next)
-                        }}
-                      />
-                      <span>
-                        {item.name}
-                        <small title={item.path}>{item.error || item.path}</small>
-                      </span>
-                    </label>
-                    {item.path in selected && (
-                      <input
-                        aria-label={item.name + ' 资源 ID'}
-                        required
-                        maxLength={64}
-                        disabled={busy}
-                        value={selected[item.path]}
-                        onChange={(e) => setSelected({ ...selected, [item.path]: e.target.value })}
-                      />
-                    )}
-                  </div>
-                ))}
-              </div>
-              <MetaFields {...{ category, setCategory, tags, setTags }} />
-              <GroupField value={group} set={setGroup} />
-            </>
-          )}
-          {items?.length === 0 && <Alert>没有找到 {kindNames[kind]}。请检查路径和所选类型。</Alert>}
-          <span className="form-hint">只扫描指定位置。导入后原件保持不变，在全局分配或项目管理中同步时可确认接管。</span>
-          <Alert>{error}</Alert>
-        </div>
-        <DialogButtons
-          close={close}
-          busy={busy}
-          disabled={items ? !amount : !folder.trim()}
-          action={progress || (items ? '导入所选 (' + amount + ')' : '扫描资源')}
-        />
-      </form>
-    </Modal>
-  )
-}
-
-type Dialog =
-  | { type: 'new'; kind: Kind; existing?: Detail; group?: string }
-  | { type: 'labels'; asset: Asset }
-  | { type: 'import' }
-  | { type: 'assign'; ids: string[]; group?: ResourceGroup }
-export function Library() {
-  const { data, refresh } = useHub()
-  const manager = useLibraryUpstream()
-  const [created, setCreated] = useState<string[]>([])
-  useEffect(() => {
-    // An AI may have updated this checkout while the user was in a terminal.
-    const onFocus = () => {
-      if (!manager.locked && !document.querySelector('dialog[open]')) void refresh()
-    }
-    window.addEventListener('focus', onFocus)
-    return () => window.removeEventListener('focus', onFocus)
-  }, [refresh, manager.locked])
-  const [filters, setFilters] = useState(readFilters)
-  const initial = filters.kind === 'subagent' ? 'subagent' : 'skill'
-  const [dialog, setDialog] = useState<Dialog>()
-  const close = () => setDialog(undefined)
-  const { assets } = data
-  const newResource = (kind: Kind, group?: string) => setDialog({ type: 'new', kind, group })
-  const onCreated = (ids: string[]) => {
-    const local = { ...defaults, origin: '本地' }
-    setFilters(local)
-    saveFilters(local)
-    setCreated(ids)
-  }
-  const importLocal = () => setDialog({ type: 'import' })
-  return (
-    <>
-      {!assets.length ? (
-        <div className="start">
-          <div className="page-heading">
-            <h1>资源库</h1>
-            <div className="buttons">
-              <button type="button" onClick={() => manager.add(initial)}>
-                从上游导入
-              </button>
-              <button type="button" className="primary" onClick={() => newResource(initial)}>
-                <Plus />
-                新建本地
-              </button>
-            </div>
-          </div>
-          <section className="welcome">
-            <div className="welcome-copy">
-              <h2>导入本机已有资源</h2>
-              <p>扫描现有的 Skill 文件夹或 Subagent TOML 文件，集中纳入当前工作区管理。</p>
-              <button type="button" className="primary" onClick={importLocal}>
-                <FolderInput />
-                导入资源
-              </button>
-            </div>
-            <img alt="" className="welcome-art" src="/library.svg" />
-          </section>
-          <h2 className="section-title">新建模板</h2>
-          <div className="starter-grid">
-            <button type="button" className="starter" onClick={() => newResource('skill')}>
-              <span className="starter-icon">
-                <CodeXml />
-              </span>
-              <ArrowUpRight className="arrow" />
-              <strong>Skill</strong>
-              <p>用 Markdown 定义可复用的工作流程，支持 Codex、Claude Code 等本机工具。</p>
-              <span className="filetype">
-                <FileText />
-                SKILL.md
-              </span>
-            </button>
-            <button type="button" className="starter agent" onClick={() => newResource('subagent')}>
-              <span className="starter-icon">
-                <Bot />
-              </span>
-              <ArrowUpRight className="arrow" />
-              <strong>Subagent</strong>
-              <p>为 Codex 定义专用子代理，配置职责、模型与执行指令。</p>
-              <span className="filetype">
-                <FilePlus2 />
-                TOML
-              </span>
-            </button>
-          </div>
-        </div>
-      ) : (
-        <CatalogView
-          manager={manager}
-          created={created}
-          current={filters}
-          setCurrent={setFilters}
-          create={(group) => newResource(initial, group)}
-          importLocal={importLocal}
-          edit={(a) => setDialog({ type: 'new', kind: a.kind, existing: a })}
-          editLabels={(asset) => setDialog({ type: 'labels', asset })}
-          assign={(ids, group) => setDialog({ type: 'assign', ids, group })}
-        />
-      )}
-      {dialog?.type === 'labels' && <LabelEditor asset={dialog.asset} close={close} />}
-      {dialog?.type === 'new' && (
-        <Editor
-          close={close}
-          initial={dialog.kind}
-          existing={dialog.existing}
-          initialGroup={dialog.group}
-          onCreated={onCreated}
-        />
-      )}
-      {dialog?.type === 'import' && <ImportDialog close={close} initial={initial} />}
-      {dialog?.type === 'assign' && (
-        <AssignPicker ids={dialog.ids} group={dialog.group} close={close} />
-      )}
-      {manager.dialogs}
-    </>
-  )
-}
