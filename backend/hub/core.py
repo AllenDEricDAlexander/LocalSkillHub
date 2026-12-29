@@ -57,6 +57,9 @@ class Hub:
         # Normalize a CLI path such as ../.local/catalog.sqlite without following
         # symlinks. The catalog writer will still check each parent.
         output = Path(os.path.abspath(output.expanduser()))
-        if output.suffix != ".sqlite" or output.resolve() == self.config.local / "state.sqlite":
+        if output.suffix != ".sqlite" or output.resolve() in {
+            self.config.local / "state.sqlite",
+            self.config.local / "usage.sqlite",
+        }:
             raise ValueError("快照路径必须为独立的 .sqlite 文件")
         catalog.export_snapshot(self.root, self.config.targets(shared_only=True), output, commit)

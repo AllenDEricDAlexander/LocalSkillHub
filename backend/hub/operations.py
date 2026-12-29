@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from . import catalog, git_sync, links, upstream, upstream_fetch
 from .core import Hub
 from .source_binding import Bind, Coordinate, Preview, Update, attach
+from .usage import UsageIndex
 
 Kind = Literal["skill", "subagent"]
 Slug = Annotated[str, Field(min_length=1, max_length=64)]
@@ -89,6 +90,10 @@ class TokenRef(Body):
     token: str
 
 
+class Usage(Body):
+    refresh: bool = Field(default=False, strict=True)
+
+
 def source_path(path: str) -> Path:
     source = Path(path.strip()).expanduser()
     if not source.is_absolute() or ".." in source.parts or source == Path(source.anchor):
@@ -110,10 +115,12 @@ class Operations:
         self.hub = Hub(root, home)
         self.root = self.hub.root
         self.cfg = self.hub.config
+        self.usage = UsageIndex(self.hub)
         # Dispatch through an explicit list. No paths, Python functions or shell
         # commands supplied by the WebView can become operation names.
         self.handlers = {
             "workspace": (Body, self.workspace),
+            "usage": (Usage, lambda item: self.usage.report(item.refresh)),
             "scan": (Source, self.scan),
             "import_asset": (ImportAsset, self.import_asset),
             "asset_detail": (AssetRef, self.asset_detail),
