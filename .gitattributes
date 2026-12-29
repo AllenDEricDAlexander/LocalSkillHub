@@ -1,4 +1,7 @@
 * text=auto eol=lf
-# Imported resources must retain their original bytes for upstream comparison.
-library/** -text !eol
+# Imported resources must retain their original bytes for upstream comparison
+# and are third-party example payloads excluded from repository language stats.
+library/** -text !eol linguist-vendored
+docs/** linguist-documentation
+skills/** linguist-documentation
 *.sqlite binary
