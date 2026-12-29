@@ -29,17 +29,22 @@ import {
   categories,
   defaults,
   matchesScope,
+  matchesUpstream,
   results,
+  saveFilters,
   scopeDetails,
   scopeNames,
   scopeOptions,
   sourceLabel,
   sourceLabels,
   tagOptions,
+  toggleVisible,
+  upstreamOptions,
   type Filters,
 } from './catalog'
 import { Empty, SearchBox, Select } from './ui'
 import { useHub } from './state'
+import { UpstreamFilter } from './UpstreamFilter'
 
 const topics: Record<string, LucideIcon> = {
   前端: CodeXml,
@@ -74,10 +79,12 @@ type Props = {
 export function CatalogView({ current, setCurrent, open, editLabels, assign }: Props) {
   const {
     data: { assets, targets },
+    checked,
+    setChecked,
   } = useHub()
   const [list, setList] = useState(() => localStorage.getItem('lsh-view') !== 'grid')
   const [toggle, setToggle] = useState(false)
-  const [checked, setChecked] = useState<Set<string>>(new Set())
+  const [review, setReview] = useState(false)
   const assigned = useMemo(() => assignments(assets, targets), [assets, targets])
   const typed = useMemo(
     () => assets.filter((a) => current.kind === 'all' || a.kind === current.kind),
@@ -90,19 +97,27 @@ export function CatalogView({ current, setCurrent, open, editLabels, assign }: P
     [typed, current.category],
   )
   const choices = useMemo(() => tagOptions(scoped), [scoped])
-  const visible = useMemo(
+  const filtered = useMemo(
     () => results(assets, current, assigned, targets),
     [assets, current, assigned, targets],
   )
-  const selected = visible.filter((a) => checked.has(a.id)).map((a) => a.id)
-  const { kind, category, query, tag, scope, origin } = current
-  const markers = [category, tag, origin, scope].filter(Boolean)
+  const selected = assets.filter((a) => checked.has(a.id))
+  const reviewing = review && !!selected.length
+  const visible = reviewing ? selected : filtered
+  const checkedHere = visible.filter((a) => checked.has(a.id)).length
+  const { kind, category, query, tag, scope, origin, upstream } = current
+  const repos = useMemo(
+    () => upstreamOptions(typed.filter((a) => !origin || sourceLabel(a) === origin)),
+    [typed, origin],
+  )
+  const repo = repos.find((item) => item.key === upstream)
+  const markers = [category, tag, origin, scope, upstream].filter(Boolean)
   const active = markers.length > 0 || query !== ''
   function update(change: Partial<Filters>) {
+    setReview(false)
     const value = { ...current, ...change }
     setCurrent(value)
-    sessionStorage.setItem('lsh-search', JSON.stringify(value))
-    setChecked(new Set())
+    saveFilters(value)
   }
   function chooseTopic(name: string) {
     update({ category: category === name ? '' : name, tag: '' })
@@ -114,15 +129,14 @@ export function CatalogView({ current, setCurrent, open, editLabels, assign }: P
       kind: next,
       category: items.some((a) => a.category === category) ? category : '',
       origin: items.some((a) => sourceLabel(a) === origin) ? origin : '',
+      upstream: items.some((a) => matchesUpstream(a, upstream)) ? upstream : '',
       tag: items.some((a) => a.tags.includes(tag)) ? tag : '',
       scope: items.some((a) => matchesScope(a, assigned.get(a.id) || [], scope, targets)) ? scope : '',
     })
   }
   function changeOne(id: string) {
-    const next = new Set(checked)
-    if (next.has(id)) next.delete(id)
-    else next.add(id)
-    setChecked(next)
+    setChecked(toggleVisible(checked, [id], !checked.has(id)))
+    if (selected.length === 1 && checked.has(id)) setReview(false)
   }
   function clear() {
     update({ ...defaults, kind })
@@ -131,16 +145,26 @@ export function CatalogView({ current, setCurrent, open, editLabels, assign }: P
     <input
       type="checkbox"
       aria-label="全选当前结果"
-      checked={!!visible.length && selected.length === visible.length}
+      disabled={!visible.length}
+      checked={!!visible.length && checkedHere === visible.length}
       ref={(box) => {
-        if (box) box.indeterminate = selected.length > 0 && selected.length < visible.length
+        if (box) box.indeterminate = checkedHere > 0 && checkedHere < visible.length
       }}
-      onChange={(e) => setChecked(e.target.checked ? new Set(visible.map((a) => a.id)) : new Set())}
+      onChange={(e) => {
+        setChecked(
+          toggleVisible(
+            checked,
+            visible.map((a) => a.id),
+            e.target.checked,
+          ),
+        )
+        setReview(false)
+      }}
     />
   )
   return (
     <>
-      <div className="catalog-controls">
+      <div className="catalog-controls" hidden={reviewing}>
         <div className="catalog-switch">
           <div className="type-tabs" aria-label="资源类型">
             {(['all', 'skill', 'subagent'] as const).map((v) => (
@@ -168,7 +192,14 @@ export function CatalogView({ current, setCurrent, open, editLabels, assign }: P
           </div>
         </div>
         <div className="catalog-query">
-          <SearchBox value={query} set={(q) => update({ query: q })} placeholder="搜索名称、用途、来源或作用域" />
+          <SearchBox
+            value={query}
+            set={(q) => update({ query: q })}
+            placeholder="搜索名称、用途、来源或作用域"
+          />
+          {(repos.length > 0 || upstream) && (
+            <UpstreamFilter value={upstream} options={repos} onChange={(v) => update({ upstream: v })} />
+          )}
           <button
             className={'filter-toggle' + (toggle || markers.length ? ' is-on' : '')}
             aria-pressed={toggle}
@@ -195,7 +226,19 @@ export function CatalogView({ current, setCurrent, open, editLabels, assign }: P
                 </option>
               ))}
             </Select>
-            <Select label="按来源筛选" value={origin} onChange={(v) => update({ origin: v })}>
+            <Select
+              label="按来源筛选"
+              value={origin}
+              onChange={(v) =>
+                update({
+                  origin: v,
+                  upstream:
+                    !v || typed.some((a) => matchesUpstream(a, upstream) && sourceLabel(a) === v)
+                      ? upstream
+                      : '',
+                })
+              }
+            >
               <option value="">全部来源</option>
               {sourceLabels.map((name) => (
                 <option key={name}>{name}</option>
@@ -227,7 +270,7 @@ export function CatalogView({ current, setCurrent, open, editLabels, assign }: P
           <div className="applied-filters">
             <Filter />
             <span>找到 {visible.length} 项</span>
-            {(['category', 'tag', 'origin', 'scope'] as const).map(
+            {(['upstream', 'category', 'tag', 'origin', 'scope'] as const).map(
               (field) =>
                 current[field] && (
                   <button
@@ -237,7 +280,9 @@ export function CatalogView({ current, setCurrent, open, editLabels, assign }: P
                   >
                     {field === 'scope'
                       ? scopes.find((option) => option.value === scope)?.label || scope
-                      : current[field]}{' '}
+                      : field === 'upstream'
+                        ? repo?.repo || '上游已移除'
+                        : current[field]}{' '}
                     <X />
                   </button>
                 ),
@@ -249,19 +294,37 @@ export function CatalogView({ current, setCurrent, open, editLabels, assign }: P
         )}
       </div>
 
-      {visible.length ? (
+      {(visible.length > 0 || selected.length > 0) && (
         <div className={'catalog-results ' + (list ? 'is-list' : 'is-grid')}>
           <div className="result-heading">
             <div className="all-results">
               {selectAll}
               {selected.length ? (
                 <>
-                  <strong>已选 {selected.length} 项</strong>
-                  <button className="link" onClick={() => assign(selected)}>
+                  <strong>
+                    已选 {selected.length} 项
+                    {!reviewing && checkedHere < selected.length && ' · 当前可见 ' + checkedHere}
+                  </strong>
+                  <button
+                    className="link"
+                    onClick={() => {
+                      setReview(!reviewing)
+                      window.scrollTo(0, 0)
+                    }}
+                  >
+                    {reviewing ? '返回筛选' : '查看已选'}
+                  </button>
+                  <button className="link" onClick={() => assign(selected.map((a) => a.id))}>
                     <Link2 />
                     批量分配
                   </button>
-                  <button className="link muted" onClick={() => setChecked(new Set())}>
+                  <button
+                    className="link muted"
+                    onClick={() => {
+                      setChecked(new Set())
+                      setReview(false)
+                    }}
+                  >
                     取消选择
                   </button>
                 </>
@@ -348,18 +411,18 @@ export function CatalogView({ current, setCurrent, open, editLabels, assign }: P
                       )}
                     </div>
                   </div>
-                  <div className="resource-source" title={[source, a.upstream?.repo].filter(Boolean).join(' · ')}>
+                  <div
+                    className="resource-source"
+                    title={[source, a.upstream?.repo].filter(Boolean).join(' · ')}
+                  >
                     <small className="resource-meta-label">来源</small>
                     <span>{source}</span>
+                    {reviewing && a.upstream && <small>{a.upstream.repo}</small>}
                   </div>
                   <div className="resource-scope" title={location} aria-label={location}>
                     <small className="resource-meta-label">作用域</small>
-                    {scopes.length > 0 && (
-                      <span className="scope-name">{scopes[0]}</span>
-                    )}
-                    {scopes.length > 1 && (
-                      <small className="scope-more">+{scopes.length - 1} 个作用域</small>
-                    )}
+                    {scopes.length > 0 && <span className="scope-name">{scopes[0]}</span>}
+                    {scopes.length > 1 && <small className="scope-more">+{scopes.length - 1} 个作用域</small>}
                     {!refs.length && <small className="not-assigned">未分配</small>}
                   </div>
                   <div className="row-actions">
@@ -386,7 +449,8 @@ export function CatalogView({ current, setCurrent, open, editLabels, assign }: P
             })}
           </div>
         </div>
-      ) : (
+      )}
+      {!visible.length && (
         <Empty icon={<SearchX />} title="没有匹配的资源" description="试试其他关键词，或清除当前筛选条件。">
           <button onClick={() => update(defaults)}>查看全部资源</button>
         </Empty>

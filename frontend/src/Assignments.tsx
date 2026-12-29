@@ -12,7 +12,16 @@ import {
   Trash2,
 } from 'lucide-react'
 import { hub, kindNames, toolNames, tools, type Assignment, type Project, type Tool } from './api'
-import { assignments, categories, scopeDetails, sourceLabel, textMatch } from './catalog'
+import {
+  assignments,
+  categories,
+  matchesUpstream,
+  scopeDetails,
+  sourceLabel,
+  textMatch,
+  upstreamOptions,
+} from './catalog'
+import { UpstreamFilter } from './UpstreamFilter'
 import { useHub } from './state'
 import { Alert, DialogButtons, Empty, Modal, PathField, ResourceIcon, SearchBox, Select, useTask } from './ui'
 
@@ -60,7 +69,7 @@ function Choice({
   )
 }
 export function AssignPicker({ ids, close }: { ids: string[]; close: () => void }) {
-  const { data, refresh, go } = useHub()
+  const { data, refresh, go, setChecked } = useHub()
   const { busy, run, error } = useTask()
   const [targets] = useState(data.targets)
   const [draft, setDraft] = useState<Record<string, Assignment>>(
@@ -100,6 +109,7 @@ export function AssignPicker({ ids, close }: { ids: string[]; close: () => void 
             } finally {
               await refresh()
             }
+            setChecked((previous) => new Set([...previous].filter((id) => !ids.includes(id))))
             close()
             go('plan')
           })
@@ -305,6 +315,8 @@ export function Assignments({ project, edit }: { project: Project; edit?: () => 
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('')
   const [area, setArea] = useState('')
+  const [upstream, setUpstream] = useState('')
+  const repos = upstreamOptions(data.assets)
   const { run, busy, error } = useTask()
   const value = pending?.value || project.assignments
   const global = project.id === 'global'
@@ -319,6 +331,7 @@ export function Assignments({ project, edit }: { project: Project; edit?: () => 
   const visible = data.assets.filter(
     (a) =>
       (!area || a.category === area) &&
+      matchesUpstream(a, upstream) &&
       textMatch(a, search, assigned.get(a.id)) &&
       (filter === 'active' ? tools.some((k) => value[k].includes(a.id)) : filter === '' || a.kind === filter),
   )
@@ -404,13 +417,23 @@ export function Assignments({ project, edit }: { project: Project; edit?: () => 
         <>
           <div className="toolbar">
             <SearchBox value={search} set={setSearch} />
+            {filter !== 'subagent' && (repos.length > 0 || upstream) && (
+              <UpstreamFilter value={upstream} options={repos} onChange={setUpstream} />
+            )}
             <Select value={area} onChange={setArea} label="按用途筛选">
               <option value="">全部用途</option>
               {categories(data.assets).map((c) => (
                 <option key={c}>{c}</option>
               ))}
             </Select>
-            <Select value={filter} onChange={setFilter} label="筛选资源">
+            <Select
+              value={filter}
+              onChange={(v) => {
+                if (v === 'subagent') setUpstream('')
+                setFilter(v)
+              }}
+              label="筛选资源"
+            >
               <option value="">全部资源</option>
               <option value="skill">Skill</option>
               <option value="subagent">Subagent</option>
@@ -444,7 +467,9 @@ export function Assignments({ project, edit }: { project: Project; edit?: () => 
                   <div>
                     <strong>{asset.name}</strong>
                     <small>
-                      {[kindNames[asset.kind], asset.category, sourceLabel(asset)].filter(Boolean).join(' · ')}
+                      {[kindNames[asset.kind], asset.category, sourceLabel(asset)]
+                        .filter(Boolean)
+                        .join(' · ')}
                     </small>
                     <small title={scopeDetails(asset, assigned.get(asset.id) || []).join('、')}>
                       作用域 · {scopeDetails(asset, assigned.get(asset.id) || []).join('、')}

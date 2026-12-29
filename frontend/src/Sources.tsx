@@ -11,7 +11,7 @@ import {
   ShieldCheck,
 } from 'lucide-react'
 import { hub, errorText, openSource, providerLabels, type Asset, type Provider, type Upstream } from './api'
-import { assignments, scopeDetails, sourceLabel, textMatch } from './catalog'
+import { assignments, defaults, repoKey, saveFilters, scopeDetails, sourceLabel, textMatch } from './catalog'
 import { Alert, DialogButtons, Empty, Modal, SearchBox, useTask } from './ui'
 import { useHub } from './state'
 
@@ -42,7 +42,6 @@ const platforms = providerLabels
 const shortVersion = (v: string) => (v.match(/^[a-f0-9]{40}$/i) ? v.slice(0, 9) : v)
 const identifier = (s: Coordinate) => [s.provider, s.repo, s.channel, s.ref].join(':')
 const groupTitle = (v: string) => (v === 'default' ? '默认组' : v === 'stellar' ? 'Stellar-Enclosure' : v)
-const repoKey = (s: Coordinate) => [s.provider, s.repo].join(':')
 const releaseKey = (s: Coordinate) => [repoKey(s), s.ref].join(':')
 function byRepo(groups: Group[]) {
   const all = new Map<string, Group[]>()
@@ -293,7 +292,10 @@ function SourceForm({
               <div>
                 <strong>{asset.name}</strong>
                 <small>{sourceLabel(asset)}</small>
-                <small>作用域 · {scopeDetails(asset, assignments([asset], data.targets).get(asset.id) || []).join('、')}</small>
+                <small>
+                  作用域 ·{' '}
+                  {scopeDetails(asset, assignments([asset], data.targets).get(asset.id) || []).join('、')}
+                </small>
               </div>
             </div>
           )}
@@ -382,6 +384,7 @@ function SourceForm({
 export function Sources() {
   const {
     data: { assets, targets },
+    go,
   } = useHub()
   const groups = useMemo(() => upstreamGroups(assets), [assets])
   const assigned = useMemo(() => assignments(assets, targets), [assets, targets])
@@ -536,7 +539,18 @@ export function Sources() {
                       <ExternalLink />
                     </button>
                     <small>
-                      {platforms[source.provider]} · {channels.length} 组 · {count} 个 Skill
+                      {platforms[source.provider]} · {channels.length} 组 ·{' '}
+                      <button
+                        className="link repo-shortcut"
+                        type="button"
+                        aria-label={'在资源库查看 ' + source.repo + ' 的 ' + count + ' 个 Skill'}
+                        onClick={() => {
+                          saveFilters({ ...defaults, kind: 'skill', upstream: key })
+                          go('library')
+                        }}
+                      >
+                        查看 {count} 个 Skill <ChevronRight />
+                      </button>
                     </small>
                   </div>
                 </div>

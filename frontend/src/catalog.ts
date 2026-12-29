@@ -1,4 +1,4 @@
-import { providerLabels, toolNames, tools, type Asset, type Project, type Kind } from './api'
+import { providerLabels, toolNames, tools, type Asset, type Project, type Kind, type Upstream } from './api'
 
 export type Filters = {
   kind: Kind | 'all'
@@ -6,9 +6,58 @@ export type Filters = {
   category: string
   tag: string
   origin: string
+  upstream: string
   scope: string
 }
-export const defaults: Filters = { kind: 'all', query: '', category: '', tag: '', origin: '', scope: '' }
+export const defaults: Filters = {
+  kind: 'all',
+  query: '',
+  category: '',
+  tag: '',
+  origin: '',
+  upstream: '',
+  scope: '',
+}
+export function saveFilters(value: Filters) {
+  sessionStorage.setItem('lsh-search', JSON.stringify(value))
+}
+
+type Source = Pick<Upstream, 'provider' | 'repo'>
+export type UpstreamOption = Source & { key: string; count: number }
+
+export function repoKey(source: Source) {
+  return source.provider + ':' + source.repo.toLowerCase()
+}
+
+export function upstreamOptions(assets: Asset[]): UpstreamOption[] {
+  // A repository may have several channels and multiple versions of the same
+  // installation name. Every library ID is independently selectable.
+  const repos = new Map<string, UpstreamOption>()
+  const seen = new Set<string>()
+  for (const asset of assets) {
+    if (asset.kind !== 'skill' || !asset.upstream || seen.has(asset.id)) continue
+    seen.add(asset.id)
+    const key = repoKey(asset.upstream)
+    const { provider, repo } = asset.upstream
+    const row = repos.get(key) ?? { key, provider, repo, count: 0 }
+    row.count += 1
+    repos.set(key, row)
+  }
+  return [...repos.values()].sort((a, b) => b.count - a.count || a.key.localeCompare(b.key))
+}
+
+export function matchesUpstream(asset: Asset, key: string) {
+  return !key || (!!asset.upstream && repoKey(asset.upstream) === key)
+}
+
+export function toggleVisible(checked: Set<string>, visibleIds: string[], check: boolean) {
+  const next = new Set(checked)
+  for (const id of visibleIds) {
+    if (check) next.add(id)
+    else next.delete(id)
+  }
+  return next
+}
 export const sourceLabels = [...Object.values(providerLabels), '本地']
 export const areas = [
   '前端',
@@ -41,7 +90,9 @@ export function sourceLabel(asset: Asset) {
 export function importedScope(asset: Asset) {
   // Older libraries recorded the import location in origin.
   if (asset.imported_scope !== undefined) return asset.imported_scope
-  return sourceLabels.includes(asset.origin) || asset.origin === asset.upstream?.repo ? '' : asset.origin || ''
+  return sourceLabels.includes(asset.origin) || asset.origin === asset.upstream?.repo
+    ? ''
+    : asset.origin || ''
 }
 
 function isGlobal(name: string) {
@@ -52,7 +103,9 @@ export function scopeNames(asset: Asset, refs: Project[]) {
   if (!refs.length) return [importedScope(asset)].filter(Boolean)
   return refs.flatMap((ref) =>
     ref.id === 'global'
-      ? tools.filter((tool) => ref.assignments[tool].includes(asset.id)).map((tool) => toolNames[tool] + ' 全局')
+      ? tools
+          .filter((tool) => ref.assignments[tool].includes(asset.id))
+          .map((tool) => toolNames[tool] + ' 全局')
       : [ref.name],
   )
 }
@@ -65,7 +118,7 @@ export function scopeDetails(asset: Asset, refs: Project[]) {
   return refs.flatMap((ref) =>
     tools
       .filter((tool) => ref.assignments[tool].includes(asset.id))
-      .map((tool) => ref.id === 'global' ? toolNames[tool] + ' 全局' : ref.name + ' · ' + toolNames[tool]),
+      .map((tool) => (ref.id === 'global' ? toolNames[tool] + ' 全局' : ref.name + ' · ' + toolNames[tool])),
   )
 }
 
@@ -83,19 +136,27 @@ export function scopeOptions(assets: Asset[], targets: Project[]) {
   const projects = targets.filter((target) => target.id !== 'global')
   const importedProjects = new Set(
     assets
-      .filter((asset) => !targets.some((target) => tools.some((tool) => target.assignments[tool].includes(asset.id))))
+      .filter(
+        (asset) =>
+          !targets.some((target) => tools.some((tool) => target.assignments[tool].includes(asset.id))),
+      )
       .map(importedScope)
-      .filter((name) =>
-        name && !isGlobal(name) && !projects.some((t) => sameProject(t.name, name) || sameProject(t.id, name)),
+      .filter(
+        (name) =>
+          name &&
+          !isGlobal(name) &&
+          !projects.some((t) => sameProject(t.name, name) || sameProject(t.id, name)),
       ),
   )
   return [
     ...generalScopes,
     ...projects.map((t) => ({ value: t.id, label: t.name })),
-    ...[...importedProjects].sort((a, b) => a.localeCompare(b)).map((name) => ({
-      value: '-import:' + name,
-      label: name,
-    })),
+    ...[...importedProjects]
+      .sort((a, b) => a.localeCompare(b))
+      .map((name) => ({
+        value: '-import:' + name,
+        label: name,
+      })),
   ]
 }
 
@@ -103,9 +164,7 @@ export function matchesScope(asset: Asset, refs: Project[], scope: string, targe
   if (!scope) return true
   if (scope === '-none') return refs.length === 0
   if (refs.length) {
-    return scope === '-projects'
-      ? refs.some((t) => t.id !== 'global')
-      : refs.some((t) => t.id === scope)
+    return scope === '-projects' ? refs.some((t) => t.id !== 'global') : refs.some((t) => t.id === scope)
   }
   const previous = importedScope(asset)
   if (!previous) return false
@@ -147,7 +206,12 @@ export function assignments(assets: Asset[], targets: Project[]) {
     for (const id of new Set(tools.flatMap((key) => t.assignments[key]))) assigned.get(id)?.push(t)
   return assigned
 }
-export function results(assets: Asset[], filters: Filters, assigned: Map<string, Project[]>, targets: Project[]) {
+export function results(
+  assets: Asset[],
+  filters: Filters,
+  assigned: Map<string, Project[]>,
+  targets: Project[],
+) {
   const { kind, category, query, tag, origin, scope } = filters
   return assets
     .filter((a) => {
@@ -155,6 +219,7 @@ export function results(assets: Asset[], filters: Filters, assigned: Map<string,
       if (category && category !== a.category) return false
       if (tag && !a.tags.includes(tag)) return false
       if (origin && sourceLabel(a) !== origin) return false
+      if (!matchesUpstream(a, filters.upstream)) return false
       const refs = assigned.get(a.id) ?? []
       if (!matchesScope(a, refs, scope, targets)) return false
       return textMatch(a, query, refs)

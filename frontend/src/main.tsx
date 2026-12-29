@@ -48,6 +48,8 @@ function route() {
 function App() {
   const [{ page, target }, setRoute] = useState(route)
   const [data, setData] = useState<Workspace>()
+  // Keep the selection when visiting another upstream, only in this window.
+  const [checked, setChecked] = useState<Set<string>>(new Set())
   const [git, setGit] = useState<GitInfo>()
   const [gitError, setGitError] = useState('')
   const [error, setError] = useState('')
@@ -87,6 +89,11 @@ function App() {
       const response = await hub<Workspace>('workspace')
       if (id === request.current) {
         setData(response)
+        setChecked((previous) => {
+          if (!previous.size) return previous
+          const available = new Set(response.assets.map((a) => a.id))
+          return new Set([...previous].filter((id) => available.has(id)))
+        })
         setError('')
         if (msg) notify(msg)
       }
@@ -282,7 +289,9 @@ function App() {
               </button>
             </Alert>
           )}
-          <HubContext.Provider value={{ data, git, gitError, go, target, refresh, notify }}>
+          <HubContext.Provider
+            value={{ data, git, gitError, go, target, refresh, notify, checked, setChecked }}
+          >
             {data.issues.length > 0 && (
               <details className="issues">
                 <summary>{data.issues.length} 项资源未通过校验</summary>

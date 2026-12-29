@@ -1,9 +1,11 @@
-import { createContext, useContext } from 'react'
+import { createContext, useContext, type Dispatch, type SetStateAction } from 'react'
 import type { GitInfo, Workspace } from './api'
 
 export type Page = 'library' | 'global' | 'projects' | 'plan' | 'sources' | 'git' | 'history' | 'settings'
 export interface AppState {
   data: Workspace
+  checked: Set<string>
+  setChecked: Dispatch<SetStateAction<Set<string>>>
   git?: GitInfo
   gitError: string
   go: (page: Page, target?: string) => void

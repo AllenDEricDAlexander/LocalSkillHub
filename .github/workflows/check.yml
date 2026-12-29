@@ -49,6 +49,9 @@ jobs:
         run: uv run --no-project --python 3.13 python run.py --build
         env:
           RUSTUP_TOOLCHAIN: stable
+      - name: Catalog filters
+        working-directory: frontend
+        run: npm test
       - name: Desktop IPC and workspace tests
         working-directory: frontend/src-tauri
         run: cargo +stable test --release --locked --features tauri/custom-protocol

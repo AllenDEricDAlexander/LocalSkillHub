@@ -175,7 +175,8 @@ main:has(.catalog) {
   color: var(--muted);
 }
 .catalog-results {
-  --columns: minmax(230px, 2.2fr) minmax(78px, 0.55fr) minmax(106px, 0.8fr) minmax(76px, 0.5fr) minmax(136px, 1fr) 100px;
+  --columns: minmax(230px, 2.2fr) minmax(78px, 0.55fr) minmax(106px, 0.8fr) minmax(76px, 0.5fr)
+    minmax(136px, 1fr) 100px;
 }
 .result-heading,
 .is-list .resource {
@@ -1050,5 +1051,159 @@ label.risk {
   .modal .actions button {
     font-size: 13px;
     padding-inline: 9px;
+  }
+}
+
+/* Upstream selection is shared by the library and assignment screens. */
+.repo-filter {
+  position: relative;
+  min-width: 0;
+  width: 206px;
+}
+.catalog-query .repo-filter {
+  width: clamp(150px, 19cqw, 235px);
+}
+.repo-trigger {
+  width: 100%;
+  min-height: 37px;
+  padding: 0 11px;
+  font-weight: 450;
+  font-size: 13px;
+  box-shadow: none;
+}
+.catalog-query .repo-trigger {
+  min-height: 39px;
+}
+.repo-trigger span {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.repo-trigger.has-repo,
+.repo-trigger[aria-expanded='true'] {
+  color: var(--blue);
+  border-color: var(--blue);
+}
+.repo-trigger svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.repo-menu {
+  position: absolute;
+  z-index: 8;
+  top: calc(100% + 6px);
+  left: 0;
+  width: min(390px, 89vw);
+  padding: 9px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  box-shadow:
+    0 12px 34px #10193120,
+    0 2px 5px #1019310d;
+}
+.repo-menu input {
+  width: 100%;
+  min-width: 0;
+  height: 35px;
+  font-size: 13px;
+}
+.repo-menu [role='listbox'] {
+  margin-top: 6px;
+  max-height: min(325px, 38vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.repo-option {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto 30px;
+  align-items: center;
+  min-height: 34px;
+  padding: 6px;
+  gap: 7px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--ink);
+  font-size: 13px;
+}
+.repo-option svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+.repo-option > span:nth-child(2) {
+  overflow-wrap: anywhere;
+}
+.repo-option small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.repo-option b {
+  text-align: center;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.repo-option.active,
+.repo-option:hover {
+  background: var(--hover);
+}
+.repo-option[aria-selected='true'] {
+  color: var(--blue);
+  background: var(--blueTint);
+}
+.repo-menu p {
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+.group-name .repo-shortcut {
+  min-height: 0;
+  vertical-align: baseline;
+  font-size: inherit;
+  gap: 1px;
+}
+.repo-shortcut svg {
+  width: 12px;
+  height: 12px;
+  align-self: center;
+}
+.resource-source small:not(.resource-meta-label) {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.result-heading .all-results {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+@container (max-width: 875px) {
+  .catalog-query .search {
+    min-width: 140px;
+  }
+}
+@container (max-width: 730px) {
+  .catalog-query .repo-menu {
+    left: auto;
+    right: 0;
+  }
+}
+@container (max-width: 500px) {
+  .catalog-query .repo-filter {
+    order: 1;
+    width: 100%;
+  }
+  .catalog-query .repo-menu {
+    width: 100%;
+  }
+  .catalog-query .facet-panel {
+    order: 2;
+  }
+}
+@media (max-width: 1140px) {
+  .toolbar .repo-menu {
+    left: auto;
+    right: 0;
   }
 }

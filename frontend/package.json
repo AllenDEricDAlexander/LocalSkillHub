@@ -6,6 +6,7 @@
   "scripts": {
     "tauri": "tauri",
     "check": "tsc --noEmit",
+    "test": "node --test tests/catalog.test.cjs",
     "build": "npm run check && vite build"
   },
   "engines": {

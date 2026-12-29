@@ -32,11 +32,14 @@ Windows 应启用开发者模式，或使用有创建符号链接权限的账户
 
 ## 整理与更新 Skill
 
-资源库可以按用途分类、标签、来源和作用域组合筛选。搜索框还支持中文用途、上游仓库名和原始相对路径。「编辑标签」只更新库内 `meta.toml`。
+资源库可以按用途分类、标签、来源、上游和作用域组合筛选。搜索框还支持中文用途、上游仓库名和原始相对路径。「编辑标签」只更新库内 `meta.toml`。
 
 - **来源**与「上游更新」共用同一份记录。已关联资源显示 GitHub 或 SkillHub，未关联的显示本地。
+- **上游**按平台和完整仓库名或包名精确匹配。打开「全部上游」搜索仓库，能看到所有组别中的 Skill 数量。也可从「上游更新」点击「查看 N 个 Skill」跳转到资源库。
 - **作用域**显示当前分配到的全局工具或项目。只导入过、尚未分配的资源会显示原来的作用域和未分配状态。具体链接状态以「链接计划」为准。
 - **标签**用于补充分类。保留能帮助筛选的技术或场景，把详细用法放在摘要里。
+
+在资源库勾选需要的 Skill 后可切换上游继续挑选。「全选当前结果」只操作当前列表，「查看已选」可以复核所有勾选项，再进行批量分配。全局分配、项目分配也支持按上游筛选。筛选和勾选不会直接创建链接。
 
 「上游更新」用于跟进作者发布的版本。「Git 同步」用于在自己的设备之间共享资源和配置。两者都由你发起。
 
@@ -88,6 +91,7 @@ python3 run.py --build     # 仅构建当前平台的安装包
 uv run --project backend --frozen pytest backend/tests
 uv run --project backend --frozen ruff check backend/hub backend/tests run.py
 python3 run.py --build
+npm --prefix frontend test
 cargo test --manifest-path frontend/src-tauri/Cargo.toml --release --locked --features tauri/custom-protocol
 ```
 
