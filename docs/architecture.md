@@ -38,7 +38,7 @@ flowchart TB
 | 资源库 | `catalog.py` | 解析 YAML 和 TOML、导入完整资源、编辑、移到回收目录、输出 SQLite 快照 |
 | 上游更新 | `source_binding.py`、`upstream.py`、`upstream_fetch.py` | 来源关联、远端版本查询、归档校验、分组预览、批量写入与备份 |
 | 调用统计 | `usage_events.py`、`usage.py` | 提取结构化事件、匹配库内版本、增量索引与按日汇总 |
-| 配置 | `config.py` | 校验项目 ID、工具清单、本机绝对路径和保留文件名 |
+| 配置 | `tool_profiles.py`、`config.py` | 校验项目 ID、工具清单、本机绝对路径和保留文件名 |
 | 链接 | `links.py` | 生成计划、版本校验、创建或移除链接、接管、失败恢复、回滚 |
 | 同步 | `git_sync.py` | 本地状态、手动 fetch、快进拉取、限定资源范围的 Git 发布 |
 
@@ -127,6 +127,7 @@ name = "门户"
 [assignments]
 codex = ["skill/ui-review"]
 claude = ["skill/ui-review"]
+gemini = ["skill/ui-review"]
 ```
 
 ```toml
@@ -137,7 +138,12 @@ portal = "/home/example/portal"
 [tools]
 codex = "/home/example/.codex"
 claude = "/home/example/.claude"
+
+[project_dirs]
+gemini = ".gemini/skills"
 ```
+
+[工具注册表](../backend/hub/tool_profiles.py)定义 15 个工具的名称、项目目录与全局目录。工具分配在 IPC 中按工具 ID 展开。旧清单仍可直接读取，保存时省略未使用的新增工具。旧版请求只更新提交的工具，不覆盖其他分配。项目目录覆盖项相对于项目根目录，包含最后一级 Skill 目录。全局目录追加 `skills/`，仅 Codex 子代理追加 `agents/`。
 
 同一项目可在另一台设备绑定到不同路径。Windows 也可在 TOML 内用单引号书写含反斜线的路径。通过界面配置时由本地引擎负责转义。
 
@@ -164,7 +170,9 @@ claude = "/home/example/.claude"
 
 ## 分发与撤销
 
-程序读取本机的实际目录和 `state.sqlite` 中的安装记录，按工具、作用域、资源 ID 和目标路径比较。路径解析规则见 [链接位置](../README.md#链接位置)。
+程序读取本机的实际目录和 `state.sqlite` 中的安装记录，按工具、作用域、资源 ID 和目标路径比较。路径解析规则见 [开发工具路径表](tool-paths.md)。
+
+链接计划按物理路径合并。多个工具使用同一目标和同一个资源 ID 时只生成一个可执行项，`tools` 列出共享工具。保留既有安装记录及回滚历史，最后一份分配解除时才计划删除。不同版本、大小写路径冲突或他人占用继续标记冲突。分配清单表达期望状态，实际可见范围由客户端扫描路径决定。
 
 | 计划 | 触发条件和动作 |
 | --- | --- |
@@ -189,7 +197,7 @@ claude = "/home/example/.claude"
 
 `.gitattributes` 对 `library/**` 禁用文本换行转换，保留原始文件字节。这样即使两台设备的 Git 换行设置不同，内容指纹仍然一致，预览时不会把换行差异误判为本地定制。
 
-共享快照由 `.github/workflows/catalog.yml` 生成。格式版本 3 记录来源提交、资源、用途摘要、分类、标签、来源平台、历史收集范围、上游坐标、项目和分配关系，使用相对资源路径，不包含本机安装记录。生成后关闭文件，以只读方式检查完整性和来源提交，再将只含该文件的 Git tree 快进发布至 `catalog`。本机分发无需下载快照或等待 CI。
+共享快照由 `.github/workflows/catalog.yml` 生成。格式版本 4 支持全部 15 个工具，记录来源提交、资源、用途摘要、分类、标签、来源平台、历史收集范围、上游坐标、项目和分配关系，使用相对资源路径，不包含本机安装记录。生成后关闭文件，以只读方式检查完整性和来源提交，再将只含该文件的 Git tree 快进发布至 `catalog`。本机分发无需下载快照或等待 CI。
 
 `.github/workflows/check.yml` 在 Ubuntu、macOS 和 Windows 上分别运行 Python 和 Rust 测试、内置引擎自检及桌面应用打包。操作系统校验关注跨平台命名、中文和空格路径、符号链接权限、目录与文件链接、接管和恢复。工具是否实际加载资源仍取决于客户端版本和项目设置。
 

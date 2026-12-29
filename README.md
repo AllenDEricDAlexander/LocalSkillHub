@@ -2,6 +2,8 @@
 
 LocalSkillHub 是一款 Tauri 2 桌面应用。它用 Git 仓库统一管理 Skill 和 Codex Subagent，用原生目录选择窗口绑定项目，用链接计划控制分发。日常使用只需打开应用，无需启动服务器或浏览器。
 
+支持 15 个开发工具，包括 Codex、Claude Code、Gemini CLI、Grok、OpenCode、OpenClaw、Hermes、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、agy、omp、Copilot CLI 和 WorkBuddy。查看[各工具的默认路径、环境变量及加载条件](docs/tool-paths.md)。
+
 ## 打开应用
 
 | 系统 | 安装和启动 |
@@ -20,9 +22,9 @@ Windows 应启用开发者模式，或使用有创建符号链接权限的账户
 
 ## 第一次使用
 
-1. 在「本机设置」确认 Codex 和 Claude Code 的配置根目录。默认读取 `CODEX_HOME` 和 `CLAUDE_CONFIG_DIR`，未设置时分别使用 `~/.codex` 和 `~/.claude`。
+1. 在「本机设置」选择已使用的开发工具，核对全局配置根目录、项目 Skill 相对目录和共享路径提示。修改仅保存在本机。
 2. 打开「资源库」，从模板新建，或选择本机文件夹并点击「扫描资源」。可导入一个含 `SKILL.md` 的目录、单个 Subagent TOML，也可选择上一级目录批量导入。原件保持不变。
-3. 在「全局分配」勾选目标工具，或先到「项目管理」创建项目并绑定已存在的根目录。资源库也可批量选择资源，直接在同一个窗口里给多个项目分配。
+3. 在「全局分配」选择工具并勾选资源。需要项目级分配时，先到「项目管理」创建项目并绑定根目录。切换工具时保留其他工具的草稿，可以统一保存。资源库也能跨上游勾选后批量分配。
 4. 选择「保存并预览」，检查「链接计划」中的目标位置、源路径和操作类型，勾选希望执行的项目，再确认应用。
 5. 在「操作记录」检查结果。可回滚的记录允许还原链接或取回接管前的原件。回滚仅影响本机，分配清单保持原样。
 
@@ -52,7 +54,7 @@ Windows 应启用开发者模式，或使用有创建符号链接权限的账户
 
 ## 查看 Skill 调用统计
 
-在侧栏打开「调用统计」，先显示上次结果，再检查变更过的日志。工具运行期间可以点「刷新统计」。选择近 7 天、近 30 天或全部时间，按工具、项目、上游和名称缩小范围。点击排行中的 Skill 可查看每日明细，勾选「显示无记录 Skill」可检查哪些资源还没有记录。
+分配管理支持 15 个工具。调用统计目前可解析 Codex 和 Claude Code 的本机会话日志。在侧栏打开「调用统计」，先显示上次结果，再检查变更过的日志。工具运行期间可以点「刷新统计」。选择近 7 天、近 30 天或全部时间，按工具、项目、上游和名称缩小范围。点击排行中的 Skill 可查看每日明细，勾选「显示无记录 Skill」可检查哪些资源还没有记录。
 
 - **明确调用**来自客户端的 Skill 选择、结构化命令或 Skill 工具调用。
 - **读取 SKILL.md** 是使用线索。只识别直接读取单个技能文件的记录。普通文字提及、资源库浏览、分配和链接操作均不会增加次数。
@@ -62,15 +64,19 @@ Windows 应启用开发者模式，或使用有创建符号链接权限的账户
 
 ## 链接位置
 
+[完整的 15 工具路径表](docs/tool-paths.md)列出了全局和项目默认位置。下表举例说明 Skill 与子代理的区别。
+
 | 资源 | 全局默认位置 | 项目根目录下 |
 | --- | --- | --- |
 | Codex Skill | `~/.codex/skills/<name>` | `.agents/skills/<name>` |
 | Claude Code Skill | `~/.claude/skills/<name>` | `.claude/skills/<name>` |
 | Codex Subagent | `~/.codex/agents/<name>.toml` | `.codex/agents/<name>.toml` |
 
-Skill 使用目录链接，Subagent 使用文件链接。Claude Code 的自定义 Agent 使用 Markdown，本版仅对其开放 Skill 分配。参见 [Claude Code Skills](https://code.claude.com/docs/en/skills) 与 [Claude Code Subagents](https://code.claude.com/docs/en/sub-agents)。
+Skill 使用目录链接。Subagent 使用文件链接，TOML 仅可分配给 Codex。参见 [Claude Code Skills](https://code.claude.com/docs/en/skills) 与 [Claude Code Subagents](https://code.claude.com/docs/en/sub-agents)。
 
-链接使用当前设备上的绝对路径，避免把链接提交到业务项目。程序不会改写项目的 Git 忽略规则。通过任一链接直接编辑资源会同步改变仓库原件和所有引用该原件的本机位置。
+多个工具共用一个目录时，同一资源只创建一条物理链接。取消一个工具的分配后，仍有其他分配的链接会保留。需要隔离时，在客户端支持的范围内配置独立目录。同名不同版本占用相同位置时，计划会标记冲突。
+
+项目管理以手动选定的开发 Skill 为边界。换机后绑定项目根目录，按「链接计划」恢复已分配的入口。应用不递归导入源代码中的插件、示例和 Agent 运行资源。链接使用当前设备上的绝对路径，避免把链接提交到业务项目。程序不会改写项目的 Git 忽略规则。通过任一链接直接编辑资源会同步改变仓库原件和所有引用该原件的本机位置。
 
 ## GitHub 与换机
 
