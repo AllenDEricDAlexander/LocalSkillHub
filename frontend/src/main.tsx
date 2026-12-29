@@ -216,14 +216,6 @@ function App() {
           >
             <RefreshCw className={busy ? 'spin' : ''} />
           </button>
-          <button
-            className="icon-btn"
-            aria-label={dark ? '切换浅色' : '切换深色'}
-            title={dark ? '切换浅色' : '切换深色'}
-            onClick={() => setDark(!dark)}
-          >
-            {dark ? <Sun /> : <Moon />}
-          </button>
           <a
             className="settings-link"
             href="#/settings"
@@ -233,6 +225,14 @@ function App() {
           >
             <SettingsIcon />
           </a>
+          <button
+            className="icon-btn"
+            aria-label={dark ? '切换浅色' : '切换深色'}
+            title={dark ? '切换浅色' : '切换深色'}
+            onClick={() => setDark(!dark)}
+          >
+            {dark ? <Sun /> : <Moon />}
+          </button>
         </div>
       </header>
       <div className="workspace">

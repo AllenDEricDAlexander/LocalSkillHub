@@ -3,14 +3,25 @@ import {
   providerLabels,
   toolNames,
   tools,
+  usageTools,
   type Asset,
+  type Kind,
   type Project,
   type Provider,
   type Tool,
   type UsageDailyRow,
   type UsageReport,
 } from './api'
-import { assignments, categories, matchesUpstream, repoKey, sourceLabel } from './catalog'
+import {
+  assignments,
+  categories,
+  matchesOrigin,
+  matchesScope,
+  matchesTool,
+  matchesUpstream,
+  repoKey,
+  sourceLabel,
+} from './catalog'
 
 type Counts = { calls: number; reads: number }
 export type Ranked = Counts & { asset: Asset; lastUsed: string; rows: UsageDailyRow[] }
@@ -18,6 +29,7 @@ export type Bucket = Counts & { date: string; hour?: string }
 export type UsagePeriod = 'today' | '24h' | '7' | '30' | ''
 const HOUR = 60 * 60 * 1000
 const two = (value: number) => String(value).padStart(2, '0')
+const trackedToolSet = new Set<string>(usageTools)
 
 function localDate(date: Date) {
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`
@@ -90,12 +102,18 @@ export function trendBuckets(rows: UsageDailyRow[], days: string[]): Bucket[] {
   return [...groups.values()]
 }
 
-type UsageFilters = {
+export type UsageFilters = {
   period: UsagePeriod
   tool: string
   target: string
   upstream: string
+  origin?: string
   category?: string
+  tag?: string
+  scope?: string
+  assignedTool?: Tool | ''
+  kind?: Kind | 'all'
+  targets?: Project[]
   query: string
   showUnused: boolean
   sort: 'calls' | 'reads' | 'recent'
@@ -104,18 +122,40 @@ type UsageFilters = {
 export function usageSummary(
   skills: Asset[],
   report: Pick<UsageReport, 'daily' | 'recent'> | undefined,
-  { period, tool, target, upstream, category = '', query, showUnused, sort }: UsageFilters,
+  {
+    period,
+    tool,
+    target,
+    upstream,
+    origin = '',
+    category = '',
+    tag = '',
+    scope = '',
+    assignedTool = '',
+    kind = 'all',
+    targets = [],
+    query,
+    showUnused,
+    sort,
+  }: UsageFilters,
   today = new Date(),
 ) {
   const search = query.normalize('NFKC').trim().toLowerCase()
+  const assignedMap = scope ? assignments(skills, targets) : undefined
   const matching = skills.filter(
     (asset) =>
+      (!kind || kind === 'all' || asset.kind === kind) &&
       (!category || (asset.category || '未分类') === category) &&
+      (!tag || asset.tags.includes(tag)) &&
+      matchesOrigin(asset, origin) &&
       matchesUpstream(asset, upstream) &&
-      `${asset.name} ${asset.slug} ${asset.category} ${asset.tags.join(' ')}`
-        .normalize('NFKC')
-        .toLowerCase()
-        .includes(search),
+      (!scope || matchesScope(asset, assignedMap?.get(asset.id) || [], scope, targets)) &&
+      (!assignedTool || matchesTool(asset, targets, assignedTool)) &&
+      (!search ||
+        `${asset.name} ${asset.slug} ${asset.category || '未分类'} ${sourceLabel(asset)} ${asset.upstream?.repo || ''} ${asset.tags.join(' ')}`
+          .normalize('NFKC')
+          .toLowerCase()
+          .includes(search)),
   )
   const ranking = new Map<string, Ranked>(
     matching.map((asset) => [asset.id, { asset, calls: 0, reads: 0, lastUsed: '', rows: [] }]),
@@ -126,16 +166,24 @@ export function usageSummary(
   const days = hourly ? [] : datesIn(period, today)
   // A daily total can contain observations on both sides of the 24h cutoff.
   const records = hourly ? report?.recent : report?.daily
-  const rows = (records ?? []).filter((row) => {
-    if (!ranking.has(row.asset_id) || (tool && row.tool !== tool) || (target && row.target_id !== target)) {
-      return false
-    }
-    if (hourly) {
-      const timestamp = Date.parse(row.last_used)
-      return timestamp >= start && timestamp <= end
-    }
-    return !period || (row.date >= days[0] && row.date <= days[days.length - 1])
-  })
+  const untrackedAssignedTool = !!assignedTool && !trackedToolSet.has(assignedTool)
+  const rows = untrackedAssignedTool
+    ? []
+    : (records ?? []).filter((row) => {
+        if (
+          !ranking.has(row.asset_id) ||
+          (tool && row.tool !== tool) ||
+          (assignedTool && row.tool !== assignedTool) ||
+          (target && row.target_id !== target)
+        ) {
+          return false
+        }
+        if (hourly) {
+          const timestamp = Date.parse(row.last_used)
+          return timestamp >= start && timestamp <= end
+        }
+        return !period || (row.date >= days[0] && row.date <= days[days.length - 1])
+      })
   for (const row of rows) {
     const entry = ranking.get(row.asset_id)!
     entry.calls += row.calls
@@ -212,6 +260,8 @@ export type TargetStat = {
   total: number
   skills: number
   subagents: number
+  calls: number
+  reads: number
   toolsUsed: Tool[]
   topCategories: { category: string; count: number }[]
 }
@@ -222,6 +272,8 @@ export type ToolStat = {
   globalCount: number
   projectCount: number
   uniqueTotal: number
+  calls: number
+  reads: number
 }
 
 export function libraryStats(
@@ -239,6 +291,8 @@ export function libraryStats(
   let projectAssigned = 0
   let uncategorized = 0
   let local = 0
+  let unassignedCalls = 0
+  let unassignedReads = 0
 
   const catMap = new Map<
     string,
@@ -280,6 +334,10 @@ export function libraryStats(
     const calls = usage?.calls || 0
     const reads = usage?.reads || 0
     const active = calls > 0 || reads > 0
+    if (!isAssigned) {
+      unassignedCalls += calls
+      unassignedReads += reads
+    }
 
     const catEntry = catMap.get(cat) ?? {
       total: 0,
@@ -417,12 +475,17 @@ export function libraryStats(
       )
       let targetSkills = 0
       let targetSubagents = 0
+      let targetCalls = 0
+      let targetReads = 0
       const targetCats = new Map<string, number>()
       for (const id of uniqueIds) {
         const asset = assetById.get(id)
         if (!asset) continue
         if (asset.kind === 'skill') targetSkills += 1
         else targetSubagents += 1
+        const usage = usageRanking?.get(id)
+        targetCalls += usage?.calls || 0
+        targetReads += usage?.reads || 0
         const cat = asset.category || '未分类'
         targetCats.set(cat, (targetCats.get(cat) || 0) + 1)
       }
@@ -438,6 +501,8 @@ export function libraryStats(
         total: uniqueIds.size,
         skills: targetSkills,
         subagents: targetSubagents,
+        calls: targetCalls,
+        reads: targetReads,
         toolsUsed,
         topCategories,
       }
@@ -462,12 +527,28 @@ export function libraryStats(
         }
       }
       const allIds = new Set([...globalIds, ...projectIds])
+      let toolCalls = 0
+      let toolReads = 0
+      if (trackedToolSet.has(tool) && usageRanking) {
+        for (const id of allIds) {
+          const entry = usageRanking.get(id)
+          if (!entry) continue
+          for (const row of entry.rows) {
+            if (row.tool === tool) {
+              toolCalls += row.calls
+              toolReads += row.reads
+            }
+          }
+        }
+      }
       return {
         tool,
         name: toolNames[tool],
         globalCount: globalIds.size,
         projectCount: projectIds.size,
         uniqueTotal: allIds.size,
+        calls: toolCalls,
+        reads: toolReads,
       }
     })
     .filter((item) => item.uniqueTotal > 0)
@@ -480,6 +561,8 @@ export function libraryStats(
       subagents,
       assigned,
       unassigned: total - assigned,
+      unassignedCalls,
+      unassignedReads,
       globalAssigned,
       projectAssigned,
       categoriesCount: orderedCats.filter((c) => c !== '未分类').length,

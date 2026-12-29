@@ -72,6 +72,7 @@ function parseCoordinate(
   }
   return { kind, provider, repo, channel: channel.trim() || 'default', ref: ref.trim() }
 }
+
 function Compare({
   preview,
   onClose,
@@ -128,7 +129,8 @@ function Compare({
           <div>
             <strong>{preview.repo}</strong>
             <small>
-              {platforms[preview.provider]} · {kindNames[preview.kind]} · {shortVersion(preview.revision)}
+              {platforms[preview.provider]} · {kindNames[preview.kind]} ·{' '}
+              <code>{shortVersion(preview.revision)}</code>
             </small>
           </div>
         </div>
@@ -178,10 +180,10 @@ function Compare({
                 <span>
                   {item.name}
                   <small>
-                    {item.path || '仓库根目录'} · {item.reason}
+                    <code>{item.path || '/'}</code> · {item.reason}
                   </small>
                   {item.added + item.changed + item.removed > 0 && (
-                    <small>
+                    <small className="tabular">
                       新增 {item.added} · 修改 {item.changed} · 移除 {item.removed} 个文件
                     </small>
                   )}
@@ -418,12 +420,13 @@ export function UpdateBadge({ check }: { check?: Check }) {
   if (!item && !error) return null
   const label = error ? '检查失败' : item?.sync_metadata ? '待对齐' : labels[item!.status]
   const blocked = error || item?.status === 'conflict' || item?.status === 'missing'
+  const diff = hasDifference(check)
   return (
     <span
-      className={'update-badge ' + (blocked ? 'blocked' : hasDifference(check) ? 'different' : 'same')}
+      className={'update-badge ' + (blocked ? 'blocked' : diff ? 'different' : 'same')}
       title={error || item?.reason}
     >
-      {blocked ? <AlertTriangle /> : !hasDifference(check) ? <CheckCircle2 /> : null}
+      {blocked ? <AlertTriangle /> : !diff ? <CheckCircle2 /> : null}
       {label}
     </span>
   )
@@ -536,6 +539,10 @@ export function LibraryBar({
   kind,
   changedOnly,
   toggleChanges,
+  query,
+  onQueryChange,
+  shortcut,
+  visibleCount,
   importLocal,
   create,
 }: {
@@ -546,6 +553,10 @@ export function LibraryBar({
   kind: Kind | 'all'
   changedOnly: boolean
   toggleChanges: () => void
+  query: string
+  onQueryChange: (q: string) => void
+  shortcut?: string
+  visibleCount: number
   importLocal: () => void
   create: () => void
 }) {
@@ -553,72 +564,91 @@ export function LibraryBar({
   const { sync, locked, checks, error } = manager
   const progress = sync.progress
   const tracked = scope.filter((a) => a.upstream)
+  const totalCount = data.assets.length
   const skillCount = data.assets.filter((a) => a.kind === 'skill').length
-  const subagentCount = data.assets.length - skillCount
+  const subagentCount = totalCount - skillCount
   const changes = tracked.filter((a) => hasDifference(checks.get(a.id))).length
   const limited = selected || filtered || changedOnly
   const checkTitle = sync.running && !progress?.apply ? '检查中…' : selected ? '检查所选' : '检查更新'
   const showCheck = progress && !progress.apply
-  const title = selected ? '拉取所选' : filtered || changedOnly ? '拉取筛选项' : '全部拉取'
+  const pullTitle = selected ? '拉取所选' : filtered || changedOnly ? '拉取筛选项' : '全部拉取'
+  const countTooltip = `${skillCount} Skill` + (subagentCount > 0 ? ` · ${subagentCount} Subagent` : '')
   return (
     <>
       <header className="library-bar">
         <div className="library-bar-title">
           <h1>资源库</h1>
-          <span className="library-bar-meta">
-            {skillCount} Skill{subagentCount > 0 ? ` · ${subagentCount} Subagent` : ''}
-          </span>
+          <code className="library-bar-meta" title={countTooltip}>
+            {filtered || changedOnly ? `${visibleCount} / ${totalCount}` : totalCount}
+          </code>
         </div>
+        <SearchBox
+          value={query}
+          set={onQueryChange}
+          placeholder="搜索名称、用途、标签、仓库或项目"
+          shortcut={shortcut}
+        />
         <div className="library-actions">
           <button
+            type="button"
             disabled={locked || !tracked.length}
             onClick={() => manager.check(tracked)}
             aria-label={checkTitle}
-            title={'检查 ' + tracked.length + ' 项已关联资源'}
+            title={'检查 ' + tracked.length + ' 项已关联上游资源'}
           >
             <RefreshCw className={sync.running && !progress?.apply ? 'spin' : ''} />
-            {checkTitle}
-            {!limited && !!tracked.length && <span>{tracked.length}</span>}
+            <span>{checkTitle}</span>
+            {!limited && !!tracked.length && <code>{tracked.length}</code>}
           </button>
           <button
-            aria-label={title}
+            type="button"
+            aria-label={pullTitle}
             disabled={locked || !tracked.length}
-            onClick={() => manager.pull(tracked, title)}
+            onClick={() => manager.pull(tracked, pullTitle)}
           >
             <ArrowDownToLine />
-            {title}
-            {limited && !!tracked.length && <span>{tracked.length}</span>}
+            <span>{pullTitle}</span>
+            {limited && !!tracked.length && <code>{tracked.length}</code>}
           </button>
-          <span className="action-divider" />
-          <button disabled={locked} onClick={() => manager.add(kind === 'subagent' ? 'subagent' : 'skill')}>
+          <span className="action-divider" aria-hidden="true" />
+          <button
+            type="button"
+            disabled={locked}
+            onClick={() => manager.add(kind === 'subagent' ? 'subagent' : 'skill')}
+          >
             <CloudDownload />
-            从上游导入
+            <span>从上游导入</span>
           </button>
-          <button aria-label="导入本地资源" onClick={importLocal}>
+          <button type="button" aria-label="导入本地资源" onClick={importLocal}>
             <FolderInput />
-            本地导入
+            <span>导入资源</span>
           </button>
-          <button className="primary" aria-label="新建资源" onClick={create}>
+          <button type="button" className="primary" aria-label="新建本地资源" onClick={create}>
             <Plus />
-            新建
+            <span>新建本地</span>
           </button>
         </div>
       </header>
       {error && (
-        <Alert>
-          {error}{' '}
-          <button className="link" onClick={() => manager.setError('')}>
-            关闭
-          </button>
-        </Alert>
+        <div className="library-alert-strip">
+          <Alert>
+            {error}{' '}
+            <button type="button" className="link" onClick={() => manager.setError('')}>
+              关闭
+            </button>
+          </Alert>
+        </div>
       )}
       {(showCheck || changes > 0 || changedOnly) && (
         <div className="sync-progress" role="status">
           {showCheck && (
             <>
-              <span>
+              <span className="tabular">
                 {progress.finished ? (progress.stopping ? '检查已停止' : '检查完成') : '正在比对上游文件'} ·{' '}
-                {progress.done} / {progress.total} 组
+                <code>
+                  {progress.done} / {progress.total}
+                </code>{' '}
+                组
               </span>
               {!progress.finished && <progress max={progress.total} value={progress.done} />}
               {!!progress.errors.length && (
@@ -633,22 +663,24 @@ export function LibraryBar({
           )}
           {(changes > 0 || changedOnly) && !sync.running && (
             <>
-              <span>{changes} 项有差异或需处理</span>
-              <button className="link" aria-pressed={changedOnly} onClick={toggleChanges}>
+              <span className="sync-diff-summary">
+                <code>{changes}</code> 项有差异或需处理
+              </span>
+              <button type="button" className="link" aria-pressed={changedOnly} onClick={toggleChanges}>
                 {changedOnly ? '显示全部资源' : '只看差异'}
               </button>
             </>
           )}
           {showCheck && !changes && !changedOnly && progress.finished && !!progress.same && (
-            <span>上次检查有 {progress.same} 项一致</span>
+            <span className="tabular">上次检查 {progress.same} 项内容一致</span>
           )}
           {showCheck &&
             (progress.finished ? (
-              <button className="link" onClick={sync.clear}>
+              <button type="button" className="link" onClick={sync.clear}>
                 收起
               </button>
             ) : (
-              <button className="link" disabled={progress.stopping} onClick={sync.cancel}>
+              <button type="button" className="link" disabled={progress.stopping} onClick={sync.cancel}>
                 {progress.stopping ? '等待当前请求结束' : '停止检查'}
               </button>
             ))}
@@ -698,7 +730,7 @@ function PullDialog({
                     checked={includeSkills}
                     onChange={(e) => setSkills(e.target.checked)}
                   />
-                  Skill · {skills}
+                  Skill · <code>{skills}</code>
                 </label>
                 <label>
                   <input
@@ -706,11 +738,11 @@ function PullDialog({
                     checked={includeAgents}
                     onChange={(e) => setAgents(e.target.checked)}
                   />
-                  Subagent · {agents}
+                  Subagent · <code>{agents}</code>
                 </label>
               </div>
             )}
-            <p>
+            <p className="tabular">
               将检查 {scopedRepos.length} 个来源的 {inScope}{' '}
               项已关联资源，自动拉取全部差异。本地维护项不受影响。
             </p>
@@ -729,7 +761,7 @@ function PullDialog({
               {scopedRepos.map((r) => (
                 <div key={r.key}>
                   <strong>{r.source.repo}</strong>
-                  <small>{r.count} 项</small>
+                  <code>{r.count} 项</code>
                 </div>
               ))}
             </div>
@@ -737,17 +769,17 @@ function PullDialog({
         ) : (
           <>
             <div className="pull-state" role="status">
-              <strong>
+              <strong className="tabular">
                 {progress.finished ? '已处理' : progress.stopping ? '正在完成已开始的请求' : '正在检查并拉取'}{' '}
                 {progress.done} / {progress.total} 组
               </strong>
               <progress max={progress.total} value={progress.done} />
-              <p>
+              <p className="tabular">
                 更新 {progress.applied} 项 · 对齐版本 {progress.synced} 项 · 已一致 {progress.same} 项 · 跳过{' '}
                 {progress.blocked} 项 · 失败 {progress.errors.length} 组
               </p>
               {progress.finished && progress.done < progress.total && (
-                <p>未开始的 {progress.total - progress.done} 组保持原样。</p>
+                <p className="tabular">未开始的 {progress.total - progress.done} 组保持原样。</p>
               )}
               {sync.active.length > 0 && (
                 <small>

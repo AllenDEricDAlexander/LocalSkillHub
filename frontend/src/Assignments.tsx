@@ -1,16 +1,14 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
   Focus,
   Folder,
-  FolderOpen,
   FolderPlus,
   Globe2,
   Link2,
@@ -59,7 +57,7 @@ import {
   type ResourceGroup,
 } from './catalog'
 import { UpstreamFilter } from './UpstreamFilter'
-import { ToolSelect } from './ToolSelect'
+import { ActiveToolStrip } from './ToolSelect'
 import {
   changedDraftTools,
   initialDraft,
@@ -105,7 +103,7 @@ function Choice({
   disabled = false,
   partial = false,
 }: {
-  label: string
+  label?: string
   accessibleLabel?: string
   checked: boolean
   onChange: (selected: boolean) => void
@@ -113,7 +111,7 @@ function Choice({
   partial?: boolean
 }) {
   return (
-    <label className={'tool-choice' + (disabled ? ' disabled' : '')}>
+    <label className={'tool-choice' + (disabled ? ' disabled' : '') + (!label ? ' icon-only' : '')}>
       <input
         type="checkbox"
         aria-label={accessibleLabel}
@@ -133,6 +131,13 @@ function scopedPlanRows(plan: LinkRow[], scopeMode: 'global' | 'projects' | stri
   if (scopeMode === 'global') return plan.filter((row) => row.target_id === 'global')
   if (scopeMode === 'projects') return plan.filter((row) => row.target_id !== 'global')
   return plan.filter((row) => row.target_id === scopeMode)
+}
+
+function linkDotTone(action: LinkRow['action']): 'green' | 'blue' | 'gold' | 'red' {
+  if (action === 'keep' || action === 'inherited') return 'green'
+  if (action === 'create' || action === 'relink') return 'blue'
+  if (action === 'adopt' || action === 'unbound') return 'gold'
+  return 'red'
 }
 
 export function LinkSyncModal({
@@ -239,8 +244,10 @@ export function LinkSyncModal({
           )}
           {adopting && (
             <div className="link-sync-notice gold">
-              <AlertTriangle size={16} />
-              <span>接管原件会先将目标位置的真实文件完整备份至 <code>.local/backups/</code>，再创建指向资源库的软链接。</span>
+              <AlertTriangle size={15} />
+              <span>
+                接管原件会先将目标路径现有文件备份至 <code>.local/backups/</code>，再创建指向资源库的软链接。
+              </span>
             </div>
           )}
           {removing && (
@@ -350,7 +357,10 @@ export function LinkSyncModal({
                         </small>
                       </div>
                       <div className="link-sync-status">
-                        <span className={'chip ' + r.action}>{actionLabels[r.action]}</span>
+                        <span className={'wb-status-badge ' + r.action}>
+                          <i className={'wb-dot ' + linkDotTone(r.action)} aria-hidden="true" />
+                          {actionLabels[r.action]}
+                        </span>
                         {r.reason && <small>{r.reason}</small>}
                       </div>
                       {(r.destination || r.source) && (
@@ -417,59 +427,6 @@ export function LinkSyncModal({
   )
 }
 
-function LinkStatusBanner({
-  rows,
-  busy,
-  onQuickSync,
-  onOpenDetail,
-}: {
-  rows: LinkRow[]
-  busy: boolean
-  onQuickSync: () => void
-  onOpenDetail: () => void
-}) {
-  const pending = rows.filter(actionable)
-  const conflicts = rows.filter((r) => r.action === 'conflict')
-  const adopts = pending.filter((r) => r.action === 'adopt')
-  if (!pending.length && !conflicts.length) return null
-
-  const parts: string[] = []
-  const creates = pending.filter((r) => r.action === 'create' || r.action === 'relink').length
-  const removes = pending.filter((r) => r.action === 'remove').length
-  if (creates) parts.push(`${creates} 项待创建`)
-  if (removes) parts.push(`${removes} 项待移除`)
-  if (adopts.length) parts.push(`${adopts.length} 项可接管原件`)
-  if (conflicts.length) parts.push(`${conflicts.length} 项路径冲突`)
-
-  return (
-    <div className={'link-status-banner' + (conflicts.length ? ' has-conflict' : '')} role="status">
-      <div className="link-status-banner-text">
-        {conflicts.length ? <AlertTriangle size={16} /> : <Link2 size={16} />}
-        <span>
-          <strong>本机链接待处理：</strong>
-          {parts.join(' · ')}
-        </span>
-      </div>
-      <div className="link-status-banner-actions">
-        <button type="button" className="link" disabled={busy} onClick={onOpenDetail}>
-          查看路径与详情
-        </button>
-        {pending.length > 0 && (
-          <button
-            type="button"
-            className="primary compact"
-            disabled={busy}
-            onClick={adopts.length > 0 ? onOpenDetail : onQuickSync}
-          >
-            {busy ? <LoaderCircle className="spin" /> : <Link2 />}
-            {adopts.length > 0 ? `确认接管并同步 (${pending.length})` : `立即同步 (${pending.length})`}
-          </button>
-        )}
-      </div>
-    </div>
-  )
-}
-
 export function AssignPicker({
   ids,
   group,
@@ -525,6 +482,10 @@ export function AssignPicker({
   const changed = targets.filter((t) => !sameDraft(t, draft[t.id]))
   const compatible = (tool: Tool) => (tool === 'codex' ? ids : ids.filter((id) => id.startsWith('skill/')))
   const allowed = compatible(activeTool)
+  const availableTools = useMemo(
+    () => tools.filter((tool) => compatible(tool).length > 0),
+    [ids],
+  )
   const installName = (a: Asset) => a.kind + '/' + a.name.toLowerCase()
   const compatibleAssets = selectedAssets.filter((a) => allowed.includes(a.id))
   const names = new Set(compatibleAssets.map(installName))
@@ -533,8 +494,10 @@ export function AssignPicker({
   const existing = targets.map((t) =>
     others.filter((a) => assignedIds(resolvedByTarget[t.id], activeTool).includes(a.id)),
   )
-  const changedToolCount = new Set(changed.flatMap((target) => changedDraftTools(target, draft[target.id])))
-    .size
+  const changedToolsSet = useMemo(
+    () => new Set(changed.flatMap((target) => changedDraftTools(target, draft[target.id]))),
+    [changed, draft],
+  )
 
   if (pendingSync) {
     const actionableRows = pendingSync.rows.filter(actionable)
@@ -675,11 +638,13 @@ export function AssignPicker({
             </details>
           )}
           <div className="tool-switch">
-            <ToolSelect
+            <ActiveToolStrip
               value={activeTool}
               change={setActiveTool}
+              available={availableTools}
               disabled={busy}
-              count={(tool) =>
+              dirtyTools={changedToolsSet}
+              countOf={(tool) =>
                 targets.reduce(
                   (sum, target) =>
                     sum +
@@ -689,11 +654,10 @@ export function AssignPicker({
                   0,
                 )
               }
-              available={tools.filter((tool) => compatible(tool).length > 0)}
             />
             {changed.length > 0 && (
               <small role="status">
-                待保存 · {changed.length} 个作用域 / {changedToolCount} 个工具
+                待保存 · {changed.length} 个作用域 / {changedToolsSet.size} 个工具
               </small>
             )}
           </div>
@@ -745,11 +709,8 @@ export function AssignPicker({
                         className={'auto-include-btn' + (subscribed ? ' active' : '')}
                         aria-pressed={subscribed}
                         disabled={!allowed.length || busy}
-                        title={
-                          subscribed
-                            ? '已开启整组自动纳入：本组后续新增资源将自动加入该位置'
-                            : '开启整组自动纳入：绑定整个分组，后续新增成员自动加入并建链'
-                        }
+                        aria-label={'自动纳入分组（新增成员自动同步） · ' + t.name}
+                        title="自动纳入分组（新增成员自动同步）"
                         onClick={() =>
                           setDraft((previous) => ({
                             ...previous,
@@ -815,31 +776,35 @@ export function AssignPicker({
             })}
           </div>
           {ids.some((id) => id.startsWith('subagent/')) && (
-            <small>Subagent TOML 仅支持 Codex，其他工具只分配所选的 Skill。</small>
+            <small>Subagent TOML 仅支持 Codex，其他工具仅分配所选 Skill。</small>
           )}
-          <div className="form-hint">
-            切换工具会保留勾选。保存时自动为已绑定位置同步本机链接（接管原件前会先请求确认）。
-            {targets.some((t) => t.id !== 'global' && !t.path) && (
-              <div>待绑定的项目可先保存分配，绑定本机目录后即可一键同步链接。</div>
-            )}
-          </div>
           <Alert>{error}</Alert>
         </div>
-        <DialogButtons busy={busy} close={close} action="保存并同步链接" disabled={!changed.length} />
+        <DialogButtons busy={busy} close={close} action="保存并同步" disabled={!changed.length} />
       </form>
     </Modal>
   )
 }
 
-function ProjectForm({ existing, close }: { existing?: Project; close: () => void }) {
-  const { refresh, go, data } = useHub()
+function ProjectForm({
+  existing,
+  initialConfirm = false,
+  navigateOnSave = true,
+  close,
+}: {
+  existing?: Project
+  initialConfirm?: boolean
+  navigateOnSave?: boolean
+  close: () => void
+}) {
+  const { refresh, go, data, target } = useHub()
   const [id, setId] = useState(existing?.id || '')
   const [name, setName] = useState(existing?.name || '')
   const [path, setPath] = useState(existing?.path || '')
-  const [confirm, setConfirm] = useState(false)
+  const [confirm, setConfirm] = useState(initialConfirm)
   const { run, busy, error } = useTask()
   return (
-    <Modal title={confirm ? '移除项目' : existing ? '编辑项目' : '添加项目'} close={close} locked={busy}>
+    <Modal title={confirm ? '移除项目' : existing ? '编辑项目' : '新建项目'} close={close} locked={busy}>
       <form
         onSubmit={(e) => {
           e.preventDefault()
@@ -848,7 +813,7 @@ function ProjectForm({ existing, close }: { existing?: Project; close: () => voi
               await hub('project_remove', { key: id })
               await refresh('已移除项目配置')
               close()
-              go('projects')
+              if (target === id) go('projects')
             } else {
               await hub(existing ? 'project_edit' : 'project_create', {
                 id,
@@ -857,14 +822,16 @@ function ProjectForm({ existing, close }: { existing?: Project; close: () => voi
               })
               await refresh('项目配置已保存')
               close()
-              go('projects', id)
+              if (!existing || navigateOnSave) go('projects', id)
             }
           })
         }}
       >
         <div className="modal-body">
           {confirm ? (
-            <p>移除「{existing?.name}」的共享配置和本机绑定，项目文件会保留。已有链接需先取消分配并同步移除。</p>
+            <p>
+              移除「{existing?.name}」的分配配置与本机目录绑定（原项目目录内文件不受影响）。若仍有受管软链接，请先取消分配并同步清理。
+            </p>
           ) : (
             <>
               <div className="fields">
@@ -892,14 +859,14 @@ function ProjectForm({ existing, close }: { existing?: Project; close: () => voi
                 </label>
               </div>
               <PathField
-                label="本机项目路径"
+                label="本机项目目录"
                 value={path}
                 onChange={setPath}
                 disabled={busy}
                 placeholder={
                   data.platform === 'Windows' ? 'C:\\Projects\\my-project' : '~/Projects/my-project'
                 }
-                hint="路径只保存在本机。留空时可以编辑分配清单，绑定已有目录后即可一键同步软链接。"
+                hint="路径仅保存在本机。绑定目录后，保存分配即可自动创建或清理工具软链接。"
               />
               {existing && (
                 <button className="danger-text link" type="button" onClick={() => setConfirm(true)}>
@@ -915,7 +882,7 @@ function ProjectForm({ existing, close }: { existing?: Project; close: () => voi
           close={close}
           busy={busy}
           danger={confirm}
-          action={confirm ? '确认移除' : existing ? '保存修改' : '添加项目'}
+          action={confirm ? '确认移除' : existing ? '保存修改' : '新建项目'}
         />
       </form>
     </Modal>
@@ -927,28 +894,59 @@ export function Projects() {
   const { busy, error, run } = useTask()
   const projects = data.targets.slice(1)
   const active = projects.find((t) => t.id === target)
-  const [open, setOpen] = useState<'create' | 'edit'>()
-  const [linkModal, setLinkModal] = useState<{ open: boolean; result?: ActionResult }>({ open: false })
+  const [dialog, setDialog] = useState<{
+    mode: 'create' | 'edit' | 'delete'
+    project?: Project
+    stayInList?: boolean
+  }>()
+  const [linkModal, setLinkModal] = useState<{
+    open: boolean
+    scope: string
+    title: string
+    result?: ActionResult
+  }>({ open: false, scope: 'projects', title: '项目链接状态与同步' })
   const [projectQuery, setProjectQuery] = useState('')
-  const bound = projects.filter((project) => project.path).length
+
   const projectPlanRows = useMemo(() => scopedPlanRows(data.plan, 'projects'), [data.plan])
-  const pendingAll = projectPlanRows.filter(actionable)
+  const pendingAll = useMemo(() => projectPlanRows.filter(actionable), [projectPlanRows])
+  const conflictAll = useMemo(
+    () => projectPlanRows.filter((r) => r.action === 'conflict'),
+    [projectPlanRows],
+  )
+  const keptAll = useMemo(
+    () => projectPlanRows.filter((r) => r.action === 'keep' || r.action === 'inherited').length,
+    [projectPlanRows],
+  )
+  const totalAssignedAcrossProjects = useMemo(
+    () =>
+      projects.reduce(
+        (sum, p) => sum + new Set(tools.flatMap((t) => assignedIds(p.assignments, t))).size,
+        0,
+      ),
+    [projects],
+  )
   const assetById = useMemo(() => new Map(data.assets.map((a) => [a.id, a])), [data.assets])
 
   const filteredProjects = useMemo(() => {
     const q = projectQuery.trim().toLowerCase()
     if (!q) return projects
     return projects.filter((p) => {
-      const ids = [...new Set(Object.values(p.assignments).flat())]
+      const ids = [...new Set(tools.flatMap((t) => assignedIds(p.assignments, t)))]
       const skillNames = ids.map((id) => assetById.get(id)?.name || id).join(' ')
-      return `${p.name} ${p.id} ${p.path || ''} ${skillNames}`.toLowerCase().includes(q)
+      const activeToolLabel = tools
+        .filter((t) => assignedIds(p.assignments, t).length > 0)
+        .map((t) => toolNames[t])
+        .join(' ')
+      return `${p.name} ${p.id} ${p.path || ''} ${skillNames} ${activeToolLabel}`
+        .toLowerCase()
+        .includes(q)
     })
   }, [projects, projectQuery, assetById])
 
   function quickSyncAllProjects() {
     if (!pendingAll.length) return
     if (pendingAll.some((r) => r.action === 'adopt')) {
-      setLinkModal({ open: true })
+      setLinkModal({ open: true, scope: 'projects', title: '项目链接状态与同步' })
       return
     }
     void run(async () => {
@@ -958,60 +956,12 @@ export function Projects() {
       })
       if (res.errors.length) {
         await refresh()
-        setLinkModal({ open: true, result: res })
+        setLinkModal({ open: true, scope: 'projects', title: '项目链接状态与同步', result: res })
         return
       }
       await refresh(`已同步 ${res.applied} 项项目链接`)
     })
   }
-
-  const projectRail = (locked = false) => (
-    <aside className="assignment-sidebar assignment-project-sidebar">
-      <div className="assignment-sidebar-heading">
-        <h2>项目</h2>
-        <span>{projects.length} 个</span>
-      </div>
-      <nav className="assignment-nav" aria-label="项目列表">
-        <button
-          type="button"
-          className="assignment-nav-item"
-          aria-current={!active ? 'page' : undefined}
-          disabled={locked}
-          onClick={() => go('projects')}
-        >
-          <FolderOpen />
-          <span>全部项目</span>
-          <small>{projects.length}</small>
-        </button>
-        {projects.map((project) => {
-          const rows = data.plan.filter((r) => r.target_id === project.id)
-          const hasPending = rows.some(actionable)
-          const hasConflict = rows.some((r) => r.action === 'conflict')
-          return (
-            <button
-              type="button"
-              className="assignment-nav-item"
-              key={project.id}
-              title={project.name}
-              aria-current={active?.id === project.id ? 'page' : undefined}
-              disabled={locked && active?.id !== project.id}
-              onClick={() => go('projects', project.id)}
-            >
-              <Folder />
-              <span>{project.name}</span>
-              {(hasPending || hasConflict) && (
-                <i
-                  className={'project-rail-dot' + (hasConflict ? ' conflict' : '')}
-                  title={hasConflict ? '存在链接冲突' : '有待同步链接'}
-                />
-              )}
-              <small>{new Set(Object.values(project.assignments).flat()).size}</small>
-            </button>
-          )
-        })}
-      </nav>
-    </aside>
-  )
 
   return (
     <>
@@ -1019,179 +969,345 @@ export function Projects() {
         <Assignments
           key={active.id}
           project={active}
-          edit={() => setOpen('edit')}
-          projectRail={projectRail}
+          edit={() => setDialog({ mode: 'edit', project: active })}
         />
       ) : (
-        <div className="assignment-workspace assignment-project-workspace">
-          {projectRail()}
-          <section className="assignment-main">
-            <header className="assignment-main-header assignment-project-overview-header">
-              <div className="assignment-heading">
-                <h1>项目管理</h1>
-                <div className="assignment-actions">
-                  <button type="button" onClick={() => setLinkModal({ open: true })} disabled={busy}>
-                    <Link2 />
-                    链接状态
-                    {pendingAll.length > 0 && <span className="btn-count">{pendingAll.length}</span>}
-                  </button>
-                  <button className="primary" onClick={() => setOpen('create')}>
-                    <Plus />
-                    添加项目
-                  </button>
-                </div>
+        <section className="wb-assignment-shell wb-projects-overview">
+          <header className="wb-topbar">
+            <div className="wb-topbar-main">
+              <h1>项目管理</h1>
+              <div className="wb-inline-metrics" aria-label="项目概览统计">
+                <span>
+                  <strong>{projects.length}</strong> 个项目
+                </span>
+                <i className="wb-sep" aria-hidden="true">
+                  ·
+                </i>
+                <span>
+                  已分配 <strong>{totalAssignedAcrossProjects}</strong> 项
+                </span>
+                <i className="wb-sep" aria-hidden="true">
+                  ·
+                </i>
+                <span className={pendingAll.length > 0 ? 'is-accent' : undefined}>
+                  待同步 <strong>{pendingAll.length}</strong> 项
+                </span>
+                {conflictAll.length > 0 && (
+                  <>
+                    <i className="wb-sep" aria-hidden="true">
+                      ·
+                    </i>
+                    <span className="is-danger">
+                      冲突 <strong>{conflictAll.length}</strong> 项
+                    </span>
+                  </>
+                )}
               </div>
-              {!!projects.length && (
-                <div className="assignment-project-overview-bar">
-                  <div className="assignment-project-summary">
-                    <span>
-                      <strong>{projects.length}</strong> 个项目
-                    </span>
-                    <span>
-                      <strong>{bound}</strong> 已绑定目录
-                    </span>
-                    <span>
-                      <strong>{projectPlanRows.filter((r) => r.action === 'keep').length}</strong> 项已链接
-                    </span>
-                    {pendingAll.length > 0 && (
-                      <span className="summary-highlight">
-                        <strong>{pendingAll.length}</strong> 项待同步
-                      </span>
-                    )}
-                  </div>
-                  {projects.length > 2 && (
-                    <SearchBox
-                      value={projectQuery}
-                      set={setProjectQuery}
-                      placeholder="搜索项目名、路径或使用的 Skill"
-                    />
-                  )}
-                </div>
+            </div>
+            <div className="wb-topbar-actions">
+              {projects.length > 0 && (
+                <SearchBox
+                  value={projectQuery}
+                  set={setProjectQuery}
+                  placeholder="搜索项目、路径或资源…"
+                />
               )}
-              <LinkStatusBanner
-                rows={projectPlanRows}
-                busy={busy}
-                onQuickSync={quickSyncAllProjects}
-                onOpenDetail={() => setLinkModal({ open: true })}
-              />
+              <button
+                type="button"
+                className={
+                  'compact wb-link-btn' +
+                  (conflictAll.length > 0
+                    ? ' is-conflict'
+                    : pendingAll.length > 0
+                      ? ' is-pending'
+                      : '')
+                }
+                disabled={busy}
+                onClick={() =>
+                  setLinkModal({ open: true, scope: 'projects', title: '项目链接状态与同步' })
+                }
+              >
+                <i
+                  className={
+                    'wb-dot ' +
+                    (conflictAll.length > 0
+                      ? 'red'
+                      : pendingAll.length > 0
+                        ? 'blue'
+                        : keptAll > 0
+                          ? 'green'
+                          : 'muted')
+                  }
+                  aria-hidden="true"
+                />
+                链接状态
+                {conflictAll.length > 0 ? (
+                  <span className="wb-badge-num danger">{conflictAll.length}</span>
+                ) : pendingAll.length > 0 ? (
+                  <span className="wb-badge-num">{pendingAll.length}</span>
+                ) : (
+                  keptAll > 0 && <span className="wb-badge-num quiet">{keptAll}</span>
+                )}
+              </button>
+              {pendingAll.length > 0 && (
+                <button
+                  type="button"
+                  className="compact wb-sync-btn"
+                  disabled={busy}
+                  onClick={quickSyncAllProjects}
+                >
+                  {busy ? <LoaderCircle className="spin" /> : <RefreshCw />}
+                  一键同步 ({pendingAll.length})
+                </button>
+              )}
+              <button
+                type="button"
+                className="primary compact"
+                onClick={() => setDialog({ mode: 'create' })}
+              >
+                <Plus />
+                新建项目
+              </button>
+            </div>
+          </header>
+
+          {error && (
+            <div className="wb-inline-alerts">
               <Alert>{error}</Alert>
-            </header>
-            <div className="assignment-list-scroll">
-              {projects.length ? (
-                filteredProjects.length ? (
-                  <div className="assignment-project-list">
-                    <div className="assignment-project-columns">
-                      <span>项目</span>
-                      <span>本机路径</span>
-                      <span>已用工具与分类构成</span>
-                      <span>链接状态</span>
-                      <span>资源数</span>
-                      <span aria-hidden="true" />
-                    </div>
-                    {filteredProjects.map((t) => {
-                      const uniqueIds = [...new Set(Object.values(t.assignments).flat())]
-                      const catCounts = new Map<string, number>()
-                      for (const id of uniqueIds) {
-                        const cat = assetById.get(id)?.category || '未分类'
-                        catCounts.set(cat, (catCounts.get(cat) || 0) + 1)
-                      }
-                      const topCats = [...catCounts.entries()]
-                        .sort((a, b) => b[1] - a[1])
-                        .slice(0, 3)
-                        .map(([c, n]) => `${c} ${n}`)
-                        .join(' · ')
-                      const pRows = data.plan.filter((r) => r.target_id === t.id)
-                      const pPending = pRows.filter(actionable).length
-                      const pConflict = pRows.filter((r) => r.action === 'conflict').length
-                      const pKeep = pRows.filter((r) => r.action === 'keep' || r.action === 'inherited').length
-                      const usedTools = tools
-                        .filter((key) => assignedIds(t.assignments, key).length)
-                        .map((key) => toolNames[key])
-                        .join('、')
-                      const subGroupCount = new Set(
-                        tools.flatMap((key) => assignedIds(t.group_assignments || {}, key)),
-                      ).size
-                      return (
-                        <a className="assignment-project-row" href={'#/projects/' + t.id} key={t.id}>
-                          <span className="assignment-project-name">
-                            <Folder />
-                            <span>
-                              <strong>{t.name}</strong>
-                              {t.name !== t.id && <small>{t.id}</small>}
-                            </span>
-                          </span>
+            </div>
+          )}
+
+          <div className="wb-scroll">
+            {projects.length ? (
+              filteredProjects.length ? (
+                <div className="wb-proj-table" role="table" aria-label="项目列表">
+                  <div className="wb-proj-head" role="row">
+                    <span role="columnheader">项目名称</span>
+                    <span role="columnheader">本机目录</span>
+                    <span role="columnheader">启用工具与自动纳入</span>
+                    <span role="columnheader" className="num">
+                      已分配
+                    </span>
+                    <span role="columnheader">链接状态</span>
+                    <span role="columnheader" className="act">
+                      操作
+                    </span>
+                  </div>
+                  {filteredProjects.map((t) => {
+                    const uniqueIds = [
+                      ...new Set(tools.flatMap((key) => assignedIds(t.assignments, key))),
+                    ]
+                    const pRows = data.plan.filter((r) => r.target_id === t.id)
+                    const pPending = pRows.filter(actionable).length
+                    const pConflict = pRows.filter((r) => r.action === 'conflict').length
+                    const pKeep = pRows.filter(
+                      (r) => r.action === 'keep' || r.action === 'inherited',
+                    ).length
+                    const activeToolEntries = tools
+                      .map((key) => ({
+                        tool: key,
+                        name: toolNames[key],
+                        count: assignedIds(t.assignments, key).length,
+                      }))
+                      .filter((item) => item.count > 0)
+                    const subGroupCount = new Set(
+                      tools.flatMap((key) => assignedIds(t.group_assignments || {}, key)),
+                    ).size
+
+                    return (
+                      <div
+                        className="wb-proj-row"
+                        role="row"
+                        key={t.id}
+                        onClick={() => go('projects', t.id)}
+                      >
+                        <div className="wb-proj-cell-name" role="cell">
+                          <Folder className="wb-proj-icon" aria-hidden="true" />
+                          <div className="wb-proj-name-text">
+                            <a
+                              href={'#/projects/' + t.id}
+                              className="wb-proj-link"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {t.name}
+                            </a>
+                            {t.name !== t.id && <code className="wb-proj-slug">{t.id}</code>}
+                          </div>
+                        </div>
+
+                        <div className="wb-proj-cell-path" role="cell">
                           {t.path ? (
-                            <code className="assignment-project-path" title={t.path}>
+                            <code className="wb-mono-path" dir="ltr" title={t.path}>
                               {t.path}
                             </code>
                           ) : (
-                            <span className="assignment-project-path unbound">
-                              <Link2Off /> 待绑定
-                            </span>
+                            <button
+                              type="button"
+                              className="wb-bind-trigger"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                setDialog({ mode: 'edit', project: t, stayInList: true })
+                              }}
+                            >
+                              <Link2Off />
+                              绑定目录
+                            </button>
                           )}
-                          <span className="assignment-project-tools">
-                            <strong>{usedTools || '未分配'}</strong>
-                            {(subGroupCount > 0 || topCats) && (
-                              <small>
-                                {[subGroupCount > 0 ? `自动纳入 ${subGroupCount} 组` : '', topCats]
-                                  .filter(Boolean)
+                        </div>
+
+                        <div className="wb-proj-cell-tools" role="cell">
+                          {activeToolEntries.length > 0 ? (
+                            <div className="wb-proj-tool-tags">
+                              <span className="wb-proj-tool-summary">
+                                {activeToolEntries
+                                  .slice(0, 4)
+                                  .map((item) => `${item.name} ${item.count}`)
                                   .join(' · ')}
-                              </small>
-                            )}
-                          </span>
-                          <span className="assignment-project-link-state">
-                            {pConflict > 0 ? (
-                              <span className="chip conflict">{pConflict} 项冲突</span>
-                            ) : pPending > 0 ? (
-                              <span className="chip create">{pPending} 项待同步</span>
-                            ) : !t.path && uniqueIds.length > 0 ? (
-                              <span className="chip unbound">待绑定目录</span>
-                            ) : pKeep > 0 ? (
-                              <span className="chip keep">已同步 {pKeep}</span>
-                            ) : (
-                              <small>—</small>
-                            )}
-                          </span>
-                          <span className="assignment-project-count">{uniqueIds.length}</span>
-                          <ChevronRight className="assignment-project-arrow" aria-hidden="true" />
-                        </a>
-                      )
-                    })}
-                  </div>
-                ) : (
-                  <Empty
-                    icon={<Folder />}
-                    title="没有匹配的项目"
-                    description="换个项目名称或 Skill 关键词试试。"
-                  >
-                    <button onClick={() => setProjectQuery('')}>显示全部项目</button>
-                  </Empty>
-                )
+                                {activeToolEntries.length > 4 &&
+                                  ` +${activeToolEntries.length - 4}`}
+                              </span>
+                              {subGroupCount > 0 && (
+                                <span className="wb-subtle-tag">自动纳入 {subGroupCount} 组</span>
+                              )}
+                            </div>
+                          ) : subGroupCount > 0 ? (
+                            <span className="wb-subtle-tag">自动纳入 {subGroupCount} 组</span>
+                          ) : (
+                            <span className="wb-faint-dash">未分配</span>
+                          )}
+                        </div>
+
+                        <div className="wb-proj-cell-count num" role="cell">
+                          <strong className={uniqueIds.length === 0 ? 'is-zero' : undefined}>
+                            {uniqueIds.length}
+                          </strong>
+                          <span>项</span>
+                        </div>
+
+                        <div className="wb-proj-cell-status" role="cell">
+                          {pConflict > 0 ? (
+                            <button
+                              type="button"
+                              className="wb-status-badge conflict is-clickable"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                setLinkModal({
+                                  open: true,
+                                  scope: t.id,
+                                  title: `${t.name} · 链接状态与同步`,
+                                })
+                              }}
+                            >
+                              <i className="wb-dot red" aria-hidden="true" />
+                              {pConflict} 项冲突
+                            </button>
+                          ) : pPending > 0 ? (
+                            <button
+                              type="button"
+                              className="wb-status-badge create is-clickable"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                setLinkModal({
+                                  open: true,
+                                  scope: t.id,
+                                  title: `${t.name} · 链接状态与同步`,
+                                })
+                              }}
+                            >
+                              <i className="wb-dot blue" aria-hidden="true" />
+                              {pPending} 项待同步
+                            </button>
+                          ) : !t.path && uniqueIds.length > 0 ? (
+                            <span className="wb-status-inline">
+                              <i className="wb-dot gold" aria-hidden="true" />
+                              待绑定目录
+                            </span>
+                          ) : pKeep > 0 ? (
+                            <span className="wb-status-inline is-synced">
+                              <i className="wb-dot green" aria-hidden="true" />
+                              已同步
+                            </span>
+                          ) : (
+                            <span className="wb-faint-dash">—</span>
+                          )}
+                        </div>
+
+                        <div
+                          className="wb-proj-cell-actions act"
+                          role="cell"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            className="icon-btn small"
+                            title="编辑项目"
+                            aria-label={'编辑项目 ' + t.name}
+                            onClick={() =>
+                              setDialog({ mode: 'edit', project: t, stayInList: true })
+                            }
+                          >
+                            <Pencil />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn small wb-icon-danger"
+                            title="移除项目"
+                            aria-label={'移除项目 ' + t.name}
+                            onClick={() =>
+                              setDialog({ mode: 'delete', project: t, stayInList: true })
+                            }
+                          >
+                            <Trash2 />
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
               ) : (
                 <Empty
-                  icon={<FolderPlus />}
-                  title="还没有项目"
-                  description="添加一个项目，单独配置并同步它使用的 Skill 和 Subagent。"
-                />
-              )}
-            </div>
-            {!!projects.length && (
-              <footer className="assignment-footer">
-                点击任一项目可直接查看该项目已启用的 Skill，并一键同步本机目录软链接。
-              </footer>
+                  icon={<Folder />}
+                  title="没有匹配的项目"
+                  description="换个项目名称、目录路径或已用资源关键词试试。"
+                >
+                  <button type="button" onClick={() => setProjectQuery('')}>
+                    清除搜索
+                  </button>
+                </Empty>
+              )
+            ) : (
+              <Empty
+                icon={<FolderPlus />}
+                title="还没有项目"
+                description="新建项目以独立管理该项目各 AI 工具启用的 Skill 与软链接。"
+              >
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => setDialog({ mode: 'create' })}
+                >
+                  <Plus />
+                  新建项目
+                </button>
+              </Empty>
             )}
-          </section>
-        </div>
+          </div>
+        </section>
       )}
-      {open && (
-        <ProjectForm existing={open === 'edit' ? active : undefined} close={() => setOpen(undefined)} />
+      {dialog && (
+        <ProjectForm
+          existing={dialog.mode === 'create' ? undefined : dialog.project}
+          initialConfirm={dialog.mode === 'delete'}
+          navigateOnSave={!dialog.stayInList}
+          close={() => setDialog(undefined)}
+        />
       )}
       {linkModal.open && (
         <LinkSyncModal
-          scopeMode="projects"
-          title="项目链接状态与同步"
+          scopeMode={linkModal.scope}
+          title={linkModal.title}
           initialResult={linkModal.result}
-          close={() => setLinkModal({ open: false })}
+          close={() => setLinkModal((prev) => ({ ...prev, open: false }))}
         />
       )}
     </>
@@ -1201,11 +1317,9 @@ export function Projects() {
 export function Assignments({
   project,
   edit,
-  projectRail,
 }: {
   project: Project
   edit?: () => void
-  projectRail?: (locked: boolean) => ReactNode
 }) {
   const { data, go, refresh, preferredTool } = useHub()
   const global = project.id === 'global'
@@ -1220,7 +1334,7 @@ export function Assignments({
       ) ??
       'codex',
   )
-  // Projects with existing assignments default to showing ONLY used skills so users see what the project uses immediately!
+  // Opening a project with active skills defaults directly to 'active' ('本项目已用')
   const [viewMode, setViewMode] = useState<'all' | 'active' | 'unassigned'>(() => {
     if (!global) {
       const hasAny =
@@ -1231,9 +1345,10 @@ export function Assignments({
     return 'all'
   })
   const [kindFilter, setKindFilter] = useState<'' | 'skill' | 'subagent'>('')
-  const [groupBy, setGroupBy] = useState<GroupBy>(() =>
-    storageGet('lsh-assign-groupby') === 'category' ? 'category' : 'source',
-  )
+  const [groupBy, setGroupBy] = useState<GroupBy>(() => {
+    const stored = storageGet('lsh-assign-groupby')
+    return stored === 'category' || stored === 'none' ? stored : 'source'
+  })
   const [search, setSearch] = useState('')
   const [area, setArea] = useState('')
   const [upstream, setUpstream] = useState('')
@@ -1252,11 +1367,19 @@ export function Assignments({
   }, [search])
 
   const baseDraft = useMemo(() => initialDraft(project), [project])
+  const baseValue = useMemo(() => resolveDraft(baseDraft, data.assets), [baseDraft, data.assets])
   const draft = pending?.draft || baseDraft
   const value = useMemo(() => resolveDraft(draft, data.assets), [draft, data.assets])
   const activeIds = assignedIds(value, activeTool)
+  const baseActiveIds = assignedIds(baseValue, activeTool)
   const subscribedGroupKeys = assignedIds(draft.groups, activeTool)
   const directory = global ? data.homes[activeTool] : data.project_dirs?.[activeTool]
+  const resolvedToolDir = directory
+    ? global
+      ? globalResourcePath(directory, 'skill', data.platform)
+      : directory
+    : ''
+
   const assigned = useMemo(() => assignments(data.assets, data.targets), [data.assets, data.targets])
   const draftScopes = useMemo(
     () =>
@@ -1280,11 +1403,14 @@ export function Assignments({
     return map
   }, [scopeRows, activeTool])
 
-  const usedToolsInProject = useMemo(
-    () =>
-      tools
-        .map((tool) => ({ tool, name: toolNames[tool], count: assignedIds(value, tool).length }))
-        .filter((item) => item.count > 0),
+  const changedToolsList = useMemo(
+    () => (pending ? changedDraftTools(pending.original, draft) : []),
+    [pending, draft],
+  )
+  const changedToolsSet = useMemo(() => new Set(changedToolsList), [changedToolsList])
+
+  const usedToolCount = useMemo(
+    () => tools.filter((tool) => assignedIds(value, tool).length > 0).length,
     [value],
   )
   const totalUniqueInProject = useMemo(
@@ -1309,23 +1435,29 @@ export function Assignments({
 
   const candidates = forTool(activeTool, kindFilter)
   const repos = upstreamOptions(candidates)
-  const visible = candidates.filter(
-    (a) =>
-      (!area || (a.category || '未分类') === area) &&
-      matchesUpstream(a, upstream) &&
-      textMatch(a, search, assigned.get(a.id)) &&
-      (viewMode === 'all' ||
-        (viewMode === 'active' ? activeIds.includes(a.id) : !activeIds.includes(a.id))),
-  )
+  const visible = candidates.filter((a) => {
+    if (area && (a.category || '未分类') !== area) return false
+    if (!matchesUpstream(a, upstream)) return false
+    if (!textMatch(a, search, assigned.get(a.id))) return false
+    if (viewMode === 'all') return true
+    if (viewMode === 'active') {
+      // Keep items visible in 'active' tab while unsaved draft unchecks them so rows don't jump away mid-click
+      return activeIds.includes(a.id) || (!!pending && baseActiveIds.includes(a.id))
+    }
+    return !activeIds.includes(a.id)
+  })
+
   const grouped = useMemo(() => groupResourcesBy(visible, groupBy, draftScopes, data.targets), [
     visible,
     groupBy,
     draftScopes,
     data.targets,
   ])
-  const allCollapsed = grouped.length > 0 && grouped.every((group) => collapsed.has(group.key))
+  const isFlat = groupBy === 'none'
+  const allCollapsed = !isFlat && grouped.length > 0 && grouped.every((group) => collapsed.has(group.key))
   const unselectedGroups = grouped.filter((g) => !g.assets.some((a) => activeIds.includes(a.id)))
   const canCollapseUnselected =
+    !isFlat &&
     viewMode === 'all' &&
     unselectedGroups.length > 0 &&
     unselectedGroups.some((g) => !collapsed.has(g.key))
@@ -1371,10 +1503,8 @@ export function Assignments({
     if (!currentlyOn) {
       applyDraft(toggleGroupSubscription(draft, activeTool, groupKey, true, data.assets))
     } else if (originallyOn) {
-      // Previously saved as subscribed: keep current members checked, just disable future auto-include
       applyDraft(toggleGroupSubscription(draft, activeTool, groupKey, false, data.assets, true))
     } else {
-      // Turned on earlier in this unsaved draft: revert to original direct selections for this tool
       applyDraft({
         direct: {
           ...draft.direct,
@@ -1389,7 +1519,7 @@ export function Assignments({
   }
 
   const activeVisible = visible.filter((asset) => activeIds.includes(asset.id)).length
-  const pendingToolCount = pending ? changedDraftTools(pending.original, draft).length : 0
+  const pendingToolCount = changedToolsList.length
 
   function changeFilter(tool: Tool, nextKind: '' | 'skill' | 'subagent') {
     const validKind = tool !== 'codex' && nextKind === 'subagent' ? '' : nextKind
@@ -1398,6 +1528,10 @@ export function Assignments({
     if (area && !available.some((a) => (a.category || '未分类') === area)) setArea('')
     setActiveTool(tool)
     setKindFilter(validKind)
+    // When switching to an unused tool in project detail, reveal all resources so user can assign right away
+    if (!global && viewMode === 'active' && assignedIds(value, tool).length === 0) {
+      setViewMode('all')
+    }
   }
   const changeTool = (tool: Tool) => changeFilter(tool, kindFilter)
 
@@ -1435,7 +1569,9 @@ export function Assignments({
         setLinkModal({ open: true })
         return
       }
-      await refresh(!global && !project.path ? '分配清单已保存（绑定项目目录后即可同步链接）' : '分配清单已保存')
+      await refresh(
+        !global && !project.path ? '分配清单已保存（绑定项目目录后即可同步链接）' : '分配清单已保存',
+      )
     })
   }
 
@@ -1460,471 +1596,610 @@ export function Assignments({
     })
   }
 
-  const pendingLinkCount = scopeRows.filter(actionable).length
-  const keptLinkCount = scopeRows.filter((r) => r.action === 'keep' || r.action === 'inherited').length
+  function handleBack() {
+    if (busy) return
+    if (
+      pending &&
+      typeof window !== 'undefined' &&
+      !window.confirm('当前有未保存的分配修改，确定放弃修改并返回项目列表？')
+    ) {
+      return
+    }
+    go('projects')
+  }
 
-  const toolPicker = (
-    <ToolSelect
-      value={activeTool}
-      count={(tool) => '已分配 ' + assignedIds(value, tool).length + ' 项'}
-      disabled={busy}
-      change={changeTool}
-    />
-  )
+  const pendingRows = scopeRows.filter(actionable)
+  const pendingLinkCount = pendingRows.length
+  const conflictLinkCount = scopeRows.filter((r) => r.action === 'conflict').length
+  const keptLinkCount = scopeRows.filter(
+    (r) => r.action === 'keep' || r.action === 'inherited',
+  ).length
+  const hasAdoptInScope = pendingRows.some((r) => r.action === 'adopt')
+
+  function renderResourceRow(asset: Asset) {
+    const checked = activeIds.includes(asset.id)
+    const wasChecked = baseActiveIds.includes(asset.id)
+    const linkRow = !pending ? rowByAsset.get(asset.id) : undefined
+    const viaGroup = isAssetViaGroup(draft, activeTool, asset)
+    const otherToolsInProject = !global
+      ? tools
+          .filter((t) => t !== activeTool && assignedIds(value, t).includes(asset.id))
+          .map((t) => toolNames[t])
+      : []
+    const scopeSummary = global
+      ? scopeDetails(asset, draftScopes.get(asset.id) || []).join('、')
+      : otherToolsInProject.length > 0
+        ? `本项目亦用于 ${otherToolsInProject.join('、')}`
+        : assignedIds(data.targets[0].assignments, activeTool).includes(asset.id)
+          ? '全局已启用'
+          : ''
+
+    return (
+      <div
+        className={'wb-resource-row' + (checked ? ' is-checked' : '')}
+        key={asset.id}
+        role="row"
+      >
+        <div role="cell" className="wb-resource-main">
+          <label className="wb-resource-choice">
+            <input
+              type="checkbox"
+              aria-label={toolNames[activeTool] + ' · 分配 ' + asset.name + ' · ' + asset.id}
+              checked={checked}
+              disabled={busy}
+              onChange={(event) => select([asset.id], event.target.checked)}
+            />
+            <ResourceIcon kind={asset.kind} category={asset.category} />
+            <span className="wb-resource-body">
+              <span className="wb-resource-title-line">
+                <strong className="wb-resource-name">{asset.name}</strong>
+                {asset.kind === 'subagent' && (
+                  <span className="wb-subtle-tag">{kindNames[asset.kind]}</span>
+                )}
+                {viaGroup && <span className="wb-subtle-tag is-auto">自动纳入</span>}
+              </span>
+              <small
+                className="wb-resource-meta"
+                title={[
+                  asset.category || '未分类',
+                  sourceLabel(asset),
+                  asset.summary || asset.description || asset.slug,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              >
+                {[
+                  asset.category || '未分类',
+                  sourceLabel(asset),
+                  asset.summary || (asset.slug !== asset.name ? asset.slug : ''),
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </small>
+            </span>
+          </label>
+        </div>
+        <div className="wb-resource-side" role="cell">
+          {scopeSummary && (
+            <span className="wb-resource-scope" title={scopeSummary}>
+              {scopeSummary}
+            </span>
+          )}
+          {pending && checked !== wasChecked ? (
+            <span className={'wb-status-badge ' + (checked ? 'create' : 'remove')}>
+              <i className={'wb-dot ' + (checked ? 'blue' : 'red')} aria-hidden="true" />
+              {checked ? '待保存 · 新增' : '待保存 · 移除'}
+            </span>
+          ) : (
+            linkRow && (
+              <button
+                type="button"
+                className={'wb-status-badge ' + linkRow.action + ' is-clickable'}
+                title={
+                  [actionLabels[linkRow.action], linkRow.destination, linkRow.reason]
+                    .filter(Boolean)
+                    .join(' · ')
+                }
+                onClick={() => setLinkModal({ open: true })}
+              >
+                <i className={'wb-dot ' + linkDotTone(linkRow.action)} aria-hidden="true" />
+                {actionLabels[linkRow.action]}
+              </button>
+            )
+          )}
+        </div>
+      </div>
+    )
+  }
 
   return (
-    <div
+    <section
       className={
-        'assignment-workspace ' + (global ? 'assignment-global-workspace' : 'assignment-project-workspace')
+        'wb-assignment-shell ' + (global ? 'wb-global-allocation' : 'wb-project-detail')
       }
     >
-      {global ? (
-        <aside className="assignment-sidebar assignment-tool-sidebar">
-          <div className="assignment-sidebar-heading">
-            <h2>分配工具</h2>
-            <span>{tools.length} 个</span>
-          </div>
-          <div className="assignment-nav" role="group" aria-label="全局工具清单">
-            {tools.map((tool) => (
-              <button
-                type="button"
-                className="assignment-nav-item"
-                key={tool}
-                aria-pressed={activeTool === tool}
-                aria-label={toolNames[tool] + ' · 已分配 ' + assignedIds(value, tool).length + ' 项'}
-                title={toolNames[tool]}
-                disabled={busy}
-                onClick={() => changeTool(tool)}
-              >
-                <span>{toolNames[tool]}</span>
-                <small>{assignedIds(value, tool).length}</small>
-              </button>
-            ))}
-          </div>
-        </aside>
-      ) : (
-        projectRail?.(!!pending || busy)
-      )}
-      <section className="assignment-main">
-        <header className="assignment-main-header">
-          <div className="assignment-heading">
-            <div className="assignment-heading-text">
-              <h1 className="assignment-title">
-                {!global && (
-                  <button
-                    className="icon-btn assignment-mobile-back"
-                    aria-label="返回项目管理"
-                    title="返回项目管理"
-                    disabled={!!pending || busy}
-                    onClick={() => go('projects')}
-                  >
-                    <ArrowLeft />
-                  </button>
-                )}
-                {global ? '全局分配' : project.name}
-                {!global && (
-                  <span className="project-total-pill">共启用 {totalUniqueInProject} 项资源</span>
-                )}
-              </h1>
-              {!global && (
-                <p title={project.path || undefined}>
-                  {project.path || '本机尚未绑定项目目录，保存分配清单后绑定目录即可一键创建链接。'}
-                </p>
-              )}
-            </div>
-            <div className="assignment-actions">
-              {edit && (
-                <button type="button" onClick={edit} disabled={busy}>
-                  <Pencil />
-                  {project.path ? '编辑项目' : '绑定目录'}
-                </button>
-              )}
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setLinkModal({ open: true })}
-                title="查看本机软链接路径、冲突或接管详情"
-              >
-                <Link2 />
-                链接状态
-                {pendingLinkCount > 0 ? (
-                  <span className="btn-count">{pendingLinkCount}</span>
-                ) : (
-                  keptLinkCount > 0 && <span className="btn-count ok">{keptLinkCount}</span>
-                )}
-              </button>
-              {pending && (
-                <button className="primary" disabled={busy} onClick={handleSaveAndSync}>
-                  {busy ? <LoaderCircle className="spin" /> : <Save />}
-                  {!global && !project.path ? '保存分配清单' : '保存并同步链接'}
-                </button>
-              )}
-            </div>
-          </div>
-
-          {!pending && (
-            <LinkStatusBanner
-              rows={scopeRows}
-              busy={busy}
-              onQuickSync={quickSyncCurrentScope}
-              onOpenDetail={() => setLinkModal({ open: true })}
-            />
+      {/* Row 1: Crisp 1-Row Workbench Topbar */}
+      <header className="wb-topbar">
+        <div className="wb-topbar-main">
+          {!global && (
+            <button
+              type="button"
+              className="compact wb-back-btn"
+              disabled={busy}
+              onClick={handleBack}
+            >
+              <ArrowLeft />
+              返回项目
+            </button>
           )}
-
-          <div className="assignment-context">
-            {global ? (
-              <>
-                <div className="assignment-current-tool">
-                  <strong>{toolNames[activeTool]}</strong>
-                  <span>已分配 {activeIds.length} 项</span>
+          <h1>{global ? '全局分配' : project.name}</h1>
+          <span className="wb-topbar-stat">
+            共启用 {totalUniqueInProject} 项资源
+            {usedToolCount > 0 ? ` · ${usedToolCount} 个工具` : ''}
+          </span>
+          {!global && (
+            <>
+              <span className="wb-divider" aria-hidden="true" />
+              {project.path ? (
+                <div className="wb-topbar-path">
+                  <CopyPath text={project.path} directory={project.path} />
                 </div>
-                <div className="assignment-tool-fallback">{toolPicker}</div>
-              </>
-            ) : (
-              <div className="assignment-project-tools-bar">
-                {usedToolsInProject.length > 0 && (
-                  <div className="project-used-tool-pills" role="group" aria-label="本项目已用工具">
-                    {usedToolsInProject.map((item) => (
-                      <button
-                        key={item.tool}
-                        type="button"
-                        className="used-tool-pill"
-                        aria-pressed={activeTool === item.tool}
-                        disabled={busy}
-                        onClick={() => changeTool(item.tool)}
-                      >
-                        {item.name}
-                        <span>{item.count}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <div className="assignment-project-tool">{toolPicker}</div>
-              </div>
-            )}
-            <div className="assignment-location">
-              {directory ? (
-                <small title={global ? globalResourcePath(directory, 'skill', data.platform) : directory}>
-                  Skill 路径{' '}
-                  <code>{global ? globalResourcePath(directory, 'skill', data.platform) : directory}</code>
-                </small>
+              ) : edit ? (
+                <button
+                  type="button"
+                  className="wb-bind-trigger"
+                  disabled={busy}
+                  onClick={edit}
+                >
+                  <Link2Off />
+                  未绑定目录 · 点击绑定
+                </button>
               ) : (
-                <button className="link" disabled={!!pending || busy} onClick={() => go('settings')}>
-                  待配置工具路径
-                </button>
+                <span className="wb-faint-dash">未绑定目录</span>
               )}
-            </div>
-          </div>
+            </>
+          )}
+        </div>
 
-          {(error || missing.length > 0) && (
-            <div className="assignment-feedback">
-              <Alert>{error}</Alert>
-              {missing.length > 0 && (
-                <Alert>
-                  清单引用了无法读取的资源：{missing.join('、')}{' '}
-                  <button
-                    className="link"
-                    disabled={busy}
-                    onClick={() => {
-                      const nextDirect = tools.reduce(
-                        (current, tool) => ({
-                          ...current,
-                          [tool]: assignedIds(current, tool).filter((id) => !missing.includes(id)),
-                        }),
-                        draft.direct,
-                      )
-                      applyDraft({ ...draft, direct: nextDirect })
-                    }}
-                  >
-                    取消这些分配
-                  </button>
-                </Alert>
-              )}
-            </div>
+        <div className="wb-topbar-actions">
+          {edit && (
+            <button type="button" className="compact" onClick={edit} disabled={busy}>
+              <Pencil />
+              {project.path ? '编辑项目' : '绑定目录'}
+            </button>
           )}
 
-          {!!data.assets.length && (
-            <div className="assignment-controls-stack">
-              <div className="assignment-view-bar">
-                <div className="segments assignment-mode-switch" role="group" aria-label="查看范围">
-                  <button
-                    type="button"
-                    aria-pressed={viewMode === 'active'}
-                    onClick={() => setViewMode('active')}
-                  >
-                    {global ? '已分配' : '本项目已用'}
-                    <span>{assignedCompatibleCount}</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={viewMode === 'all'}
-                    onClick={() => setViewMode('all')}
-                  >
-                    全部资源
-                    <span>{allCompatible.length}</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={viewMode === 'unassigned'}
-                    onClick={() => setViewMode('unassigned')}
-                  >
-                    未分配
-                    <span>{unassignedCompatibleCount}</span>
-                  </button>
-                </div>
-                <div className="assignment-view-helpers">
-                  <Select
-                    value={groupBy}
-                    label="分组方式"
-                    onChange={(v) => {
-                      const next = v as GroupBy
-                      setGroupBy(next)
-                      storageSet('lsh-assign-groupby', next)
-                    }}
-                  >
-                    <option value="source">按来源分组</option>
-                    <option value="category">按用途分类</option>
-                  </Select>
-                  {canCollapseUnselected && (
-                    <button
-                      type="button"
-                      className="index-collapse-btn"
-                      onClick={() => toggleGroups(unselectedGroups.map((g) => g.key), true)}
-                    >
-                      收起未选组
-                    </button>
-                  )}
-                  {grouped.length > 0 && (
-                    <button
-                      type="button"
-                      className="index-collapse-btn"
-                      onClick={() =>
-                        toggleGroups(
-                          grouped.map((group) => group.key),
-                          !allCollapsed,
-                        )
-                      }
-                    >
-                      {allCollapsed ? <ChevronsUpDown /> : <ChevronsDownUp />}
-                      {allCollapsed ? '展开全部分组' : '收起全部分组'}
-                    </button>
-                  )}
-                </div>
-              </div>
-              {subscribedGroupKeys.length > 0 && (
-                <div className="subscribed-groups-bar" role="status">
-                  <span className="subscribed-groups-label">
-                    <Sparkles size={13} />
-                    自动纳入分组（新增成员自动同步）：
-                  </span>
-                  <div className="subscribed-groups-pills">
-                    {subscribedGroupKeys.map((gKey) => {
-                      const info = describeGroupKey(gKey, data.assets)
-                      return (
-                        <button
-                          key={gKey}
-                          type="button"
-                          className="subscribed-group-pill"
-                          disabled={busy}
-                          title={`点击关闭「${info.title}」的自动纳入`}
-                          onClick={() => toggleAutoInclude(gKey)}
-                        >
-                          <span>
-                            {info.source} · {info.title}
-                          </span>
-                          <X size={12} />
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-              )}
-              <div className="toolbar assignment-toolbar">
-                <SearchBox
-                  value={search}
-                  placeholder={
-                    viewMode === 'active'
-                      ? `在已用的 ${assignedCompatibleCount} 项资源中搜索…`
-                      : '搜索名称、分类、分组或标签'
-                  }
-                  set={setSearch}
-                />
-                {(repos.length > 0 || upstream) && (
-                  <UpstreamFilter value={upstream} options={repos} onChange={setUpstream} />
-                )}
-                <Select value={area} onChange={setArea} label="按用途筛选">
-                  <option value="">全部用途</option>
-                  {categories(candidates).map((c) => (
-                    <option key={c}>{c}</option>
-                  ))}
-                </Select>
-                {activeTool === 'codex' && (
-                  <Select
-                    value={kindFilter}
-                    onChange={(v) => changeFilter(activeTool, v as '' | 'skill' | 'subagent')}
-                    label="筛选资源"
-                  >
-                    <option value="">Skill + Subagent</option>
-                    <option value="skill">仅 Skill</option>
-                    <option value="subagent">仅 Subagent</option>
-                  </Select>
-                )}
-                {(search || area || upstream || kindFilter) && (
-                  <button
-                    type="button"
-                    className="link"
-                    onClick={() => {
-                      setSearch('')
-                      setArea('')
-                      setUpstream('')
-                      setKindFilter('')
-                    }}
-                  >
-                    清除筛选
-                  </button>
-                )}
-              </div>
-            </div>
+          <button
+            type="button"
+            className={
+              'compact wb-link-btn' +
+              (conflictLinkCount > 0
+                ? ' is-conflict'
+                : pendingLinkCount > 0
+                  ? ' is-pending'
+                  : '')
+            }
+            disabled={busy}
+            onClick={() => setLinkModal({ open: true })}
+            title="查看本机软链接路径、冲突或接管详情"
+          >
+            <i
+              className={
+                'wb-dot ' +
+                (conflictLinkCount > 0
+                  ? 'red'
+                  : pendingLinkCount > 0
+                    ? 'blue'
+                    : keptLinkCount > 0
+                      ? 'green'
+                      : 'muted')
+              }
+              aria-hidden="true"
+            />
+            {conflictLinkCount > 0
+              ? `${conflictLinkCount} 项冲突`
+              : pendingLinkCount > 0
+                ? `${pendingLinkCount} 项待同步`
+                : keptLinkCount > 0
+                  ? `已同步 ${keptLinkCount}`
+                  : '链接状态'}
+          </button>
+
+          {!pending && pendingLinkCount > 0 && (
+            <button
+              type="button"
+              className="compact wb-sync-btn"
+              disabled={busy}
+              onClick={quickSyncCurrentScope}
+            >
+              {busy ? <LoaderCircle className="spin" /> : <RefreshCw />}
+              {hasAdoptInScope
+                ? `确认并同步 (${pendingLinkCount})`
+                : `同步链接 (${pendingLinkCount})`}
+            </button>
           )}
-        </header>
-        {!data.assets.length ? (
-          <div className="assignment-list-scroll assignment-empty">
-            <Empty icon={<Link2 />} title="还没有可分配的资源" description="先在资源库导入或创建一个资源。">
-              <button onClick={() => go('library')}>
-                前往资源库
-                <ArrowRight />
-              </button>
-            </Empty>
-          </div>
-        ) : (
-          <>
-            <div className="assignment-list-scroll">
-              <div
-                className="assignments-list"
-                role="table"
-                aria-label={toolNames[activeTool] + ' · 资源分配'}
+
+          {pending && (
+            <div className="wb-draft-controls" role="status">
+              <span className="wb-dirty-summary">{pendingToolCount} 个工具待保存</span>
+              <button
+                type="button"
+                className="compact"
+                disabled={busy}
+                onClick={() => setPending(undefined)}
               >
-                <div className="assign-row head" role="row">
-                  <div className="assignment-resource-head" role="columnheader">
-                    <Choice
-                      label="全选当前结果"
-                      accessibleLabel={toolNames[activeTool] + ' · 全选当前结果'}
-                      checked={activeVisible > 0 && activeVisible === visible.length}
-                      partial={activeVisible > 0 && activeVisible < visible.length}
-                      disabled={!visible.length || busy}
-                      onChange={(v) =>
-                        select(
-                          visible.map((a) => a.id),
-                          v,
-                        )
-                      }
-                    />
-                    <span>
-                      已选 {activeVisible} / {visible.length} 项
-                    </span>
-                  </div>
-                  <div className="assignment-column assignment-group-controls" role="columnheader">
-                    <span>作用域、工具与链接状态</span>
-                    <span className="assignment-group-stat">
-                      {grouped.length} 组（展开 {grouped.filter((g) => !collapsed.has(g.key)).length}）
-                    </span>
-                  </div>
-                </div>
-                {!visible.length && (
-                  <div role="row" className="assignment-no-results">
-                    <div role="cell">
-                      {viewMode === 'active' && assignedCompatibleCount === 0 ? (
-                        <div className="assignment-empty-active">
-                          <p>当前工具（{toolNames[activeTool]}）尚未分配任何资源。</p>
-                          <button type="button" onClick={() => setViewMode('all')}>
-                            浏览全部 {allCompatible.length} 项资源并添加
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="assignment-empty-active">
-                          <p>没有符合筛选条件的资源。</p>
-                          {viewMode !== 'all' && (
-                            <button type="button" className="link" onClick={() => setViewMode('all')}>
-                              切换到全部资源 ({allCompatible.length})
-                            </button>
-                          )}
-                        </div>
+                放弃
+              </button>
+              <button
+                type="button"
+                className="primary compact"
+                disabled={busy}
+                onClick={handleSaveAndSync}
+              >
+                {busy ? <LoaderCircle className="spin" /> : <Save />}
+                {!global && !project.path ? '保存分配' : '保存并同步'}
+              </button>
+            </div>
+          )}
+        </div>
+      </header>
+
+      {/* Row 2: Active Tool Switcher Strip */}
+      <div className="wb-tool-strip">
+        <div className="wb-tool-strip-left">
+          <span className="wb-strip-label">{global ? '工具' : '启用工具'}</span>
+          <ActiveToolStrip
+            value={activeTool}
+            change={changeTool}
+            disabled={busy}
+            dirtyTools={changedToolsSet}
+            countOf={(tool) => assignedIds(value, tool).length}
+            selectLabel="分配工具"
+          />
+        </div>
+        <div className="wb-tool-strip-right">
+          {subscribedGroupKeys.length > 0 && (
+            <div className="wb-subscribed-inline" role="status">
+              <span className="wb-subscribed-title">
+                <Sparkles />
+                自动纳入 {subscribedGroupKeys.length} 组
+              </span>
+              {subscribedGroupKeys.map((gKey) => {
+                const info = describeGroupKey(gKey, data.assets)
+                return (
+                  <button
+                    key={gKey}
+                    type="button"
+                    className="wb-subscribed-chip"
+                    disabled={busy}
+                    title={`点击关闭「${info.title}」的自动纳入分组（新增成员自动同步）`}
+                    onClick={() => toggleAutoInclude(gKey)}
+                  >
+                    <span>{info.title}</span>
+                    <X />
+                  </button>
+                )
+              })}
+            </div>
+          )}
+          <div className="wb-tool-target-dir">
+            {resolvedToolDir ? (
+              <code title={resolvedToolDir} dir="ltr">
+                {resolvedToolDir}
+              </code>
+            ) : (
+              <button
+                type="button"
+                className="link"
+                disabled={busy}
+                onClick={() => go('settings')}
+              >
+                待配置 {toolNames[activeTool]} 路径
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Inline error / missing asset warnings (only when non-empty) */}
+      {(error || missing.length > 0) && (
+        <div className="wb-inline-alerts">
+          <Alert>{error}</Alert>
+          {missing.length > 0 && (
+            <Alert>
+              清单引用了不存在的资源：{missing.join('、')}{' '}
+              <button
+                type="button"
+                className="link"
+                disabled={busy}
+                onClick={() => {
+                  const nextDirect = tools.reduce(
+                    (current, tool) => ({
+                      ...current,
+                      [tool]: assignedIds(current, tool).filter((id) => !missing.includes(id)),
+                    }),
+                    draft.direct,
+                  )
+                  applyDraft({ ...draft, direct: nextDirect })
+                }}
+              >
+                清理失效引用
+              </button>
+            </Alert>
+          )}
+        </div>
+      )}
+
+      {/* Row 3: 1-Row Filter & Grouping Toolbar */}
+      {!!data.assets.length && (
+        <div className="wb-filter-bar">
+          <div className="segments wb-scope-tabs" role="group" aria-label="查看范围">
+            <button
+              type="button"
+              aria-pressed={viewMode === 'active'}
+              onClick={() => setViewMode('active')}
+            >
+              {global ? '当前工具已选' : '本项目已用'}
+              <span>{assignedCompatibleCount}</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === 'all'}
+              onClick={() => setViewMode('all')}
+            >
+              全部资源
+              <span>{allCompatible.length}</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === 'unassigned'}
+              onClick={() => setViewMode('unassigned')}
+            >
+              未分配
+              <span>{unassignedCompatibleCount}</span>
+            </button>
+          </div>
+
+          <div className="wb-filter-inputs">
+            <SearchBox
+              value={search}
+              placeholder={
+                viewMode === 'active'
+                  ? `搜索已启用的 ${assignedCompatibleCount} 项资源…`
+                  : '搜索名称、分类、分组或标签…'
+              }
+              set={setSearch}
+            />
+            {(repos.length > 0 || upstream) && (
+              <UpstreamFilter value={upstream} options={repos} onChange={setUpstream} />
+            )}
+            <Select value={area} onChange={setArea} label="按分类筛选">
+              <option value="">全部分类</option>
+              {categories(candidates).map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </Select>
+            {activeTool === 'codex' && (
+              <Select
+                value={kindFilter}
+                onChange={(v) => changeFilter(activeTool, v as '' | 'skill' | 'subagent')}
+                label="筛选资源类型"
+              >
+                <option value="">全部类型</option>
+                <option value="skill">仅 Skill</option>
+                <option value="subagent">仅 Subagent</option>
+              </Select>
+            )}
+            {(search || area || upstream || kindFilter) && (
+              <button
+                type="button"
+                className="link wb-clear-filters"
+                onClick={() => {
+                  setSearch('')
+                  setArea('')
+                  setUpstream('')
+                  setKindFilter('')
+                }}
+              >
+                清除筛选
+              </button>
+            )}
+          </div>
+
+          <div className="wb-group-helpers">
+            <Select
+              value={groupBy}
+              label="分组方式"
+              onChange={(v) => {
+                const next = v as GroupBy
+                setGroupBy(next)
+                storageSet('lsh-assign-groupby', next)
+              }}
+            >
+              <option value="source">按来源</option>
+              <option value="category">按分类</option>
+              <option value="none">平铺</option>
+            </Select>
+            {canCollapseUnselected && (
+              <button
+                type="button"
+                className="compact wb-collapse-btn"
+                onClick={() => toggleGroups(unselectedGroups.map((g) => g.key), true)}
+              >
+                收起未选
+              </button>
+            )}
+            {!isFlat && grouped.length > 0 && (
+              <button
+                type="button"
+                className="compact wb-collapse-btn"
+                onClick={() =>
+                  toggleGroups(
+                    grouped.map((group) => group.key),
+                    !allCollapsed,
+                  )
+                }
+              >
+                {allCollapsed ? <ChevronsUpDown /> : <ChevronsDownUp />}
+                {allCollapsed ? '展开全部分组' : '收起全部分组'}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Inner-Scrolling Resource List */}
+      {!data.assets.length ? (
+        <div className="wb-scroll wb-empty-wrap">
+          <Empty icon={<Link2 />} title="还没有可分配的资源" description="先在资源库导入或创建一个资源。">
+            <button type="button" onClick={() => go('library')}>
+              前往资源库
+              <ArrowRight />
+            </button>
+          </Empty>
+        </div>
+      ) : (
+        <div className="wb-scroll">
+          <div
+            className="wb-resource-table"
+            role="table"
+            aria-label={toolNames[activeTool] + ' · 资源分配'}
+          >
+            <div className={'wb-list-head' + (isFlat ? ' is-sticky' : '')} role="row">
+              <div className="wb-list-head-left" role="columnheader">
+                <Choice
+                  label="全选当前结果"
+                  accessibleLabel={toolNames[activeTool] + ' · 全选当前结果'}
+                  checked={activeVisible > 0 && activeVisible === visible.length}
+                  partial={activeVisible > 0 && activeVisible < visible.length}
+                  disabled={!visible.length || busy}
+                  onChange={(v) =>
+                    select(
+                      visible.map((a) => a.id),
+                      v,
+                    )
+                  }
+                />
+                <span className="wb-list-count">
+                  已选 {activeVisible} / {visible.length} 项
+                </span>
+              </div>
+              <div className="wb-list-head-right" role="columnheader">
+                <span>
+                  {!isFlat && grouped.length > 0
+                    ? `${grouped.length} 个分组 · 展开 ${grouped.filter((g) => !collapsed.has(g.key)).length}`
+                    : `${toolNames[activeTool]} 分配与链接状态`}
+                </span>
+              </div>
+            </div>
+
+            {!visible.length ? (
+              <div role="row" className="wb-no-results">
+                <div role="cell">
+                  {viewMode === 'active' && assignedCompatibleCount === 0 ? (
+                    <div className="wb-empty-state-inline">
+                      <p>{toolNames[activeTool]} 当前尚未启用任何资源。</p>
+                      <button type="button" onClick={() => setViewMode('all')}>
+                        浏览全部 {allCompatible.length} 项资源并勾选分配
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="wb-empty-state-inline">
+                      <p>当前筛选条件下没有匹配的资源。</p>
+                      {viewMode !== 'all' && (
+                        <button type="button" className="link" onClick={() => setViewMode('all')}>
+                          切换到全部资源 ({allCompatible.length})
+                        </button>
                       )}
                     </div>
-                  </div>
-                )}
-                {grouped.map((group) => {
-                  const ids = group.assets.map((asset) => asset.id)
-                  const count = ids.filter((id) => activeIds.includes(id)).length
-                  const closed = collapsed.has(group.key)
-                  const subscribed = isGroupSubscribed(draft, activeTool, group.key)
-                  const name = resourceGroupLabel(group)
-                  const groupId = 'assignment-group-' + encodeURIComponent(group.key)
-                  return (
-                    <div
-                      key={group.key}
-                      className={
-                        'assignment-group' +
-                        (closed ? ' is-collapsed' : '') +
-                        (subscribed ? ' is-subscribed' : '')
-                      }
-                      role="rowgroup"
-                      aria-label={name}
-                    >
-                      <div className="assign-row assignment-group-heading" role="row">
-                        <div className="assignment-group-head" role="cell" aria-colspan={2}>
-                          <Choice
-                            label={filtered ? '本组' : '整组'}
-                            accessibleLabel={
-                              toolNames[activeTool] +
-                              ' · 选择分组 ' +
-                              name +
-                              (filtered ? '（当前筛选）' : '')
-                            }
-                            checked={count === ids.length}
-                            partial={count > 0 && count < ids.length}
-                            disabled={busy}
-                            onChange={(v) => select(ids, v, group.key)}
-                          />
-                          <button
-                            type="button"
-                            className="assignment-group-toggle"
-                            aria-expanded={!closed}
-                            aria-controls={groupId}
-                            aria-describedby={groupId + '-count'}
-                            aria-label={(closed ? '展开分组 ' : '收起分组 ') + name}
-                            title={group.title + '（按住 Alt/Option 点击可仅展开此组）'}
-                            onClick={(e) =>
-                              e.altKey ? soloGroup(group.key) : toggleGroups([group.key], !closed)
-                            }
+                  )}
+                </div>
+              </div>
+            ) : isFlat ? (
+              <div className="wb-flat-rows" role="rowgroup" aria-label="平铺资源列表">
+                {visible.map(renderResourceRow)}
+              </div>
+            ) : (
+              grouped.map((group) => {
+                const ids = group.assets.map((asset) => asset.id)
+                const count = ids.filter((id) => activeIds.includes(id)).length
+                const closed = collapsed.has(group.key)
+                const subscribed = isGroupSubscribed(draft, activeTool, group.key)
+                const name = resourceGroupLabel(group)
+                const groupId = 'assignment-group-' + encodeURIComponent(group.key)
+                return (
+                  <div
+                    key={group.key}
+                    className={
+                      'wb-group' +
+                      (closed ? ' is-collapsed' : '') +
+                      (subscribed ? ' is-subscribed' : '')
+                    }
+                    role="rowgroup"
+                    aria-label={name}
+                  >
+                    <div className="wb-group-header" role="row">
+                      <div className="wb-group-header-inner" role="cell" aria-colspan={2}>
+                        <button
+                          type="button"
+                          className="wb-group-chevron"
+                          aria-expanded={!closed}
+                          aria-controls={groupId}
+                          aria-label={(closed ? '展开分组 ' : '收起分组 ') + name}
+                          title="展开/收起分组（按住 Alt/Option 点击仅展开此组）"
+                          onClick={(e) =>
+                            e.altKey ? soloGroup(group.key) : toggleGroups([group.key], !closed)
+                          }
+                        >
+                          <ChevronRight />
+                        </button>
+                        <Choice
+                          accessibleLabel={
+                            toolNames[activeTool] +
+                            ' · 选择分组 ' +
+                            name +
+                            (filtered ? '（当前筛选）' : '')
+                          }
+                          checked={ids.length > 0 && count === ids.length}
+                          partial={count > 0 && count < ids.length}
+                          disabled={busy}
+                          onChange={(v) => select(ids, v, group.key)}
+                        />
+                        <button
+                          type="button"
+                          className="wb-group-title-btn"
+                          aria-expanded={!closed}
+                          aria-controls={groupId}
+                          aria-describedby={groupId + '-count'}
+                          title={group.title + '（点击展开/收起，Alt+点击仅展开此组）'}
+                          onClick={(e) =>
+                            e.altKey ? soloGroup(group.key) : toggleGroups([group.key], !closed)
+                          }
+                        >
+                          <span className="wb-group-title">{group.title}</span>
+                          {group.source && (
+                            <small className="wb-group-source">
+                              {group.custom ? '自定义' : group.source}
+                            </small>
+                          )}
+                        </button>
+
+                        <div className="wb-group-meta">
+                          <span
+                            className={'wb-group-count' + (count > 0 ? ' has-active' : '')}
+                            id={groupId + '-count'}
                           >
-                            <ChevronRight />
-                            <span className="assignment-group-title" title={group.title}>
-                              {group.title}
-                            </span>
-                            {group.source && (
-                              <small className="assignment-group-source">
-                                {group.custom ? '自定义' : group.source}
-                              </small>
-                            )}
-                            <span
-                              className={'assignment-group-count' + (count > 0 ? ' has-active' : '')}
-                              id={groupId + '-count'}
-                            >
-                              {filtered ? '筛选内已选 ' : '已选 '}
-                              {count} / {ids.length} 项
-                            </span>
-                          </button>
+                            已选 {count} / {ids.length} 项
+                          </span>
                           <button
                             type="button"
                             className={'auto-include-btn' + (subscribed ? ' active' : '')}
                             aria-pressed={subscribed}
                             disabled={busy}
-                            title={
-                              subscribed
-                                ? '已开启整组自动纳入：本组后续新增资源会自动加入。点击关闭自动纳入'
-                                : '开启整组自动纳入：绑定整个分组，后续新增成员自动加入并同步软链接'
-                            }
+                            aria-label={'自动纳入分组（新增成员自动同步） · ' + name}
+                            title="自动纳入分组（新增成员自动同步）"
                             onClick={() => toggleAutoInclude(group.key)}
                           >
                             <Sparkles />
@@ -1933,7 +2208,7 @@ export function Assignments({
                           {grouped.length > 1 && (
                             <button
                               type="button"
-                              className="icon-btn small resource-group-solo"
+                              className="icon-btn small wb-group-solo"
                               title={`仅展开「${group.title}」`}
                               aria-label={`仅展开 ${group.title}`}
                               onClick={() => soloGroup(group.key)}
@@ -1943,104 +2218,23 @@ export function Assignments({
                           )}
                         </div>
                       </div>
-                      <div
-                        className="assignment-group-members"
-                        id={groupId}
-                        role="presentation"
-                        hidden={closed}
-                      >
-                        {!closed &&
-                          group.assets.map((asset) => {
-                            const linkRow = !pending ? rowByAsset.get(asset.id) : undefined
-                            const viaGroup = isAssetViaGroup(draft, activeTool, asset)
-                            return (
-                              <div className="assign-row" key={asset.id} role="row">
-                                <div role="cell" className="assignment-resource-cell">
-                                  <label className="assignment-resource-choice">
-                                    <input
-                                      type="checkbox"
-                                      aria-label={
-                                        toolNames[activeTool] + ' · 分配 ' + asset.name + ' · ' + asset.id
-                                      }
-                                      checked={activeIds.includes(asset.id)}
-                                      disabled={busy}
-                                      onChange={(event) => select([asset.id], event.target.checked)}
-                                    />
-                                    <ResourceIcon kind={asset.kind} category={asset.category} />
-                                    <span className="assignment-resource-text">
-                                      <span className="assignment-resource-title-line">
-                                        <strong>{asset.name}</strong>
-                                        {viaGroup && <span className="via-group-pill">自动纳入</span>}
-                                      </span>
-                                      <small>
-                                        {[
-                                          kindNames[asset.kind],
-                                          asset.category,
-                                          sourceLabel(asset),
-                                          asset.summary || (asset.slug !== asset.name ? asset.slug : ''),
-                                        ]
-                                          .filter(Boolean)
-                                          .join(' · ')}
-                                      </small>
-                                    </span>
-                                  </label>
-                                </div>
-                                <div className="assignment-scope" role="cell">
-                                  <div className="assignment-scope-row">
-                                    <span>{scopeDetails(asset, draftScopes.get(asset.id) || []).join('、')}</span>
-                                    {linkRow && (
-                                      <span
-                                        className={'chip ' + linkRow.action}
-                                        title={linkRow.destination || linkRow.reason}
-                                      >
-                                        {linkRow.action === 'keep' && <CheckCircle2 size={12} />}
-                                        {actionLabels[linkRow.action]}
-                                      </span>
-                                    )}
-                                  </div>
-                                  {linkRow?.action === 'conflict' && linkRow.reason && (
-                                    <small className="conflict-hint">{linkRow.reason}</small>
-                                  )}
-                                  {!global &&
-                                    assignedIds(data.targets[0].assignments, activeTool).includes(
-                                      asset.id,
-                                    ) &&
-                                    linkRow?.action !== 'inherited' && (
-                                      <small className="inherited">全局已分配</small>
-                                    )}
-                                </div>
-                              </div>
-                            )
-                          })}
-                      </div>
                     </div>
-                  )
-                })}
-              </div>
-            </div>
-          </>
-        )}
-        <footer className="assignment-footer assignment-status">
-          {pending ? (
-            <div className="assignment-draft" role="status">
-              <span>
-                {pendingToolCount} 个工具有未保存的修改。{!global && '保存或放弃后可切换项目。'}
-              </span>
-              <div className="assignment-draft-actions">
-                <button className="link" disabled={busy} onClick={() => setPending(undefined)}>
-                  放弃修改
-                </button>
-                <button className="primary compact" disabled={busy} onClick={handleSaveAndSync}>
-                  {busy ? <LoaderCircle className="spin" /> : <Save />}
-                  {!global && !project.path ? '保存分配清单' : '保存并同步链接'}
-                </button>
-              </div>
-            </div>
-          ) : (
-            '切换工具会保留草稿，分组折叠状态会自动跨页记忆。保存时自动为已绑定目录同步软链接。'
-          )}
-        </footer>
-      </section>
+                    <div
+                      className="wb-group-members"
+                      id={groupId}
+                      role="presentation"
+                      hidden={closed}
+                    >
+                      {!closed && group.assets.map(renderResourceRow)}
+                    </div>
+                  </div>
+                )
+              })
+            )}
+          </div>
+        </div>
+      )}
+
       {linkModal.open && (
         <LinkSyncModal
           scopeMode={project.id}
@@ -2049,6 +2243,6 @@ export function Assignments({
           close={() => setLinkModal({ open: false })}
         />
       )}
-    </div>
+    </section>
   )
 }

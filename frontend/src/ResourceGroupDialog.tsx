@@ -106,12 +106,16 @@ export function ResourceGroupDialog({ assets, close }: { assets: Asset[]; close:
             <div>
               <strong>{asset.name}</strong>
               <small>
-                {asset.id} ·{' '}
+                <code>{asset.id}</code> ·{' '}
                 {asset.upstream
                   ? providerLabels[asset.upstream.provider] + ' / ' + asset.upstream.repo
                   : '本地 / ' + localGroupName(asset)}
               </small>
-              {action === 'fork' && source && <small>上游路径 · {source.path || '仓库根目录'}</small>}
+              {action === 'fork' && source && (
+                <small>
+                  上游路径 · <code>{source.path || '/'}</code>
+                </small>
+              )}
               <small>{scopeDetails(asset, assigned.get(asset.id) || []).join('、')}</small>
             </div>
           </li>
@@ -144,7 +148,7 @@ export function ResourceGroupDialog({ assets, close }: { assets: Asset[]; close:
             )}
           </div>
 
-          <div className="resource-group-actions" role="group" aria-label="选择维护方式">
+          <div className="segments resource-group-actions" role="group" aria-label="选择维护方式">
             <button
               type="button"
               disabled={busy}

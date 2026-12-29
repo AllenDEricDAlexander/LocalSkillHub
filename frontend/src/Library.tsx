@@ -761,39 +761,41 @@ export function Library() {
           <div className="page-heading">
             <h1>资源库</h1>
             <div className="buttons">
-              <button onClick={() => manager.add(initial)}>从上游导入</button>
-              <button className="primary" onClick={() => newResource(initial)}>
+              <button type="button" onClick={() => manager.add(initial)}>
+                从上游导入
+              </button>
+              <button type="button" className="primary" onClick={() => newResource(initial)}>
                 <Plus />
-                新建资源
+                新建本地
               </button>
             </div>
           </div>
           <section className="welcome">
             <div className="welcome-copy">
-              <h2>从本机导入资源</h2>
-              <p>选择已有的 Skill 文件夹或 Subagent TOML 文件，将它们集中存放在当前仓库。</p>
-              <button className="primary" onClick={importLocal}>
+              <h2>导入本机已有资源</h2>
+              <p>扫描现有的 Skill 文件夹或 Subagent TOML 文件，集中纳入当前工作区管理。</p>
+              <button type="button" className="primary" onClick={importLocal}>
                 <FolderInput />
                 导入资源
               </button>
             </div>
             <img alt="" className="welcome-art" src="/library.svg" />
           </section>
-          <h2 className="section-title">从模板创建</h2>
+          <h2 className="section-title">新建模板</h2>
           <div className="starter-grid">
-            <button className="starter" onClick={() => newResource('skill')}>
+            <button type="button" className="starter" onClick={() => newResource('skill')}>
               <span className="starter-icon">
                 <CodeXml />
               </span>
               <ArrowUpRight className="arrow" />
               <strong>Skill</strong>
-              <p>用 Markdown 定义可复用的工作流程，支持 Codex 和 Claude Code。</p>
+              <p>用 Markdown 定义可复用的工作流程，支持 Codex、Claude Code 等本机工具。</p>
               <span className="filetype">
                 <FileText />
                 SKILL.md
               </span>
             </button>
-            <button className="starter agent" onClick={() => newResource('subagent')}>
+            <button type="button" className="starter agent" onClick={() => newResource('subagent')}>
               <span className="starter-icon">
                 <Bot />
               </span>

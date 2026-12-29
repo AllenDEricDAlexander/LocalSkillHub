@@ -110,7 +110,7 @@ export function UpstreamFilter({ value, options, onChange }: Props) {
                 <span>{row.key === value && <Check />}</span>
                 <span>{row.repo}</span>
                 {row.provider && <small>{providerLabels[row.provider]}</small>}
-                {row.provider && <b>{row.count}</b>}
+                {row.provider && <code>{row.count}</code>}
               </div>
             ))}
           </div>

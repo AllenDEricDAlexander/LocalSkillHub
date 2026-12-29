@@ -6,6 +6,10 @@ import {
   Braces,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   Clapperboard,
   CodeXml,
   Copy,
@@ -53,7 +57,7 @@ export function ResourceIcon({ kind, category = '' }: { kind: Kind; category?: s
 export function Alert({ children }: { children: ReactNode }) {
   return children ? (
     <div className="alert" role="alert">
-      <AlertCircle size={17} />
+      <AlertCircle size={15} />
       <div>{children}</div>
     </div>
   ) : null
@@ -61,7 +65,7 @@ export function Alert({ children }: { children: ReactNode }) {
 export function Loading() {
   return (
     <div className="loading" role="status">
-      <LoaderCircle className="spin" size={21} /> 载入中
+      <LoaderCircle className="spin" size={18} /> 载入中
     </div>
   )
 }
@@ -340,6 +344,122 @@ export function Select({
       </select>
       <ChevronDown />
     </div>
+  )
+}
+
+function buildPageNumbers(current: number, totalPages: number): (number | '...')[] {
+  if (totalPages <= 7) return Array.from({ length: totalPages }, (_, i) => i + 1)
+  const pages: (number | '...')[] = [1]
+  const start = Math.max(2, current - 1)
+  const end = Math.min(totalPages - 1, current + 1)
+  if (start > 2) pages.push('...')
+  for (let p = start; p <= end; p++) pages.push(p)
+  if (end < totalPages - 1) pages.push('...')
+  pages.push(totalPages)
+  return pages
+}
+
+export function PaginationBar({
+  total,
+  page,
+  pageSize,
+  pageSizes = [10, 20, 50],
+  unit = '条',
+  disabled = false,
+  onPageChange,
+  onPageSizeChange,
+}: {
+  total: number
+  page: number
+  pageSize: number
+  pageSizes?: number[]
+  unit?: string
+  disabled?: boolean
+  onPageChange: (next: number) => void
+  onPageSizeChange: (size: number) => void
+}) {
+  const totalPages = Math.max(1, Math.ceil(total / pageSize))
+  const current = Math.min(Math.max(1, page), totalPages)
+  return (
+    <footer className="app-pagination" aria-label="分页导航">
+      <div className="app-pagination-info">
+        <span>
+          共 <strong>{total.toLocaleString()}</strong> {unit} · 第 <strong>{current}</strong> / {totalPages} 页
+        </span>
+        <Select
+          label="每页显示数量"
+          value={String(pageSize)}
+          disabled={disabled}
+          onChange={(v) => onPageSizeChange(Number(v))}
+        >
+          {pageSizes.map((size) => (
+            <option key={size} value={String(size)}>
+              {size} {unit} / 页
+            </option>
+          ))}
+        </Select>
+      </div>
+      {totalPages > 1 && (
+        <div className="app-pagination-controls">
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="首页"
+            title="首页"
+            disabled={current <= 1 || disabled}
+            onClick={() => onPageChange(1)}
+          >
+            <ChevronsLeft />
+          </button>
+          <button
+            type="button"
+            disabled={current <= 1 || disabled}
+            onClick={() => onPageChange(current - 1)}
+          >
+            <ChevronLeft />
+            上一页
+          </button>
+          <div className="app-pagination-numbers">
+            {buildPageNumbers(current, totalPages).map((item, idx) =>
+              item === '...' ? (
+                <span key={'dots-' + idx} className="page-ellipsis">
+                  …
+                </span>
+              ) : (
+                <button
+                  key={item}
+                  type="button"
+                  className="page-num-btn"
+                  aria-current={item === current ? 'page' : undefined}
+                  disabled={disabled}
+                  onClick={() => onPageChange(item)}
+                >
+                  {item}
+                </button>
+              ),
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={current >= totalPages || disabled}
+            onClick={() => onPageChange(current + 1)}
+          >
+            下一页
+            <ChevronRight />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="末页"
+            title="末页"
+            disabled={current >= totalPages || disabled}
+            onClick={() => onPageChange(totalPages)}
+          >
+            <ChevronsRight />
+          </button>
+        </div>
+      )}
+    </footer>
   )
 }
 export function useTask() {

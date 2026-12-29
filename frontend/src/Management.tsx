@@ -3,12 +3,7 @@ import {
   ArrowDownToLine,
   ArrowUpFromLine,
   Check,
-  ChevronLeft,
-  ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
   FileClock,
-  FolderGit2,
   GitBranch,
   RefreshCw,
   RotateCcw,
@@ -39,6 +34,7 @@ import {
   Empty,
   Loading,
   Modal,
+  PaginationBar,
   PathField,
   SearchBox,
   Select,
@@ -46,10 +42,39 @@ import {
   useTask,
 } from './ui'
 
-const label = (key: string) =>
+const actionText = (key: string) =>
   ({ rollback: '回滚', merge: '合并资源' })[key as 'rollback' | 'merge'] ||
   actionLabels[key as LinkRow['action']] ||
   key
+
+function auditTime(iso: string) {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function truncateMiddlePath(path: string, maxLen = 56) {
+  if (!path || path.length <= maxLen) return path
+  const head = Math.ceil((maxLen - 1) * 0.42)
+  const tail = maxLen - 1 - head
+  return `${path.slice(0, head)}…${path.slice(path.length - tail)}`
+}
+
+function actionDotTone(action: string, status: 'success' | 'error') {
+  if (status === 'error') return 'error'
+  if (action === 'remove' || action === 'rollback') return 'neutral'
+  if (action === 'adopt') return 'warn'
+  return 'ok'
+}
+
+function gitStatusInfo(raw: string) {
+  const code = raw.trim()
+  if (code === '??' || code === 'A') return { label: '新增', tone: 'ok' }
+  if (code === 'D') return { label: '移除', tone: 'error' }
+  if (code === 'R') return { label: '重命名', tone: 'info' }
+  return { label: '修改', tone: 'info' }
+}
 
 function buildClientPage(
   rows: HistoryRow[],
@@ -104,27 +129,17 @@ function buildClientPage(
   }
 }
 
-function pageNumbers(current: number, totalPages: number): (number | '...')[] {
-  if (totalPages <= 7) return Array.from({ length: totalPages }, (_, i) => i + 1)
-  const pages: (number | '...')[] = [1]
-  const start = Math.max(2, current - 1)
-  const end = Math.min(totalPages - 1, current + 1)
-  if (start > 2) pages.push('...')
-  for (let p = start; p <= end; p++) pages.push(p)
-  if (end < totalPages - 1) pages.push('...')
-  pages.push(totalPages)
-  return pages
-}
-
 export function HistoryPage() {
   const { refresh, data } = useHub()
   const { busy, error, run, setError } = useTask()
   const [response, setResponse] = useState<HistoryPageResponse>()
+  const [rollbackableCount, setRollbackableCount] = useState<number>(0)
   const [loading, setLoading] = useState(true)
+  const [reloadTick, setReloadTick] = useState(0)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState<number>(() => {
     const saved = Number(storageGet('lsh-history-size') || 0)
-    return [20, 50, 100].includes(saved) ? saved : 20
+    return [10, 15, 30, 50, 100].includes(saved) ? saved : 15
   })
   const [targetId, setTargetId] = useState('')
   const [tool, setTool] = useState('')
@@ -135,7 +150,7 @@ export function HistoryPage() {
   const [selected, setSelected] = useState<HistoryRow>()
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedQuery(query), 180)
+    const timer = window.setTimeout(() => setDebouncedQuery(query), 160)
     return () => window.clearTimeout(timer)
   }, [query])
 
@@ -151,12 +166,29 @@ export function HistoryPage() {
       status,
       query: debouncedQuery,
     }
-    hub<HistoryPageResponse | HistoryRow[]>('history', params)
-      .then((res) => {
+    const pagePromise = hub<HistoryPageResponse | HistoryRow[]>('history', params)
+    const rbPromise =
+      status === 'rollbackable' && !targetId && !tool && !action && !debouncedQuery
+        ? null
+        : hub<HistoryPageResponse | HistoryRow[]>('history', {
+            page: 1,
+            page_size: 1,
+            status: 'rollbackable',
+          }).catch(() => null)
+
+    Promise.all([pagePromise, rbPromise])
+      .then(([res, rbRes]) => {
         if (!active) return
         const normalized = Array.isArray(res) ? buildClientPage(res, params) : res
         setResponse(normalized)
         if (normalized.page !== page) setPage(normalized.page)
+        if (status === 'rollbackable' && !targetId && !tool && !action && !debouncedQuery) {
+          setRollbackableCount(normalized.total)
+        } else if (rbRes) {
+          setRollbackableCount(
+            Array.isArray(rbRes) ? rbRes.filter((r) => r.can_rollback).length : rbRes.total,
+          )
+        }
       })
       .catch((e) => {
         if (active) setError(errorText(e))
@@ -167,7 +199,7 @@ export function HistoryPage() {
     return () => {
       active = false
     }
-  }, [data, page, pageSize, targetId, tool, action, status, debouncedQuery])
+  }, [data, reloadTick, page, pageSize, targetId, tool, action, status, debouncedQuery])
 
   const targetNames = useMemo(
     () =>
@@ -210,9 +242,11 @@ export function HistoryPage() {
   }, [facets])
 
   const hasFilters = !!(targetId || tool || action || status || query.trim())
-  const total = response?.total || 0
-  const totalPages = Math.max(1, Math.ceil(total / pageSize))
-  const currentPage = response?.page || 1
+  const total = response?.total ?? 0
+  const allTotal = facets?.total ?? 0
+  const successCount = facets?.statuses.success ?? 0
+  const errorCount = facets?.statuses.error ?? 0
+  const currentPage = response?.page ?? 1
 
   function resetFilters() {
     setTargetId('')
@@ -225,269 +259,408 @@ export function HistoryPage() {
   }
 
   return (
-    <div className="history-page">
-      <div className="page-heading">
-        <div>
+    <div className="history-workbench">
+      {/* 1-Row Compact Topbar */}
+      <header className="mgmt-topbar">
+        <div className="mgmt-topbar-left">
           <h1>操作记录</h1>
-          <p>
-            本机软链接创建、接管、合并与回滚的完整历史记录。回滚仅还原此设备上的本机链接，共享分配清单保持不变。
-          </p>
-        </div>
-        {facets && facets.total > 0 && (
-          <div className="history-summary-badges">
-            <span className="chip">总计 {facets.total.toLocaleString()} 条</span>
-            {(facets.statuses.error || 0) > 0 && (
-              <span className="chip conflict">失败 {facets.statuses.error}</span>
+          <div className="mgmt-topbar-metrics" aria-label="记录统计">
+            <span>
+              共 <strong>{(hasFilters ? total : allTotal).toLocaleString()}</strong> 条
+            </span>
+            <i aria-hidden="true" />
+            <span>
+              可回滚 <strong>{rollbackableCount.toLocaleString()}</strong> 条
+            </span>
+            {errorCount > 0 && (
+              <>
+                <i aria-hidden="true" />
+                <span className="metric-err">
+                  失败 <strong>{errorCount.toLocaleString()}</strong> 条
+                </span>
+              </>
             )}
           </div>
+        </div>
+
+        <div className="mgmt-topbar-right">
+          <button
+            type="button"
+            className="mgmt-compact-btn"
+            disabled={loading}
+            onClick={() => {
+              setError('')
+              setReloadTick((n) => n + 1)
+            }}
+          >
+            <RefreshCw size={14} className={loading ? 'spin' : ''} />
+            <span>刷新</span>
+          </button>
+        </div>
+      </header>
+
+      {/* 1-Row Multi-Dimensional Filter Bar */}
+      <div className="history-filter-bar" role="group" aria-label="操作记录筛选">
+        <SearchBox
+          value={query}
+          set={(v) => {
+            setQuery(v)
+            setPage(1)
+          }}
+          placeholder="搜索资源、路径、备注…"
+        />
+
+        <div className="segments compact-seg" role="group" aria-label="记录状态筛选">
+          <button
+            type="button"
+            aria-pressed={status === ''}
+            onClick={() => {
+              setStatus('')
+              setPage(1)
+            }}
+          >
+            全部{facets ? ` (${allTotal})` : ''}
+          </button>
+          <button
+            type="button"
+            aria-pressed={status === 'rollbackable'}
+            onClick={() => {
+              setStatus('rollbackable')
+              setPage(1)
+            }}
+          >
+            可回滚{facets ? ` (${rollbackableCount})` : ''}
+          </button>
+          <button
+            type="button"
+            aria-pressed={status === 'error'}
+            onClick={() => {
+              setStatus('error')
+              setPage(1)
+            }}
+          >
+            失败{facets ? ` (${errorCount})` : ''}
+          </button>
+          <button
+            type="button"
+            aria-pressed={status === 'success'}
+            onClick={() => {
+              setStatus('success')
+              setPage(1)
+            }}
+          >
+            成功{facets ? ` (${successCount})` : ''}
+          </button>
+        </div>
+
+        <Select
+          label="按目标筛选"
+          value={targetId}
+          onChange={(v) => {
+            setTargetId(v)
+            setPage(1)
+          }}
+        >
+          <option value="">全部目标</option>
+          {targetOptions.map(([id, cnt]) => (
+            <option key={id} value={id}>
+              {targetNames.get(id) || id} ({cnt})
+            </option>
+          ))}
+        </Select>
+
+        <Select
+          label="按工具筛选"
+          value={tool}
+          onChange={(v) => {
+            setTool(v)
+            setPage(1)
+          }}
+        >
+          <option value="">全部工具</option>
+          {toolOptions.map((item) => (
+            <option key={item.tool} value={item.tool}>
+              {item.name} ({item.count})
+            </option>
+          ))}
+        </Select>
+
+        <Select
+          label="按动作筛选"
+          value={action}
+          onChange={(v) => {
+            setAction(v)
+            setPage(1)
+          }}
+        >
+          <option value="">全部动作</option>
+          {actionOptions.map(([act, cnt]) => (
+            <option key={act} value={act}>
+              {actionText(act)} ({cnt})
+            </option>
+          ))}
+        </Select>
+
+        {hasFilters && (
+          <button type="button" className="link history-reset-btn" onClick={resetFilters}>
+            重置
+          </button>
         )}
       </div>
 
-      {facets && facets.total > 0 && (
-        <div className="history-filters" role="group" aria-label="操作记录筛选">
-          <SearchBox
-            value={query}
-            set={(v) => {
-              setQuery(v)
-              setPage(1)
-            }}
-            placeholder="搜索资源 ID、目标路径或消息"
-          />
-          <Select
-            label="按作用域或项目筛选"
-            value={targetId}
-            onChange={(v) => {
-              setTargetId(v)
-              setPage(1)
-            }}
-          >
-            <option value="">全部作用域 ({facets.total})</option>
-            {targetOptions.map(([id, cnt]) => (
-              <option key={id} value={id}>
-                {targetNames.get(id) || id} ({cnt})
-              </option>
-            ))}
-          </Select>
-          <Select
-            label="按操作类型筛选"
-            value={action}
-            onChange={(v) => {
-              setAction(v)
-              setPage(1)
-            }}
-          >
-            <option value="">全部操作类型</option>
-            {actionOptions.map(([act, cnt]) => (
-              <option key={act} value={act}>
-                {label(act)} ({cnt})
-              </option>
-            ))}
-          </Select>
-          <Select
-            label="按执行状态筛选"
-            value={status}
-            onChange={(v) => {
-              setStatus(v as typeof status)
-              setPage(1)
-            }}
-          >
-            <option value="">全部状态</option>
-            <option value="rollbackable">可回滚操作</option>
-            <option value="success">执行成功 ({facets.statuses.success || 0})</option>
-            {(facets.statuses.error || 0) > 0 && (
-              <option value="error">执行失败 ({facets.statuses.error})</option>
-            )}
-          </Select>
-          {(toolOptions.length > 0 || tool) && (
-            <Select
-              label="按工具筛选"
-              value={tool}
-              onChange={(v) => {
-                setTool(v)
-                setPage(1)
-              }}
-            >
-              <option value="">全部工具</option>
-              {toolOptions.map((item) => (
-                <option key={item.tool} value={item.tool}>
-                  {item.name} ({item.count})
-                </option>
-              ))}
-            </Select>
-          )}
-          {hasFilters && (
-            <button type="button" className="link" onClick={resetFilters}>
-              清除筛选
-            </button>
-          )}
+      {!selected && error && (
+        <div className="mgmt-alert-strip">
+          <Alert>{error}</Alert>
         </div>
       )}
 
-      {!selected && <Alert>{error}</Alert>}
-      {!response && loading && !error && <Loading />}
-
-      {response &&
-        (!response.items.length ? (
+      {/* Inner-Scrolling Audit Table */}
+      <div className="history-table-viewport">
+        {!response && loading && !error ? (
+          <Loading />
+        ) : response && !response.items.length ? (
           <Empty
             icon={<FileClock />}
             title={hasFilters ? '没有符合筛选条件的操作记录' : '暂无操作记录'}
             description={
               hasFilters
-                ? '调整或重置筛选条件查看其他操作历史。'
-                : '在全局分配或项目管理中同步链接后，执行结果与可回滚操作会显示在这里。'
+                ? '可调整状态、目标、工具或搜索关键词查看其他审计记录。'
+                : '在全局分配或项目管理中执行链接同步后，本机创建、接管与回滚记录会显示在此处。'
             }
           >
-            {hasFilters && <button onClick={resetFilters}>重置筛选条件</button>}
+            {hasFilters && (
+              <button type="button" onClick={resetFilters}>
+                重置筛选条件
+              </button>
+            )}
           </Empty>
         ) : (
-          <>
-            <div className="table-panel event-list">
-              {response.items.map((r) => {
-                const friendlyAsset = assetNames.get(r.asset_id)
-                const friendlyTarget = targetNames.get(r.target_id) || r.target_id
-                return (
-                  <div key={r.id} className="event">
-                    <FileClock aria-hidden="true" />
-                    <div className="flex">
-                      <div className="event-header-row">
-                        <div className="event-title-group">
-                          <strong>{friendlyAsset || r.asset_id}</strong>
-                          {friendlyAsset && <code>{r.asset_id}</code>}
-                          <span className={'chip ' + (r.status === 'success' ? 'keep' : 'conflict')}>
-                            {label(r.action)} · {r.status === 'success' ? '成功' : '失败'}
-                          </span>
-                        </div>
-                        <time className="event-time">{time(r.created_at)}</time>
-                      </div>
-                      <div className="event-meta">
-                        <span>作用域：{friendlyTarget}</span>
-                        {r.tool && <span>· 工具：{linkedToolNames(r)}</span>}
-                        {r.message && r.status === 'success' && <span>· {r.message}</span>}
-                      </div>
-                      {r.destination && <CopyPath text={r.destination} />}
-                      {r.status === 'error' && <Alert>{r.message}</Alert>}
-                    </div>
-                    {r.can_rollback && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setError('')
-                          setSelected(r)
-                        }}
-                      >
-                        <RotateCcw />
-                        回滚
-                      </button>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
-
-            <footer className="history-pagination" aria-label="操作记录分页">
-              <div className="history-page-info">
-                <span>
-                  共 <strong>{total.toLocaleString()}</strong> 条记录 · 第 <strong>{currentPage}</strong> /{' '}
-                  {totalPages} 页
-                </span>
-                <Select
-                  label="每页条数"
-                  value={String(pageSize)}
-                  onChange={(v) => {
-                    const nextSize = Number(v)
-                    setPageSize(nextSize)
-                    setPage(1)
-                    storageSet('lsh-history-size', String(nextSize))
-                  }}
-                >
-                  <option value="20">20 条 / 页</option>
-                  <option value="50">50 条 / 页</option>
-                  <option value="100">100 条 / 页</option>
-                </Select>
-              </div>
-              {totalPages > 1 && (
-                <div className="history-page-controls">
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    aria-label="首页"
-                    title="首页"
-                    disabled={currentPage <= 1 || loading}
-                    onClick={() => setPage(1)}
-                  >
-                    <ChevronsLeft />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={currentPage <= 1 || loading}
-                    onClick={() => setPage(currentPage - 1)}
-                  >
-                    <ChevronLeft />
-                    上一页
-                  </button>
-                  <div className="history-page-numbers">
-                    {pageNumbers(currentPage, totalPages).map((item, idx) =>
-                      item === '...' ? (
-                        <span key={'dots-' + idx} className="page-ellipsis">
-                          …
+          response && (
+            <table className="history-table">
+              <thead>
+                <tr>
+                  <th scope="col" className="col-time">
+                    时间
+                  </th>
+                  <th scope="col" className="col-action">
+                    动作
+                  </th>
+                  <th scope="col" className="col-asset">
+                    资源
+                  </th>
+                  <th scope="col" className="col-scope">
+                    目标与工具
+                  </th>
+                  <th scope="col" className="col-path">
+                    目标路径 / 说明
+                  </th>
+                  <th scope="col" className="col-op">
+                    操作
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {response.items.map((r) => {
+                  const friendlyAsset = assetNames.get(r.asset_id)
+                  const friendlyTarget = targetNames.get(r.target_id) || r.target_id
+                  const toolLabel = r.tool ? linkedToolNames(r) : ''
+                  const dotTone = actionDotTone(r.action, r.status)
+                  const pathDisplay = r.destination
+                    ? truncateMiddlePath(r.destination, 58)
+                    : r.message || '—'
+                  return (
+                    <tr
+                      key={r.id}
+                      className={'history-row' + (r.status === 'error' ? ' is-error' : '')}
+                      onClick={() => {
+                        setError('')
+                        setSelected(r)
+                      }}
+                    >
+                      <td className="col-time" title={time(r.created_at)}>
+                        <code>{auditTime(r.created_at)}</code>
+                      </td>
+                      <td className="col-action">
+                        <span className="audit-action-cell">
+                          <i className={`status-dot ${dotTone}`} aria-hidden="true" />
+                          <span>{actionText(r.action)}</span>
+                          {r.status === 'error' && <em className="audit-err-tag">失败</em>}
                         </span>
-                      ) : (
-                        <button
-                          key={item}
-                          type="button"
-                          className="page-num-btn"
-                          aria-current={item === currentPage ? 'page' : undefined}
-                          disabled={loading}
-                          onClick={() => setPage(item)}
-                        >
-                          {item}
-                        </button>
-                      ),
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    disabled={currentPage >= totalPages || loading}
-                    onClick={() => setPage(currentPage + 1)}
-                  >
-                    下一页
-                    <ChevronRight />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    aria-label="末页"
-                    title="末页"
-                    disabled={currentPage >= totalPages || loading}
-                    onClick={() => setPage(totalPages)}
-                  >
-                    <ChevronsRight />
-                  </button>
-                </div>
-              )}
-            </footer>
-          </>
-        ))}
+                      </td>
+                      <td className="col-asset" title={r.asset_id}>
+                        <span className="audit-asset-name">{friendlyAsset || r.asset_id}</span>
+                      </td>
+                      <td
+                        className="col-scope"
+                        title={toolLabel ? `${friendlyTarget} · ${toolLabel}` : friendlyTarget}
+                      >
+                        <span>
+                          {friendlyTarget}
+                          {toolLabel ? ` · ${toolLabel}` : ''}
+                        </span>
+                      </td>
+                      <td className="col-path" title={r.destination || r.message}>
+                        {r.destination ? (
+                          <code className="audit-path-code">{pathDisplay}</code>
+                        ) : (
+                          <span className="audit-note-text">{r.message || '—'}</span>
+                        )}
+                        {r.status === 'error' && r.destination && r.message && (
+                          <span className="audit-err-inline"> · {r.message}</span>
+                        )}
+                      </td>
+                      <td className="col-op" onClick={(e) => e.stopPropagation()}>
+                        {r.can_rollback ? (
+                          <button
+                            type="button"
+                            className="audit-op-btn rollback"
+                            onClick={() => {
+                              setError('')
+                              setSelected(r)
+                            }}
+                          >
+                            <RotateCcw size={12} />
+                            回滚
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="audit-op-btn quiet"
+                            onClick={() => {
+                              setError('')
+                              setSelected(r)
+                            }}
+                          >
+                            详情
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          )
+        )}
+      </div>
+
+      {/* Pinned Bottom PaginationBar */}
+      {response && total > 0 && (
+        <PaginationBar
+          total={total}
+          page={currentPage}
+          pageSize={pageSize}
+          pageSizes={[10, 15, 30, 50, 100]}
+          unit="条"
+          disabled={loading}
+          onPageChange={setPage}
+          onPageSizeChange={(nextSize) => {
+            setPageSize(nextSize)
+            setPage(1)
+            storageSet('lsh-history-size', String(nextSize))
+          }}
+        />
+      )}
 
       {selected && (
-        <Modal title="回滚链接操作" locked={busy} close={() => setSelected(undefined)}>
+        <Modal
+          title={`操作详情 · ${actionText(selected.action)}`}
+          locked={busy}
+          close={() => setSelected(undefined)}
+          wide
+        >
           <form
             onSubmit={(e) => {
               e.preventDefault()
+              if (!selected.can_rollback) {
+                setSelected(undefined)
+                return
+              }
               void run(async () => {
                 const res = await hub<ActionResult>('rollback', { event_id: selected.id })
                 if (res.errors.length) throw new Error(res.errors.join('\n'))
                 setSelected(undefined)
-                await refresh('已回滚链接操作')
+                setReloadTick((n) => n + 1)
+                await refresh('已回滚此链接操作')
               })
             }}
           >
-            <div className="modal-body">
-              <p>确认撤销「{label(selected.action)}」并还原下列位置的状态？</p>
-              <CopyPath text={selected.destination} />
+            <div className="modal-body audit-detail-modal">
+              <dl className="audit-detail-grid">
+                <div>
+                  <dt>执行时间</dt>
+                  <dd>{time(selected.created_at)}</dd>
+                </div>
+                <div>
+                  <dt>动作与状态</dt>
+                  <dd>
+                    <span className="audit-action-cell">
+                      <i
+                        className={`status-dot ${actionDotTone(selected.action, selected.status)}`}
+                        aria-hidden="true"
+                      />
+                      {actionText(selected.action)} · {selected.status === 'success' ? '执行成功' : '执行失败'}
+                    </span>
+                  </dd>
+                </div>
+                <div>
+                  <dt>涉及资源</dt>
+                  <dd>
+                    {assetNames.get(selected.asset_id) || selected.asset_id}{' '}
+                    <code className="muted-code">({selected.asset_id})</code>
+                  </dd>
+                </div>
+                <div>
+                  <dt>目标与工具</dt>
+                  <dd>
+                    {targetNames.get(selected.target_id) || selected.target_id}
+                    {selected.tool ? ` · ${linkedToolNames(selected)}` : ''}
+                  </dd>
+                </div>
+              </dl>
+
+              {selected.destination && (
+                <div className="audit-detail-block">
+                  <small>本机目标路径</small>
+                  <CopyPath text={selected.destination} />
+                </div>
+              )}
+
+              {selected.message && (
+                <div className="audit-detail-block">
+                  <small>{selected.status === 'error' ? '错误信息' : '备份路径 / 执行说明'}</small>
+                  {selected.message.startsWith('/') || selected.message.includes('\\') ? (
+                    <CopyPath text={selected.message} />
+                  ) : (
+                    <div className={'audit-msg-box' + (selected.status === 'error' ? ' is-error' : '')}>
+                      {selected.message}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {selected.can_rollback && (
+                <p className="audit-rollback-hint">
+                  回滚将还原上述本机路径在此次操作前的软链接或备份文件，不会修改共享分配清单。
+                </p>
+              )}
+
               <Alert>{error}</Alert>
             </div>
-            <DialogButtons close={() => setSelected(undefined)} busy={busy} action="确认回滚" danger />
+            {selected.can_rollback ? (
+              <DialogButtons
+                close={() => setSelected(undefined)}
+                busy={busy}
+                action="回滚此操作"
+                danger
+              />
+            ) : (
+              <footer className="actions">
+                <button type="button" className="primary" onClick={() => setSelected(undefined)}>
+                  关闭
+                </button>
+              </footer>
+            )}
           </form>
         </Modal>
       )}
@@ -501,86 +674,179 @@ export function GitPage() {
   const [mode, setMode] = useState<'pull' | 'publish'>()
   const [message, setMessage] = useState('更新资源库和分配清单')
   const close = () => setMode(undefined)
+
   function open(action: 'pull' | 'publish') {
     setError('')
     setMode(action)
   }
-  if (!git) return gitError ? <Alert>{gitError}</Alert> : <Loading />
+
   return (
-    <>
-      <div className="page-heading">
-        <div>
+    <div className="git-workbench">
+      {/* 1-Row Compact Workbench Topbar */}
+      <header className="mgmt-topbar">
+        <div className="mgmt-topbar-left">
           <h1>Git 同步</h1>
-          <p>通过 origin 同步仓库资源和分配配置。本地路径与安装记录只保留在本机。</p>
-        </div>
-        <button
-          disabled={busy || !git.remote}
-          onClick={() =>
-            run(async () => {
-              await hub('git_fetch')
-              await refresh('远端状态已更新')
-            })
-          }
-        >
-          <RefreshCw className={busy ? 'spin' : ''} />
-          检查远端
-        </button>
-      </div>
-      {!mode && <Alert>{error}</Alert>}
-      <div className="git-summary">
-        <div className="identity">
-          <span className="resource-icon">
-            <FolderGit2 />
-          </span>
-          <div className="flex">
-            <strong>{git.remote || '未配置 origin'}</strong>
-            <small>
-              <GitBranch size={13} /> {git.branch || '无分支'} · {git.head || '尚无提交'}
-            </small>
-          </div>
-        </div>
-        <div className="git-counts">
-          <span>
-            <ArrowUpFromLine />
-            领先 {git.ahead} 个提交
-          </span>
-          <span>
-            <ArrowDownToLine />
-            落后 {git.behind} 个提交
-          </span>
-        </div>
-        {git.message && <p>{git.message}</p>}
-        <div className="buttons">
-          <button onClick={() => open('pull')} disabled={busy || !git.can_pull}>
-            <ArrowDownToLine />
-            拉取更新
-          </button>
-          <button className="primary" onClick={() => open('publish')} disabled={busy || !git.can_push}>
-            <ArrowUpFromLine />
-            提交并推送
-          </button>
-        </div>
-      </div>
-      <h2 className="section-title">资源变更 · {git.changes.length}</h2>
-      {git.other_changes > 0 && (
-        <div className="notice">另有 {git.other_changes} 处程序或其他文件变更，请在 Git 中单独处理。</div>
-      )}
-      {git.changes.length ? (
-        <div className="table-panel">
-          {git.changes.map((i) => (
-            <div className="change" key={i.path}>
-              <span className="chip blue">{i.status.trim() === '??' ? '新增' : i.status.trim()}</span>
-              <code>{i.path}</code>
+          {git && (
+            <div className="mgmt-topbar-metrics" aria-label="仓库同步状态">
+              <span>
+                <GitBranch size={13} /> <strong>{git.branch || '未初始化'}</strong>
+              </span>
+              <i aria-hidden="true" />
+              <span>
+                领先 <strong>{git.ahead}</strong>
+              </span>
+              <i aria-hidden="true" />
+              <span>
+                落后 <strong>{git.behind}</strong>
+              </span>
+              <i aria-hidden="true" />
+              <span>
+                待提交 <strong>{git.changes.length}</strong>
+              </span>
             </div>
-          ))}
+          )}
         </div>
-      ) : (
-        <div className="notice">
-          <Check />
-          资源库没有待提交的变更
-        </div>
-      )}
-      {mode && (
+
+        {git && (
+          <div className="mgmt-topbar-right">
+            <button
+              type="button"
+              className="mgmt-compact-btn"
+              disabled={busy || !git.remote}
+              onClick={() =>
+                run(async () => {
+                  await hub('git_fetch')
+                  await refresh('远端状态已更新')
+                })
+              }
+            >
+              <RefreshCw size={14} className={busy ? 'spin' : ''} />
+              <span>检查远端</span>
+            </button>
+            <button
+              type="button"
+              className="mgmt-compact-btn"
+              onClick={() => open('pull')}
+              disabled={busy || !git.can_pull}
+            >
+              <ArrowDownToLine size={14} />
+              <span>拉取更新</span>
+            </button>
+            <button
+              type="button"
+              className="primary mgmt-compact-btn"
+              onClick={() => open('publish')}
+              disabled={busy || !git.can_push}
+            >
+              <ArrowUpFromLine size={14} />
+              <span>提交并推送</span>
+            </button>
+          </div>
+        )}
+      </header>
+
+      {/* Inner-Scrollable Content Body */}
+      <div className="git-body">
+        {!git ? (
+          gitError ? (
+            <div className="git-inner-pad">
+              <Alert>{gitError}</Alert>
+            </div>
+          ) : (
+            <Loading />
+          )
+        ) : (
+          <div className="git-sections">
+            {!mode && error && <Alert>{error}</Alert>}
+
+            {/* Swiss Hairline Definition Table for Remote & Branch State */}
+            <section className="swiss-section" aria-label="远端与分支信息">
+              <div className="swiss-section-head">
+                <h2>远端与分支状态</h2>
+                <small>仅同步 library 与 targets 清单；本机 .local 状态不同步</small>
+              </div>
+              <dl className="swiss-kv-list">
+                <div className="swiss-kv-row">
+                  <dt>远端仓库 (origin)</dt>
+                  <dd>
+                    <code>{git.remote || '未配置 origin'}</code>
+                  </dd>
+                </div>
+                <div className="swiss-kv-row">
+                  <dt>当前分支与提交</dt>
+                  <dd>
+                    <code>{git.branch || '无分支'}</code>
+                    <span className="kv-sep">·</span>
+                    <code>{git.head || '尚无提交'}</code>
+                    {git.upstream && (
+                      <>
+                        <span className="kv-sep">→</span>
+                        <code className="muted-code">{git.upstream}</code>
+                      </>
+                    )}
+                  </dd>
+                </div>
+                {git.message && (
+                  <div className="swiss-kv-row">
+                    <dt>最新状态说明</dt>
+                    <dd>{git.message}</dd>
+                  </div>
+                )}
+              </dl>
+            </section>
+
+            {/* Pending Resource Changes Hairline Table */}
+            <section className="swiss-section" aria-label="资源变更清单">
+              <div className="swiss-section-head">
+                <h2>待提交资源变更 ({git.changes.length})</h2>
+                {git.other_changes > 0 && (
+                  <small className="git-other-note">
+                    另有 {git.other_changes} 处非资源库文件变更，请在 Git 客户端单独处理
+                  </small>
+                )}
+              </div>
+
+              {git.changes.length > 0 ? (
+                <table className="swiss-hairline-table">
+                  <thead>
+                    <tr>
+                      <th scope="col" className="col-git-status">
+                        状态
+                      </th>
+                      <th scope="col">文件路径</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {git.changes.map((item) => {
+                      const info = gitStatusInfo(item.status)
+                      return (
+                        <tr key={item.path}>
+                          <td className="col-git-status">
+                            <span className="audit-action-cell">
+                              <i className={`status-dot ${info.tone}`} aria-hidden="true" />
+                              <span>{info.label}</span>
+                            </span>
+                          </td>
+                          <td>
+                            <code>{item.path}</code>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              ) : (
+                <div className="git-clean-line" role="status">
+                  <Check size={15} />
+                  <span>工作区干净，资源库与分配清单没有待提交变更</span>
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+      </div>
+
+      {git && mode && (
         <Modal title={mode === 'pull' ? '拉取更新' : '提交并推送'} close={close} locked={busy}>
           <form
             onSubmit={(e) => {
@@ -603,12 +869,8 @@ export function GitPage() {
             <div className="modal-body">
               <p>
                 {mode === 'pull'
-                  ? '将快进更新当前分支。已链接的资源内容会立即改变，新增和移除链接可在全局分配或项目管理中同步。'
-                  : '将提交 ' +
-                    git.changes.length +
-                    ' 个资源文件变更，并推送本地待发布的资源提交至 origin/' +
-                    git.branch +
-                    '。'}
+                  ? '将快进更新当前分支。已链接的资源内容会立即更新，新增和移除链接可在全局分配或项目管理中同步。'
+                  : `将提交 ${git.changes.length} 个资源文件变更，并推送本地待发布提交至 origin/${git.branch}。`}
               </p>
               <code>{git.remote}</code>
               {mode === 'publish' && (
@@ -628,7 +890,7 @@ export function GitPage() {
           </form>
         </Modal>
       )}
-    </>
+    </div>
   )
 }
 
@@ -638,55 +900,61 @@ export function Settings() {
   const [projectDirs, setProjectDirs] = useState(() => allToolPaths(data.project_dirs))
   const [activeTool, setActiveTool] = useState<Tool>('codex')
   const { run, error, busy } = useTask()
+
   const defaultHomes = allToolPaths(data.defaults)
   const defaultProjects = allToolPaths(data.default_project_dirs)
   const resolvedHomes = allToolPaths(
     Object.fromEntries(tools.map((tool) => [tool, effectivePath(homes[tool], defaultHomes[tool])])),
   )
   const resolvedProjects = allToolPaths(
-    Object.fromEntries(tools.map((tool) => [tool, effectivePath(projectDirs[tool], defaultProjects[tool])])),
+    Object.fromEntries(
+      tools.map((tool) => [tool, effectivePath(projectDirs[tool], defaultProjects[tool])]),
+    ),
   )
+
   const sharedGlobal = sharedDirectory(resolvedHomes, activeTool, data.platform)
   const sharedProject = sharedDirectory(resolvedProjects, activeTool, data.platform)
   const changed = (tool: Tool) =>
     resolvedHomes[tool] !== (data.homes[tool] ?? '') ||
     resolvedProjects[tool] !== (data.project_dirs?.[tool] ?? '')
   const changedCount = tools.filter(changed).length
+  const configuredCount = tools.filter((t) => !!resolvedHomes[t] && !!resolvedProjects[t]).length
+
   const toolNote: Partial<Record<Tool, string>> = {
     openclaw:
       'OpenClaw 项目需要加载工作区外的软链时，可能要在客户端 skills.load.allowSymlinkTargets 中配置可信的资源库目录。',
     hermes: 'Hermes 的项目级技能发现依赖项目的信任状态。可信项目可通过 hermes skills trust 确认。',
-    workbuddy: 'WorkBuddy 项目目录按其代码开发配置设置，请在桌面客户端技能列表确认此版本支持外部目录软链接。',
+    workbuddy:
+      'WorkBuddy 项目目录按其代码开发配置设置，请在桌面客户端技能列表确认此版本支持外部目录软链接。',
   }
+
   return (
-    <div className="settings-workspace">
-      <aside className="settings-rail">
-        <div className="settings-title">
+    <div className="settings-workbench">
+      {/* 1-Row Compact Workbench Topbar */}
+      <header className="mgmt-topbar">
+        <div className="mgmt-topbar-left">
           <h1>本机设置</h1>
-          <small>{tools.length} 个工具</small>
+          <div className="mgmt-topbar-metrics">
+            <span>{tools.length} 个工具</span>
+            <i aria-hidden="true" />
+            <span>
+              已配置 <strong>{configuredCount}</strong>
+            </span>
+            {changedCount > 0 && (
+              <>
+                <i aria-hidden="true" />
+                <span className="metric-active" role="status">
+                  未保存修改 <strong>{changedCount}</strong>
+                </span>
+              </>
+            )}
+          </div>
         </div>
-        <div className="tool-settings-list" role="group" aria-label="选择配置工具">
-          {tools.map((tool) => {
-            const complete = !!resolvedHomes[tool] && !!resolvedProjects[tool]
-            return (
-              <button
-                type="button"
-                key={tool}
-                aria-pressed={tool === activeTool}
-                disabled={busy}
-                onClick={() => setActiveTool(tool)}
-              >
-                <span>{toolNames[tool]}</span>
-                <small className={changed(tool) ? 'tool-path-changed' : ''}>
-                  {changed(tool) ? '未保存' : complete ? '已配置' : '待配置'}
-                </small>
-              </button>
-            )
-          })}
-        </div>
-        <div className="buttons">
+
+        <div className="mgmt-topbar-right">
           <button
             type="button"
+            className="mgmt-compact-btn"
             disabled={busy}
             onClick={() => {
               setHomes(defaultHomes)
@@ -695,120 +963,186 @@ export function Settings() {
           >
             恢复所有默认值
           </button>
-          {changedCount > 0 && <small role="status">{changedCount} 个工具有未保存修改</small>}
-        </div>
-      </aside>
-      <div className="settings-editor">
-        <div className="page-heading">
-          <div>
-            <h2>{toolNames[activeTool]}</h2>
-            <p>目录设置仅保存在这台设备上。</p>
-          </div>
-          <button className="primary" disabled={busy} type="submit" form="tool-settings-form">
-            <Save />
-            保存配置
+          <button
+            className="primary mgmt-compact-btn"
+            disabled={busy}
+            type="submit"
+            form="tool-settings-form"
+          >
+            <Save size={14} />
+            <span>保存配置</span>
           </button>
         </div>
-        <form
-          id="tool-settings-form"
-          className="settings"
-          onSubmit={(e) => {
-            e.preventDefault()
-            void run(async () => {
-              await hub('settings', { ...homes, project_dirs: projectDirs })
-              await refresh('本机配置已保存，可在全局分配或项目管理中同步链接')
-            })
-          }}
-        >
-          <div className="tool-settings-detail">
-            <PathField
-              label="全局配置目录"
-              disabled={busy}
-              value={homes[activeTool]}
-              placeholder={defaultHomes[activeTool] || '选择本机工具的配置目录'}
-              onChange={(path) => setHomes((current) => ({ ...current, [activeTool]: path }))}
-              hint={
-                defaultHomes[activeTool]
-                  ? '留空时使用默认目录 ' + defaultHomes[activeTool]
-                  : '该工具需手动配置全局目录。'
-              }
-            />
-            {resolvedHomes[activeTool] && (
-              <div className="tool-path-example">
-                <small>全局 Skill 链接位置</small>
-                <code>{globalResourcePath(resolvedHomes[activeTool], 'skill', data.platform)}</code>
-              </div>
-            )}
-            <label>
-              项目 Skill 相对目录
-              <input
-                disabled={busy}
-                value={projectDirs[activeTool]}
-                onChange={(e) => setProjectDirs((current) => ({ ...current, [activeTool]: e.target.value }))}
-                placeholder={defaultProjects[activeTool] || '例如 .agents/skills'}
-                spellCheck={false}
-                autoComplete="off"
-                aria-describedby="project-tool-path-hint"
-              />
-              <small id="project-tool-path-hint">
-                {defaultProjects[activeTool]
-                  ? '留空时使用 ' + defaultProjects[activeTool]
-                  : '该工具需手动配置项目内的 Skill 目录。'}{' '}
-                相对于已绑定的项目根目录。
-              </small>
-            </label>
-            {activeTool === 'codex' && (
-              <div className="tool-path-example">
-                <small>Subagent TOML 链接位置</small>
-                {resolvedHomes.codex && (
-                  <code>{globalResourcePath(resolvedHomes.codex, 'subagent', data.platform)}</code>
-                )}
-                <code>.codex/agents/（项目）</code>
-              </div>
-            )}
-            {sharedGlobal.length > 0 && (
-              <div className="tool-path-shared">
-                全局目录与 {sharedGlobal.map((tool) => toolNames[tool]).join('、')} 共用。
-              </div>
-            )}
-            {sharedProject.length > 0 && (
-              <div className="tool-path-shared">
-                项目目录与 {sharedProject.map((tool) => toolNames[tool]).join('、')} 共用。
-              </div>
-            )}
-            <button
-              type="button"
-              disabled={busy}
-              className="link reset-tool"
-              onClick={() => {
-                setHomes((current) => ({ ...current, [activeTool]: defaultHomes[activeTool] }))
-                setProjectDirs((current) => ({ ...current, [activeTool]: defaultProjects[activeTool] }))
+      </header>
+
+      {/* Two-Column Swiss Settings Body */}
+      <div className="settings-body">
+        <aside className="settings-rail" aria-label="工具配置列表">
+          <div className="tool-settings-list" role="group" aria-label="选择配置工具">
+            {tools.map((tool) => {
+              const complete = !!resolvedHomes[tool] && !!resolvedProjects[tool]
+              const isChanged = changed(tool)
+              const dotClass = isChanged ? 'info' : complete ? 'ok' : 'neutral'
+              return (
+                <button
+                  type="button"
+                  key={tool}
+                  aria-pressed={tool === activeTool}
+                  disabled={busy}
+                  onClick={() => setActiveTool(tool)}
+                >
+                  <span className="settings-tool-name">{toolNames[tool]}</span>
+                  <small className={isChanged ? 'tool-path-changed' : ''}>
+                    <i className={`status-dot ${dotClass}`} aria-hidden="true" />
+                    {isChanged ? '未保存' : complete ? '已配置' : '待配置'}
+                  </small>
+                </button>
+              )
+            })}
+          </div>
+        </aside>
+
+        <div className="settings-main">
+          <div className="settings-sections">
+            <form
+              id="tool-settings-form"
+              className="swiss-section"
+              onSubmit={(e) => {
+                e.preventDefault()
+                void run(async () => {
+                  await hub('settings', { ...homes, project_dirs: projectDirs })
+                  await refresh('本机配置已保存，可在全局分配或项目管理中同步链接')
+                })
               }}
             >
-              恢复当前工具默认值
-            </button>
-            <p className="form-hint">
-              共用目录内的同一 Skill 只创建一次链接，保留任一工具的分配时链接会继续使用。
-            </p>
-            {toolNote[activeTool] && <p className="form-hint">{toolNote[activeTool]}</p>}
+              <div className="swiss-section-head">
+                <h2>{toolNames[activeTool]} · 目录配置</h2>
+                <button
+                  type="button"
+                  disabled={busy}
+                  className="link"
+                  onClick={() => {
+                    setHomes((current) => ({ ...current, [activeTool]: defaultHomes[activeTool] }))
+                    setProjectDirs((current) => ({
+                      ...current,
+                      [activeTool]: defaultProjects[activeTool],
+                    }))
+                  }}
+                >
+                  恢复当前工具默认值
+                </button>
+              </div>
+
+              <div className="swiss-form-rows">
+                <div className="swiss-form-row">
+                  <PathField
+                    label="全局配置目录"
+                    disabled={busy}
+                    value={homes[activeTool]}
+                    placeholder={defaultHomes[activeTool] || '选择本机工具的配置目录'}
+                    onChange={(path) => setHomes((current) => ({ ...current, [activeTool]: path }))}
+                    hint={
+                      defaultHomes[activeTool]
+                        ? '留空时使用默认目录 ' + defaultHomes[activeTool]
+                        : '该工具需手动配置全局目录。'
+                    }
+                  />
+                  {resolvedHomes[activeTool] && (
+                    <div className="swiss-resolved-line">
+                      <small>全局 Skill 链接位置</small>
+                      <code>{globalResourcePath(resolvedHomes[activeTool], 'skill', data.platform)}</code>
+                    </div>
+                  )}
+                </div>
+
+                <div className="swiss-form-row">
+                  <label>
+                    项目 Skill 相对目录
+                    <input
+                      disabled={busy}
+                      value={projectDirs[activeTool]}
+                      onChange={(e) =>
+                        setProjectDirs((current) => ({ ...current, [activeTool]: e.target.value }))
+                      }
+                      placeholder={defaultProjects[activeTool] || '例如 .agents/skills'}
+                      spellCheck={false}
+                      autoComplete="off"
+                      aria-describedby="project-tool-path-hint"
+                    />
+                    <small id="project-tool-path-hint">
+                      {defaultProjects[activeTool]
+                        ? '留空时使用 ' + defaultProjects[activeTool]
+                        : '该工具需手动配置项目内的 Skill 目录。'}{' '}
+                      相对于已绑定的项目根目录。
+                    </small>
+                  </label>
+
+                  {activeTool === 'codex' && (
+                    <div className="swiss-resolved-line">
+                      <small>Subagent TOML 链接位置</small>
+                      <div className="swiss-code-pair">
+                        {resolvedHomes.codex && (
+                          <code>{globalResourcePath(resolvedHomes.codex, 'subagent', data.platform)}</code>
+                        )}
+                        <code>.codex/agents/（项目）</code>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {(sharedGlobal.length > 0 || sharedProject.length > 0) && (
+                  <div className="swiss-shared-notes">
+                    {sharedGlobal.length > 0 && (
+                      <div className="swiss-shared-line">
+                        全局目录与 {sharedGlobal.map((tool) => toolNames[tool]).join('、')} 共用。
+                      </div>
+                    )}
+                    {sharedProject.length > 0 && (
+                      <div className="swiss-shared-line">
+                        项目目录与 {sharedProject.map((tool) => toolNames[tool]).join('、')} 共用。
+                      </div>
+                    )}
+                    <small>
+                      共用目录内的同一 Skill 只创建一次链接，保留任一工具的分配时链接会继续使用。
+                    </small>
+                  </div>
+                )}
+
+                {toolNote[activeTool] && <p className="swiss-tool-note">{toolNote[activeTool]}</p>}
+              </div>
+
+              <Alert>{error}</Alert>
+            </form>
+
+            <section className="swiss-section" aria-label="本机存储">
+              <div className="swiss-section-head">
+                <h2>本机存储与工作区</h2>
+                <small>仅保存在当前设备</small>
+              </div>
+              <dl className="swiss-kv-list">
+                <div className="swiss-kv-row">
+                  <dt>仓库根目录</dt>
+                  <dd className="swiss-workspace-dd">
+                    <CopyPath text={data.root} directory={data.root} />
+                    <WorkspaceChooser switching disabled={busy} />
+                  </dd>
+                </div>
+                <div className="swiss-kv-row">
+                  <dt>本机状态与缓存</dt>
+                  <dd>
+                    <code>.local/device.toml · .local/state.sqlite · .local/usage.sqlite</code>
+                  </dd>
+                </div>
+                {data.platform === 'Windows' && (
+                  <div className="swiss-kv-row">
+                    <dt>系统权限要求</dt>
+                    <dd>Windows 需要开启开发者模式或拥有创建符号链接的权限。</dd>
+                  </div>
+                )}
+              </dl>
+            </section>
           </div>
-          <Alert>{error}</Alert>
-        </form>
-        <section className="device-storage">
-          <h2>本机存储</h2>
-          <div>
-            <small>仓库根目录</small>
-            <CopyPath text={data.root} directory={data.root} />
-            <div className="workspace-actions">
-              <WorkspaceChooser switching disabled={busy} />
-            </div>
-          </div>
-          <div>
-            <small>设备路径与安装记录</small>
-            <code>.local/device.toml · .local/state.sqlite</code>
-          </div>
-          {data.platform === 'Windows' && <p>Windows 需要开启开发者模式或拥有创建符号链接的权限。</p>}
-        </section>
+        </div>
       </div>
     </div>
   )

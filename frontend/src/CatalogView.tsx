@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   CheckSquare2,
+  ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
   CloudDownload,
-  ChevronRight,
   Focus,
   LayoutGrid,
   Link2,
@@ -13,10 +13,8 @@ import {
   RotateCcw,
   SearchX,
   Settings2,
-  Sparkles,
-  X,
 } from 'lucide-react'
-import { toolNames, type Asset, type Detail, type Tool } from './api'
+import { toolNames, type Asset, type Detail } from './api'
 import { ResourceSheet } from './ResourceSheet'
 import { hasDifference, LibraryBar, UpdateBadge, type LibraryUpstream } from './Sources'
 import { ResourceGroupDialog } from './ResourceGroupDialog'
@@ -46,7 +44,7 @@ import {
   type ResourceGroup,
   type SortBy,
 } from './catalog'
-import { Empty, Modal, ResourceIcon, SearchBox, Select } from './ui'
+import { Empty, Modal, ResourceIcon, Select } from './ui'
 import { storageGet, storageSet, useHub, usePersistedSet } from './state'
 import { UpstreamFilter } from './UpstreamFilter'
 
@@ -125,8 +123,6 @@ export function CatalogView({
   const subscriptions = useMemo(() => groupSubscriptions(targets), [targets])
   const selected = useMemo(() => assets.filter((a) => checked.has(a.id)), [assets, checked])
   const reviewing = review && !!selected.length
-  // When searching by keyword, reviewing selection, or inspecting diffs, temporarily auto-expand matching groups
-  // without wiping the user's saved collapsed groups!
   const useTemporaryCollapse = reviewing || changedOnly || query.trim() !== ''
   const collapsed = useTemporaryCollapse ? tempCollapsed : persistedCollapsed
 
@@ -138,7 +134,6 @@ export function CatalogView({
     () => assets.filter((a) => current.kind === 'all' || a.kind === current.kind),
     [assets, current.kind],
   )
-  // Compute category counts matching current kind + origin/upstream/scope/tool so pills stay informative
   const categoryContext = useMemo(
     () =>
       typed.filter(
@@ -150,7 +145,10 @@ export function CatalogView({
       ),
     [typed, origin, upstream, targets, tool, assigned, scope],
   )
-  const topicsWithCounts = useMemo(() => categoryOptions(categoryContext), [categoryContext])
+  const topicsWithCounts = useMemo(
+    () => categoryOptions(categoryContext).filter((item) => item.count > 0 || item.name === category),
+    [categoryContext, category],
+  )
   const scopes = useMemo(() => scopeOptions(typed, targets), [typed, targets])
   const generalScopeOpts = scopes.filter((item) => item.group === 'general')
   const projectScopeOpts = scopes.filter((item) => item.group === 'project')
@@ -193,11 +191,9 @@ export function CatalogView({
   const preview = openPreview && focused?.id === focusedId
   const checkedHere = visible.filter((a) => checked.has(a.id)).length
   const repos = useMemo(() => upstreamOptions(typed.filter((a) => matchesOrigin(a, origin))), [typed, origin])
-  const repo = repos.find((item) => item.key === upstream)
   const originCounts = useMemo(
     () => ({
       local: typed.filter((a) => !a.upstream).length,
-      tracked: typed.filter((a) => !!a.upstream).length,
       github: typed.filter((a) => a.upstream?.provider === 'github').length,
       skillhub: typed.filter((a) => a.upstream?.provider === 'skillhub').length,
     }),
@@ -216,8 +212,12 @@ export function CatalogView({
     setReview(false)
     setChangedOnly(false)
     setFocusedId(created[0])
-    // Ensure the group containing the newly created resource is expanded without wiping other collapsed groups
-    const targetGroups = groupResourcesBy(assets.filter((a) => created.includes(a.id)), groupBy, assigned, targets)
+    const targetGroups = groupResourcesBy(
+      assets.filter((a) => created.includes(a.id)),
+      groupBy,
+      assigned,
+      targets,
+    )
     if (targetGroups.length) {
       setPersistedCollapsed((prev) => {
         const next = new Set(prev)
@@ -342,6 +342,9 @@ export function CatalogView({
     const scopeSummary = scopeDetails(a, refs).join('、')
     const compactScopes = scopeNames(a, refs)
     const info = [a.name, groupTitle, scopeSummary, a.id].filter(Boolean).join(' · ')
+    const metaTokens: string[] = []
+    if (groupBy !== 'category') metaTokens.push(a.category || '未分类')
+    for (const t of a.tags.slice(0, list ? 2 : 3)) metaTokens.push(t)
     return (
       <article
         key={groupTitle + ':' + a.id}
@@ -362,6 +365,7 @@ export function CatalogView({
           />
         )}
         <button
+          type="button"
           className="open-resource"
           onClick={() => show(a)}
           aria-current={currentItem && list ? 'true' : undefined}
@@ -376,27 +380,26 @@ export function CatalogView({
                   <span className="resource-kind-tag">Agent</span>
                 )}
                 <UpdateBadge check={manager.checks.get(a.id)} />
+                {refs.length > 0 ? (
+                  <span className="resource-scope-meta assigned" title={scopeSummary}>
+                    {refs.length === 1 ? compactScopes[0] : `${refs.length} 处`}
+                  </span>
+                ) : (
+                  !list && <span className="resource-scope-meta">未分配</span>
+                )}
               </span>
               <span className="resource-description">
                 {a.summary || a.description || a.slug}
               </span>
-              <span className="resource-meta-row">
-                {groupBy !== 'category' && (
-                  <span className="resource-cat-badge">{a.category || '未分类'}</span>
-                )}
-                {a.tags.slice(0, list ? 2 : 3).map((t) => (
-                  <span className="resource-tag-pill" key={t}>
-                    {t}
-                  </span>
-                ))}
-                {refs.length > 0 ? (
-                  <span className="resource-scope-pill assigned" title={scopeSummary}>
-                    {refs.length === 1 ? compactScopes[0] : `${refs.length} 个位置`}
-                  </span>
-                ) : (
-                  !list && <span className="resource-scope-pill">未分配</span>
-                )}
-              </span>
+              {metaTokens.length > 0 && (
+                <span className="resource-meta-row">
+                  {metaTokens.map((token, idx) => (
+                    <span key={idx + ':' + token} className="resource-meta-token">
+                      {token}
+                    </span>
+                  ))}
+                </span>
+              )}
             </span>
           </div>
         </button>
@@ -432,33 +435,67 @@ export function CatalogView({
           setReview(false)
           setChangedOnly(!changedOnly)
         }}
+        query={query}
+        onQueryChange={(q) => update({ query: q })}
+        shortcut={platform === 'macOS' ? '⌘F' : 'Ctrl+F'}
+        visibleCount={visible.length}
         create={() => create()}
         importLocal={importLocal}
       />
       {!reviewing && (
-        <section className="catalog-filter-bar" aria-label="资源筛选栏">
+        <section className="catalog-filter-bar" aria-label="资源筛选与视图栏">
           <div className="catalog-filter-primary">
-            <SearchBox
-              value={query}
-              set={(q) => update({ query: q })}
-              placeholder="搜索名称、用途、标签、仓库或项目"
-              shortcut={platform === 'macOS' ? '⌘ F' : 'Ctrl+F'}
-            />
             <div className="kind-switch segments" role="group" aria-label="资源类型">
               {(['all', 'skill', 'subagent'] as const).map((v) => (
-                <button key={v} aria-pressed={kind === v} onClick={() => switchType(v)}>
+                <button type="button" key={v} aria-pressed={kind === v} onClick={() => switchType(v)}>
                   {v === 'all' ? '全部' : v === 'skill' ? 'Skill' : 'Subagent'}
                   <span>{v === 'all' ? assets.length : assets.filter((a) => a.kind === v).length}</span>
                 </button>
               ))}
             </div>
+            <div className="source-switch segments" role="group" aria-label="资源来源">
+              {(
+                [
+                  ['', '全部', typed.length],
+                  ['GitHub', 'GitHub', originCounts.github],
+                  ['SkillHub', 'SkillHub', originCounts.skillhub],
+                  ['本地', '本地', originCounts.local],
+                ] as const
+              ).map(([val, label, count]) => (
+                <button
+                  type="button"
+                  key={label}
+                  aria-pressed={origin === val}
+                  disabled={val !== '' && count === 0 && origin !== val}
+                  onClick={() =>
+                    update({
+                      origin: val,
+                      upstream:
+                        !val || typed.some((a) => matchesUpstream(a, upstream) && matchesOrigin(a, val))
+                          ? upstream
+                          : '',
+                    })
+                  }
+                >
+                  {label}
+                  <span>{count}</span>
+                </button>
+              ))}
+            </div>
             <div className="catalog-filter-selects">
+              {origin !== '本地' && (repos.length > 0 || upstream) && (
+                <UpstreamFilter
+                  value={upstream}
+                  options={repos}
+                  onChange={(v) => update({ upstream: v })}
+                />
+              )}
               <Select
-                label="按归属或项目筛选"
+                label="按分配范围筛选"
                 value={scope}
                 onChange={(v) => update({ scope: v })}
               >
-                <option value="">全部归属 ({typed.length})</option>
+                <option value="">全部范围 ({typed.length})</option>
                 <optgroup label="分配状态">
                   {generalScopeOpts.map(({ value, label, count }) => (
                     <option key={value} value={value}>
@@ -476,51 +513,19 @@ export function CatalogView({
                   </optgroup>
                 )}
               </Select>
-              {(toolOpts.length > 0 || tool) && (
-                <Select
-                  label="按分配工具筛选"
-                  value={tool}
-                  onChange={(v) => update({ tool: v as Filters['tool'] })}
-                >
-                  <option value="">全部工具</option>
-                  {toolOpts.map((item) => (
-                    <option key={item.tool} value={item.tool}>
-                      {item.label} ({item.count})
-                    </option>
-                  ))}
-                  <option value="-none">未分配工具 ({unassignedToolCount})</option>
-                </Select>
-              )}
               <Select
-                label="按来源筛选"
-                value={origin}
-                onChange={(v) =>
-                  update({
-                    origin: v,
-                    upstream:
-                      !v || typed.some((a) => matchesUpstream(a, upstream) && matchesOrigin(a, v))
-                        ? upstream
-                        : '',
-                  })
-                }
+                label="按分配工具筛选"
+                value={tool}
+                onChange={(v) => update({ tool: v as Filters['tool'] })}
               >
-                <option value="">全部来源 ({typed.length})</option>
-                <option value="本地">本地维护 ({originCounts.local})</option>
-                <option value="已关联">跟踪上游 ({originCounts.tracked})</option>
-                {originCounts.github > 0 && (
-                  <option value="GitHub">GitHub ({originCounts.github})</option>
-                )}
-                {originCounts.skillhub > 0 && (
-                  <option value="SkillHub">SkillHub ({originCounts.skillhub})</option>
-                )}
+                <option value="">全部工具 ({typed.length})</option>
+                {toolOpts.map((item) => (
+                  <option key={item.tool} value={item.tool}>
+                    {item.label} ({item.count})
+                  </option>
+                ))}
+                <option value="-none">未分配 ({unassignedToolCount})</option>
               </Select>
-              {origin !== '本地' && (repos.length > 0 || upstream) && (
-                <UpstreamFilter
-                  value={upstream}
-                  options={repos}
-                  onChange={(v) => update({ upstream: v })}
-                />
-              )}
               {(choices.length > 0 || tag) && (
                 <Select label="按标签筛选" value={tag} onChange={(v) => update({ tag: v })}>
                   <option value="">全部标签 ({choices.length})</option>
@@ -531,17 +536,29 @@ export function CatalogView({
                   ))}
                 </Select>
               )}
+              {(active || changedOnly) && (
+                <button
+                  type="button"
+                  className="filter-reset-btn"
+                  title="重置当前筛选条件"
+                  onClick={clear}
+                >
+                  <RotateCcw />
+                  重置
+                </button>
+              )}
             </div>
           </div>
-          <div className="catalog-category-strip" role="group" aria-label="按用途分类">
-            <div className="category-pills">
+
+          <div className="catalog-subbar">
+            <div className="category-pills" role="group" aria-label="按用途分类">
               <button
                 type="button"
                 className="category-pill"
                 aria-pressed={!category}
                 onClick={() => update({ category: '', tag: '' })}
               >
-                全部用途
+                全部
                 <span>{categoryContext.length}</span>
               </button>
               {topicsWithCounts.map((item) => (
@@ -557,139 +574,129 @@ export function CatalogView({
                 </button>
               ))}
             </div>
-            {(active || changedOnly) && (
-              <div className="applied-filters">
-                <span className="applied-count">
-                  匹配 <strong>{visible.length}</strong> / {assets.length}
-                </span>
-                {(['scope', 'tool', 'origin', 'upstream', 'category', 'tag'] as const).map((field) => {
-                  const val = current[field]
-                  if (!val) return null
-                  const label =
-                    field === 'scope'
-                      ? scopes.find((o) => o.value === scope)?.label || scope
-                      : field === 'tool'
-                        ? val === '-none'
-                          ? '未分配工具'
-                          : toolNames[val as Tool] || val
-                        : field === 'upstream'
-                          ? repo?.repo || '上游已移除'
-                          : val
-                  return (
-                    <button
-                      key={field}
-                      type="button"
-                      className="picked"
-                      onClick={() => (field === 'category' ? chooseTopic('') : update({ [field]: '' }))}
-                    >
-                      <span>{label}</span>
-                      <X />
-                    </button>
-                  )
-                })}
-                {query.trim() && (
-                  <button type="button" className="picked" onClick={() => update({ query: '' })}>
-                    <span>“{query.trim()}”</span>
-                    <X />
-                  </button>
-                )}
-                <button type="button" className="link reset-filters" onClick={clear}>
-                  <RotateCcw size={13} />
-                  重置筛选
+            <div className="catalog-view-tools">
+              <Select
+                label="分组方式"
+                value={groupBy}
+                onChange={(v) => update({ groupBy: v as GroupBy })}
+              >
+                <option value="source">按来源</option>
+                <option value="category">按分类</option>
+                <option value="scope">按分配范围</option>
+                <option value="none">平铺</option>
+              </Select>
+              <Select
+                label="排序方式"
+                value={sort}
+                onChange={(v) => update({ sort: v as SortBy })}
+              >
+                <option value="name">按名称</option>
+                <option value="updated">最近更新</option>
+                <option value="assigned">分配数</option>
+              </Select>
+              {!flatMode && grouped.length > 0 && (
+                <button
+                  type="button"
+                  className="index-collapse-btn"
+                  title={
+                    allCollapsed
+                      ? '展开全部资源分组（折叠状态自动记忆）'
+                      : '收起全部资源分组（折叠状态自动记忆）'
+                  }
+                  onClick={() => {
+                    setPreview(false)
+                    setCollapsedState(new Set(allCollapsed ? [] : grouped.map((group) => group.key)))
+                  }}
+                >
+                  {allCollapsed ? <ChevronsUpDown /> : <ChevronsDownUp />}
+                  <span>{allCollapsed ? '展开全部' : '收起全部'}</span>
                 </button>
+              )}
+              <button
+                type="button"
+                className="index-multi"
+                aria-pressed={choosing}
+                onClick={() => {
+                  if (choosing) leaveSelection()
+                  else {
+                    setMulti(true)
+                    setFocusedId(focused?.id || '')
+                  }
+                }}
+              >
+                <CheckSquare2 />
+                <span>多选</span>
+              </button>
+              <div className="view-button" role="group" aria-label="视图模式">
+                {[true, false].map((v) => (
+                  <button
+                    type="button"
+                    className="view-mode-btn"
+                    key={String(v)}
+                    aria-pressed={v === list}
+                    aria-label={v ? '列表视图' : '网格视图'}
+                    title={v ? '分栏列表视图' : '网格视图'}
+                    onClick={() => {
+                      setList(v)
+                      setPreview(false)
+                      storageSet('lsh-view', v ? 'list' : 'grid')
+                    }}
+                  >
+                    {v ? <List /> : <LayoutGrid />}
+                    <span>{v ? '列表' : '网格'}</span>
+                  </button>
+                ))}
               </div>
-            )}
+            </div>
           </div>
         </section>
       )}
-      <div className={'catalog ' + (list ? 'split' : 'gallery')}>
+
+      <div className={'catalog catalog-body ' + (list ? 'split' : 'gallery')}>
         <section className="catalog-index" aria-label="资源目录">
-          <div className="index-order">
-            {choosing ? (
-              <>
-                <label>{selectAll}全选当前结果</label>
-                <button className="link" onClick={leaveSelection}>
-                  取消选择
+          {choosing && (
+            <div className="selection-bar">
+              <label>
+                {selectAll}
+                <span>全选 ({checkedHere}/{visible.length})</span>
+              </label>
+              <span className="selection-count">已选 <code>{selected.length}</code> 项</span>
+              <div className="selection-actions">
+                <button
+                  type="button"
+                  className="link"
+                  disabled={!selected.length}
+                  onClick={() => setReview(!reviewing)}
+                >
+                  {reviewing ? '返回筛选' : '查看已选'}
                 </button>
-              </>
-            ) : (
-              <>
-                <div className="index-actions">
-                  <Select
-                    label="分组方式"
-                    value={groupBy}
-                    onChange={(v) => update({ groupBy: v as GroupBy })}
-                  >
-                    <option value="source">按来源分组</option>
-                    <option value="category">按用途分类</option>
-                    <option value="scope">按分配位置</option>
-                    <option value="none">平铺不分组</option>
-                  </Select>
-                  <Select
-                    label="排序方式"
-                    value={sort}
-                    onChange={(v) => update({ sort: v as SortBy })}
-                  >
-                    <option value="name">按名称排序</option>
-                    <option value="assigned">按分配数排序</option>
-                    <option value="updated">按最近更新</option>
-                  </Select>
-                  {!flatMode && grouped.length > 0 && (
-                    <button
-                      type="button"
-                      className="index-collapse-btn"
-                      title={
-                        allCollapsed
-                          ? '展开全部资源分组（折叠状态自动跨页记忆）'
-                          : '收起全部资源分组（折叠状态自动跨页记忆）'
-                      }
-                      onClick={() => {
-                        setPreview(false)
-                        setCollapsedState(new Set(allCollapsed ? [] : grouped.map((group) => group.key)))
-                      }}
-                    >
-                      {allCollapsed ? <ChevronsUpDown /> : <ChevronsDownUp />}
-                      {allCollapsed ? '展开全部' : '收起全部'}
-                    </button>
-                  )}
-                </div>
-                <div className="index-right-tools">
-                  <button
-                    type="button"
-                    className="index-multi"
-                    onClick={() => {
-                      setMulti(true)
-                      setFocusedId(focused?.id || '')
-                    }}
-                  >
-                    <CheckSquare2 />
-                    多选
-                  </button>
-                  <div className="view-button" role="group" aria-label="视图">
-                    {[true, false].map((v) => (
-                      <button
-                        className="icon-btn small"
-                        key={String(v)}
-                        aria-pressed={v === list}
-                        aria-label={v ? '分栏列表视图' : '卡片网格视图'}
-                        title={v ? '分栏列表视图' : '卡片网格视图'}
-                        onClick={() => {
-                          setList(v)
-                          setPreview(false)
-                          storageSet('lsh-view', v ? 'list' : 'grid')
-                        }}
-                      >
-                        {v ? <List /> : <LayoutGrid />}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </>
-            )}
-          </div>
+                <button
+                  type="button"
+                  className="link"
+                  disabled={!selected.length}
+                  title="管理已选资源的分组或上游"
+                  onClick={() => setManaging(selected)}
+                >
+                  分组
+                </button>
+                <button type="button" className="link" onClick={leaveSelection}>
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={!selected.length}
+                  onClick={() => assign(selected.map((a) => a.id))}
+                >
+                  <Link2 />
+                  批量分配
+                </button>
+              </div>
+            </div>
+          )}
           <div
             ref={index}
-            className={'catalog-items' + (flatMode ? ' flat-items' : '')}
+            className={'catalog-items catalog-scroll' + (flatMode ? ' flat-items' : '')}
             onKeyDown={(event) => {
               if (!list || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return
               const buttons = Array.from(
@@ -712,9 +719,6 @@ export function CatalogView({
                 const closed = collapsed.has(group.key)
                 const ids = group.assets.map((asset) => asset.id)
                 const selectedCount = ids.filter((id) => checked.has(id)).length
-                const assignedInGroup = group.assets.filter(
-                  (asset) => (assigned.get(asset.id)?.length || 0) > 0,
-                ).length
                 const groupLabel = resourceGroupLabel(group)
                 const groupId = 'resource-group-' + encodeURIComponent(group.key)
                 const managementScope = reviewing
@@ -767,7 +771,7 @@ export function CatalogView({
                       >
                         <ChevronRight />
                         <span className="resource-group-title">{group.title}</span>
-                        {group.source && (
+                        {isSourceGroup && group.source && (
                           <small className="resource-group-badge">
                             {group.custom ? '自定义' : group.source}
                           </small>
@@ -775,21 +779,15 @@ export function CatalogView({
                         {groupSubs.length > 0 && (
                           <small
                             className="resource-group-auto"
-                            title={'已开启自动纳入：' + subHint}
+                            title={'已自动纳入：' + subHint}
                           >
-                            <Sparkles size={11} />
-                            自动纳入 {groupSubs.length}
+                            已自动纳入{groupSubs.length > 1 ? ` · ${groupSubs.length}` : ''}
                           </small>
                         )}
-                        {groupBy !== 'scope' && assignedInGroup > 0 && (
-                          <small className="resource-group-assigned" title={`本组已分配 ${assignedInGroup} 项`}>
-                            已用 {assignedInGroup}
-                          </small>
-                        )}
-                        <span className="resource-group-count">
+                        <code className="resource-group-count">
                           {choosing ? selectedCount + '/' : ''}
                           {ids.length}
-                        </span>
+                        </code>
                       </button>
                       {!choosing && grouped.length > 1 && (
                         <button
@@ -802,29 +800,27 @@ export function CatalogView({
                           <Focus />
                         </button>
                       )}
-                      {!choosing && isSourceGroup && group.assets[0].upstream && (
+                      {!choosing && isSourceGroup && group.assets[0]?.upstream && (
                         <button
                           type="button"
-                          className="resource-group-assign"
+                          className="icon-btn small resource-group-action"
                           disabled={manager.locked}
                           aria-label={'预览更新 ' + group.title}
                           title={'预览本组更新 · ' + group.title}
                           onClick={() => manager.previewGroup(group.assets)}
                         >
                           <CloudDownload />
-                          <span>预览更新</span>
                         </button>
                       )}
                       {!choosing && isSourceGroup && group.custom && (
                         <button
                           type="button"
-                          className="resource-group-assign"
+                          className="icon-btn small resource-group-action"
                           title={'在「' + group.title + '」中新建资源'}
                           aria-label={'在分组中新建 ' + group.title}
                           onClick={() => create(group.title)}
                         >
                           <Plus />
-                          <span>添加成员</span>
                         </button>
                       )}
                       {!choosing && (
@@ -837,10 +833,16 @@ export function CatalogView({
                               ? `整组分配或开启自动纳入（${group.title}）`
                               : `分配${managementScope} ${ids.length} 项`
                           }
-                          onClick={() => assign(ids, subscribable ? group : undefined)}
+                          onClick={() => assign(group.assets.map((a) => a.id), subscribable ? group : undefined)}
                         >
                           <Link2 />
-                          <span>{managementScope === '本组' ? '整组分配' : '分配筛选项'}</span>
+                          <span>
+                            {subscribable
+                              ? '分配 / 自动纳入'
+                              : managementScope === '本组'
+                                ? '整组分配'
+                                : '分配'}
+                          </span>
                         </button>
                       )}
                       {isSourceGroup && (
@@ -866,47 +868,20 @@ export function CatalogView({
             )}
             {!visible.length && (
               <Empty icon={<SearchX />} title="没有匹配的资源" description="换个关键词或重置当前筛选条件。">
-                <button onClick={clear}>重置筛选条件</button>
+                <button type="button" onClick={clear}>
+                  重置筛选条件
+                </button>
               </Empty>
             )}
           </div>
-          {choosing ? (
-            <div className="selection-bar">
-              <strong>已选 {selected.length} 项</strong>
-              <button
-                className="link"
-                disabled={!selected.length}
-                onClick={() => setReview(!reviewing)}
-              >
-                {reviewing ? '返回筛选' : '查看已选'}
-              </button>
-              <button
-                className="link"
-                disabled={!selected.length}
-                title="管理已选资源的分组或上游"
-                onClick={() => setManaging(selected)}
-              >
-                分组
-              </button>
-              <button
-                className="primary"
-                disabled={!selected.length}
-                onClick={() => assign(selected.map((a) => a.id))}
-              >
-                <Link2 />
-                批量分配
-              </button>
-            </div>
-          ) : (
-            <div className="index-footer">
-              <span>
-                {flatMode
-                  ? `平铺共 ${visible.length} 项资源`
-                  : `${grouped.length} 个分组（展开 ${grouped.filter((g) => !collapsed.has(g.key)).length}） · ${visible.length} 项资源`}
-              </span>
-              <span>{platform}</span>
-            </div>
-          )}
+          <div className="index-footer">
+            <span>
+              {flatMode
+                ? `平铺 · ${visible.length} 项`
+                : `${grouped.length} 组（展开 ${grouped.filter((g) => !collapsed.has(g.key)).length}） · ${visible.length} 项`}
+            </span>
+            <code>{platform}</code>
+          </div>
         </section>
         {list &&
           !preview &&
