@@ -35,7 +35,14 @@ export const tools = Object.keys(toolNames) as Tool[]
 export const usageTools = ['codex', 'claude'] as const
 export type UsageTool = (typeof usageTools)[number]
 export type Assignment = Partial<Record<Tool, string[]>>
-export type Project = { id: string; name: string; path: string | null; assignments: Assignment }
+export type Project = {
+  id: string
+  name: string
+  path: string | null
+  assignments: Assignment
+  direct_assignments?: Assignment
+  group_assignments?: Assignment
+}
 export type Asset = {
   id: string
   kind: Kind

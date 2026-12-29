@@ -24,7 +24,8 @@ import {
   type Tool,
 } from './api'
 import { useHub } from './state'
-import { assignments, defaults, saveFilters, scopeDetails, sourceLabel } from './catalog'
+import { autoSyncSubscribedAssets } from './assignmentModel'
+import { assignments, defaults, saveFilters, scopeDetails, sourceLabel, type ResourceGroup } from './catalog'
 import { useLibraryUpstream } from './Sources'
 import { Alert, DialogButtons, Modal, PathField, ResourceIcon, Select, useTask } from './ui'
 import { globalResourcePath } from './toolPaths'
@@ -283,10 +284,20 @@ function Editor({
         })
         created = [result]
       }
-      await refresh(
-        existing ? '已更新仓库资源' : batch ? `已创建 ${members.length} 项本地资源` : '已添加到资源库',
-      )
-      if (!existing) onCreated?.(created.map((asset) => asset.id))
+      const baseMsg = existing
+        ? '已更新仓库资源'
+        : batch
+          ? `已创建 ${members.length} 项本地资源`
+          : '已添加到资源库'
+      const latest = await refresh(baseMsg)
+      if (!existing) {
+        const createdIds = created.map((asset) => asset.id)
+        const autoLinked = await autoSyncSubscribedAssets(latest, createdIds)
+        if (autoLinked > 0) {
+          await refresh(`${baseMsg}，并自动纳入同步 ${autoLinked} 项本机链接`)
+        }
+        onCreated?.(createdIds)
+      }
       close()
     })
   }
@@ -465,7 +476,11 @@ function LabelEditor({ asset, close }: { asset: Asset; close: () => void }) {
               summary: summary.trim(),
               updated_at: asset.updated_at,
             })
-            await refresh('已保存用途与标签')
+            const latest = await refresh('已保存用途与标签')
+            const autoLinked = await autoSyncSubscribedAssets(latest, [asset.id])
+            if (autoLinked > 0) {
+              await refresh(`已保存用途与标签，并自动纳入同步 ${autoLinked} 项本机链接`)
+            }
             close()
           })
         }}
@@ -547,11 +562,12 @@ function ImportDialog({ close, initial }: { close: () => void; initial: Kind }) 
     run(async () => {
       const errors: string[] = [],
         failed: Record<string, string> = {}
+      const importedIds: string[] = []
       let i = 0
       for (const [path, slug] of Object.entries(selected)) {
         setProgress('正在导入 ' + ++i + ' / ' + amount)
         try {
-          await hub('import_asset', {
+          const imported = await hub<Asset>('import_asset', {
             path,
             kind,
             slug,
@@ -559,13 +575,19 @@ function ImportDialog({ close, initial }: { close: () => void; initial: Kind }) 
             category: category.trim() || '未分类',
             tags: metadata(tags),
           })
+          importedIds.push(imported.id)
         } catch (err) {
           errors.push(slug + ' · ' + errorText(err))
           failed[path] = slug
         }
       }
       setProgress('')
-      await refresh('成功导入 ' + (amount - errors.length) + ' 项资源')
+      const baseMsg = '成功导入 ' + (amount - errors.length) + ' 项资源'
+      const latest = await refresh(baseMsg)
+      const autoLinked = await autoSyncSubscribedAssets(latest, importedIds)
+      if (autoLinked > 0) {
+        await refresh(`${baseMsg}，并自动纳入同步 ${autoLinked} 项本机链接`)
+      }
       if (errors.length) {
         setError(errors.join('\n'))
         setItems(items?.filter((item) => item.path in failed))
@@ -706,7 +728,7 @@ type Dialog =
   | { type: 'new'; kind: Kind; existing?: Detail; group?: string }
   | { type: 'labels'; asset: Asset }
   | { type: 'import' }
-  | { type: 'assign'; ids: string[] }
+  | { type: 'assign'; ids: string[]; group?: ResourceGroup }
 export function Library() {
   const { data, refresh } = useHub()
   const manager = useLibraryUpstream()
@@ -795,7 +817,7 @@ export function Library() {
           importLocal={importLocal}
           edit={(a) => setDialog({ type: 'new', kind: a.kind, existing: a })}
           editLabels={(asset) => setDialog({ type: 'labels', asset })}
-          assign={(ids) => setDialog({ type: 'assign', ids })}
+          assign={(ids, group) => setDialog({ type: 'assign', ids, group })}
         />
       )}
       {dialog?.type === 'labels' && <LabelEditor asset={dialog.asset} close={close} />}
@@ -809,7 +831,9 @@ export function Library() {
         />
       )}
       {dialog?.type === 'import' && <ImportDialog close={close} initial={initial} />}
-      {dialog?.type === 'assign' && <AssignPicker ids={dialog.ids} close={close} />}
+      {dialog?.type === 'assign' && (
+        <AssignPicker ids={dialog.ids} group={dialog.group} close={close} />
+      )}
       {manager.dialogs}
     </>
   )

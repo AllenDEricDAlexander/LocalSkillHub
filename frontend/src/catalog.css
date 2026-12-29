@@ -398,8 +398,12 @@ button.index-collapse-btn svg {
   font-weight: 500;
   line-height: 1.5;
 }
-.resource-group-assigned {
+.resource-group-assigned,
+.resource-group-auto {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   padding: 1px 6px;
   border-radius: 5px;
   background: var(--blueTint);
@@ -408,6 +412,10 @@ button.index-collapse-btn svg {
   font-weight: 550;
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
+}
+.resource-group-auto {
+  background: var(--lilac);
+  color: var(--lavender);
 }
 .resource-group-count {
   flex: none;
@@ -450,8 +458,15 @@ button.resource-group-assign {
   width: 13.5px;
   height: 13.5px;
 }
-.split .resource-group-assign span {
+.split .resource-group-assign:not(.resource-group-assign-pill) span {
   display: none;
+}
+button.resource-group-assign.resource-group-assign-pill {
+  width: auto;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 520;
 }
 .gallery .resource-group-assign {
   width: auto;

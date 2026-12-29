@@ -425,6 +425,97 @@ button.used-tool-pill[aria-pressed='true'] span {
   right: 8px;
 }
 
+/* Auto-Include Group Subscription Controls */
+.picker-target-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+button.auto-include-btn {
+  flex: none;
+  min-height: 26px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  box-shadow: none;
+  font-size: 11.5px;
+  font-weight: 530;
+  color: var(--muted);
+  gap: 4px;
+}
+button.auto-include-btn svg {
+  width: 12.5px;
+  height: 12.5px;
+}
+button.auto-include-btn:hover:not(:disabled) {
+  border-color: var(--lavender);
+  color: var(--lavender);
+  background: var(--lilac);
+}
+button.auto-include-btn.active {
+  border-color: color-mix(in srgb, var(--lavender) 48%, transparent);
+  background: var(--lilac);
+  color: var(--lavender);
+  font-weight: 620;
+}
+.subscribed-groups-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 7px 11px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--lilac) 65%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--lavender) 24%, transparent);
+  font-size: 12px;
+}
+.subscribed-groups-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--lavender);
+  font-weight: 560;
+}
+.subscribed-groups-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+button.subscribed-group-pill {
+  min-height: 24px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--lavender) 32%, transparent);
+  background: var(--bg);
+  box-shadow: none;
+  color: var(--lavender);
+  font-size: 11.5px;
+  font-weight: 550;
+  gap: 4px;
+}
+button.subscribed-group-pill:hover:not(:disabled) {
+  background: var(--lilac);
+}
+.assignment-resource-title-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.via-group-pill {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--lilac);
+  color: var(--lavender);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 17px;
+}
+
 .assignment-feedback {
   display: grid;
   gap: 7px;

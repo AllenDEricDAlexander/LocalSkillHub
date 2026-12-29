@@ -97,16 +97,59 @@ def _links(ops: Operations, args: argparse.Namespace) -> dict:
 
 def _targets(ops: Operations, _args: argparse.Namespace) -> dict:
     with ops.hub.lock:
-        return {"targets": ops.cfg.targets()}
+        assets, _ = catalog.inventory(ops.root)
+        return {"targets": ops.cfg.targets(assets=assets)}
 
 
 def _assign(ops: Operations, args: argparse.Namespace) -> dict:
     if not args.ids and not args.group:
         raise ValueError("请指定资源 ID 或 --group 分组")
+    if getattr(args, "subscribe", False) and not args.group:
+        raise ValueError("--subscribe 需要配合 --group 指定要自动纳入的分组")
     with ops.hub.lock:
         assets, issues = catalog.inventory(ops.root)
         if issues:
             raise ValueError("资源库有校验错误，请先运行 list 检查")
+        target = next((t for t in ops.cfg.targets(assets=assets) if t["id"] == args.target), None)
+        if not target:
+            raise ValueError(f"作用域不存在：{args.target}")
+        if getattr(args, "subscribe", False):
+            groups = cli_resources._groups(assets)
+            matches = [g for g in groups if g["key"] == args.group] or [
+                g for g in groups if g["title"] == args.group
+            ]
+            if not matches:
+                raise ValueError(f"找不到资源分组：{args.group}")
+            if len(matches) != 1:
+                raise ValueError("分组名称有歧义，请指定完整分组 key：" + "、".join(g["key"] for g in matches))
+            gkey = matches[0]["key"]
+            prev_direct = target["direct_assignments"]
+            prev_groups = target["group_assignments"]
+            cur_groups = set(prev_groups[args.tool])
+            next_tool_groups = sorted(cur_groups - {gkey} if args.remove else cur_groups | {gkey})
+            if not args.dry_run and set(next_tool_groups) != cur_groups:
+                ops.dispatch(
+                    "assign",
+                    {
+                        "key": args.target,
+                        "previous": prev_direct,
+                        "previous_groups": prev_groups,
+                        "group_assignments": {**prev_groups, args.tool: next_tool_groups},
+                        **prev_direct,
+                    },
+                )
+            after = next(
+                (t for t in ops.cfg.targets(assets=assets) if t["id"] == args.target), target
+            )
+            return {
+                "target": args.target,
+                "tool": args.tool,
+                "dry_run": args.dry_run,
+                "subscribed_group": None if args.remove else gkey,
+                "unsubscribed_group": gkey if args.remove else None,
+                "group_assignments": next_tool_groups,
+                "assigned_count": len(after["assignments"][args.tool]),
+            }
         members = cli_resources.group_members(assets, args.group) if args.group is not None else []
         ids = {cli_resources.normalize_asset_id(key) for key in args.ids}
         # Match the desktop: the group checkbox includes compatible members only.
@@ -117,16 +160,19 @@ def _assign(ops: Operations, args: argparse.Namespace) -> dict:
         unknown = ids - {a["id"] for a in assets}
         if unknown and not args.remove:
             raise ValueError("资源不存在：" + "、".join(sorted(unknown)))
-        target = next((t for t in ops.cfg.targets() if t["id"] == args.target), None)
-        if not target:
-            raise ValueError(f"作用域不存在：{args.target}")
-        previous = target["assignments"]
+        previous = target["direct_assignments"]
         current = set(previous[args.tool])
         updated = current - ids if args.remove else current | ids
         if current != updated and not args.dry_run:
             ops.dispatch(
                 "assign",
-                {"key": args.target, "previous": previous, **previous, args.tool: sorted(updated)},
+                {
+                    "key": args.target,
+                    "previous": previous,
+                    "previous_groups": target["group_assignments"],
+                    **previous,
+                    args.tool: sorted(updated),
+                },
             )
         return {
             "target": args.target,
@@ -135,7 +181,7 @@ def _assign(ops: Operations, args: argparse.Namespace) -> dict:
             "added": sorted(updated - current),
             "removed": sorted(current - updated),
             "skipped": skipped,
-            "assigned_count": len(updated),
+            "assigned_count": len(updated | set(target["assignments"][args.tool]) - (current - updated)),
         }
 
 
@@ -221,6 +267,7 @@ def parser() -> Parser:
     assign.add_argument("--target", default="global", help="global 或项目 ID")
     assign.add_argument("--tool", choices=TOOLS, required=True)
     assign.add_argument("--group", help="按完整组名或 groups 返回的 key 分配")
+    assign.add_argument("--subscribe", action="store_true", help="开启整组自动纳入，后续组内新增资源自动加入")
     assign.add_argument("--remove", action="store_true", help="取消所选分配")
     assign.add_argument("--dry-run", action="store_true", help="仅预览清单变化")
     assign.set_defaults(handler=_assign)

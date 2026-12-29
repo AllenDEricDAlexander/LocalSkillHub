@@ -271,3 +271,89 @@ def test_history_pagination_and_multidimensional_filters(workspace):
     assert rollbackable["total"] == 6
     assert all(r["can_rollback"] for r in rollbackable["items"])
 
+
+def test_group_subscription_auto_includes_future_assets(workspace):
+    root, call = workspace
+    check_links(root)
+    repo = root.parent / "auto-proj"
+    repo.mkdir()
+    call("project_create", {"id": "autoproj", "name": "AutoProj", "path": str(repo)})
+    call("asset_save", {**SKILL, "slug": "s1", "group": "研发套件", "category": "研发工具"})
+
+    target = next(t for t in info(call)["targets"] if t["id"] == "autoproj")
+    call(
+        "assign",
+        {
+            "key": "autoproj",
+            "codex": ["skill/s1"],
+            "claude": [],
+            "previous": target["direct_assignments"],
+            "previous_groups": target["group_assignments"],
+            "group_assignments": {
+                "codex": ["local-group:研发套件"],
+                "claude": ["local-group:研发套件"],
+            },
+        },
+    )
+    state1 = info(call)
+    proj1 = next(t for t in state1["targets"] if t["id"] == "autoproj")
+    # Redundant explicit ID is stripped because group subscription covers it
+    assert proj1["direct_assignments"]["codex"] == []
+    assert proj1["assignments"]["codex"] == ["skill/s1"]
+    assert proj1["assignments"]["claude"] == ["skill/s1"]
+    assert execute(call, state1)["applied"] == 2
+    assert (repo / ".agents/skills/demo").is_symlink()
+    assert (repo / ".claude/skills/demo").is_symlink()
+
+    # Now add a second skill AND a subagent into the same group WITHOUT calling assign!
+    call(
+        "asset_save",
+        {
+            "kind": "skill",
+            "slug": "s2",
+            "group": "研发套件",
+            "category": "研发工具",
+            "content": "---\nname: s2\ndescription: Second\n---\n# S2\n",
+        },
+    )
+    call("asset_save", {**AGENT, "slug": "a1", "group": "研发套件"})
+
+    state2 = info(call)
+    proj2 = next(t for t in state2["targets"] if t["id"] == "autoproj")
+    assert proj2["assignments"]["codex"] == ["skill/s1", "skill/s2", "subagent/a1"]
+    # Subagent is automatically skipped for Claude Code without error
+    assert proj2["assignments"]["claude"] == ["skill/s1", "skill/s2"]
+    assert execute(call, state2)["applied"] == 3
+    assert (repo / ".agents/skills/s2").is_symlink()
+    assert (repo / ".claude/skills/s2").is_symlink()
+    assert (repo / ".codex/agents/review.toml").is_symlink()
+
+    # Removing all subscriptions and links allows deleting the project
+    call(
+        "assign",
+        {
+            "key": "autoproj",
+            "codex": [],
+            "claude": [],
+            "previous": proj2["direct_assignments"],
+            "previous_groups": proj2["group_assignments"],
+            "group_assignments": {"codex": [], "claude": []},
+        },
+    )
+    assert execute(call, info(call))["applied"] == 5
+    with pytest.raises(ValueError, match="分组标识无效"):
+        t_cur = next(t for t in info(call)["targets"] if t["id"] == "autoproj")
+        call(
+            "assign",
+            {
+                "key": "autoproj",
+                "codex": [],
+                "claude": [],
+                "previous": t_cur["direct_assignments"],
+                "previous_groups": t_cur["group_assignments"],
+                "group_assignments": {"codex": ["invalid-prefix:foo"]},
+            },
+        )
+    assert call("project_remove", {"key": "autoproj"}) == {"removed": "autoproj"}
+
+

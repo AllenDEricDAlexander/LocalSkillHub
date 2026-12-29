@@ -44,8 +44,8 @@ class Resolver:
         self.paths = defaultdict(set)
         self.names = defaultdict(set)
         self.all_names = defaultdict(set)
-        targets = hub.config.targets()
         assets, _ = catalog.inventory(hub.root)
+        targets = hub.config.targets(assets=assets)
         skills = {a["id"]: a for a in assets if a["kind"] == "skill"}
         for key, asset in skills.items():
             self.paths[_path(hub.root / asset["source"] / "SKILL.md")].add((key, "global"))

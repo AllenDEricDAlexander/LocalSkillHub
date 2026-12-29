@@ -11,6 +11,7 @@ import {
   RefreshCw,
 } from 'lucide-react'
 import { hub, errorText, providerLabels, type Asset, type Provider, type Kind, kindNames } from './api'
+import { autoSyncSubscribedAssets } from './assignmentModel'
 import { assignments, repoKey, scopeDetails, sourceLabel } from './catalog'
 import { Alert, DialogButtons, Modal, SearchBox, useTask } from './ui'
 import { useHub } from './state'
@@ -104,14 +105,17 @@ function Compare({
         token: preview.token,
         keys: checked,
       })
-      const latest = await refresh(
-        [
-          result.applied && '已写入 ' + result.applied + ' 项',
-          result.synced && '已对齐 ' + result.synced + ' 条版本记录',
-        ]
-          .filter(Boolean)
-          .join('，'),
-      )
+      const baseMsg = [
+        result.applied && '已写入 ' + result.applied + ' 项',
+        result.synced && '已对齐 ' + result.synced + ' 条版本记录',
+      ]
+        .filter(Boolean)
+        .join('，')
+      let latest = await refresh(baseMsg)
+      const autoLinked = await autoSyncSubscribedAssets(latest)
+      if (autoLinked > 0) {
+        latest = await refresh(`${baseMsg || '已更新上游资源'}，并自动纳入同步 ${autoLinked} 项本机链接`)
+      }
       if (latest) record(preview, latest, checked)
       onClose()
     })
@@ -274,7 +278,11 @@ function SourceForm({
                 path: path.trim(),
               })
               onClose()
-              await refresh('已关联上游，保留本地内容')
+              const latest = await refresh('已关联上游，保留本地内容')
+              const autoLinked = await autoSyncSubscribedAssets(latest, [asset.id])
+              if (autoLinked > 0) {
+                await refresh(`已关联上游，并自动纳入同步 ${autoLinked} 项本机链接`)
+              }
             } else onPreview(await hub<Preview>('upstream_preview', source))
           })
         }}

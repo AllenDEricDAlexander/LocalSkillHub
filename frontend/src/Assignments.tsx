@@ -20,7 +20,9 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Sparkles,
   Trash2,
+  X,
 } from 'lucide-react'
 import {
   actionable,
@@ -45,6 +47,7 @@ import {
 import {
   assignments,
   categories,
+  describeGroupKey,
   groupResourcesBy,
   matchesUpstream,
   resourceGroupLabel,
@@ -53,10 +56,21 @@ import {
   textMatch,
   upstreamOptions,
   type GroupBy,
+  type ResourceGroup,
 } from './catalog'
 import { UpstreamFilter } from './UpstreamFilter'
 import { ToolSelect } from './ToolSelect'
-import { changedTools, sameAssignment, updateAssignment } from './assignmentModel'
+import {
+  changedDraftTools,
+  initialDraft,
+  isAssetViaGroup,
+  isGroupSubscribed,
+  resolveDraft,
+  sameDraft,
+  toggleDraftAssets,
+  toggleGroupSubscription,
+  type AssignmentDraft,
+} from './assignmentModel'
 import { globalResourcePath } from './toolPaths'
 import { storageGet, storageSet, useHub, usePersistedSet } from './state'
 import {
@@ -72,11 +86,14 @@ import {
   useTask,
 } from './ui'
 
-function save(project: Project, value: Assignment) {
+function saveDraft(project: Project, draft: AssignmentDraft) {
+  const base = initialDraft(project)
   return hub('assign', {
     key: project.id,
-    ...normalizeAssignment(value),
-    previous: normalizeAssignment(project.assignments),
+    ...normalizeAssignment(draft.direct),
+    group_assignments: normalizeAssignment(draft.groups),
+    previous: normalizeAssignment(base.direct),
+    previous_groups: normalizeAssignment(base.groups),
   })
 }
 
@@ -453,15 +470,31 @@ function LinkStatusBanner({
   )
 }
 
-export function AssignPicker({ ids, close }: { ids: string[]; close: () => void }) {
+export function AssignPicker({
+  ids,
+  group,
+  close,
+}: {
+  ids: string[]
+  group?: ResourceGroup
+  close: () => void
+}) {
   const { data, refresh, setChecked } = useHub()
   const { busy, run, error } = useTask()
   const [targets, setTargets] = useState(data.targets)
   const [activeTool, setActiveTool] = useState<Tool>('codex')
-  const [draft, setDraft] = useState<Record<string, Assignment>>(
-    Object.fromEntries(targets.map((t) => [t.id, t.assignments])),
+  const [draft, setDraft] = useState<Record<string, AssignmentDraft>>(() =>
+    Object.fromEntries(targets.map((t) => [t.id, initialDraft(t)])),
   )
   const [pendingSync, setPendingSync] = useState<{ revision: string; rows: LinkRow[] }>()
+
+  const resolvedByTarget = useMemo(
+    () =>
+      Object.fromEntries(
+        targets.map((t) => [t.id, resolveDraft(draft[t.id], data.assets)]),
+      ) as Record<string, Assignment>,
+    [targets, draft, data.assets],
+  )
 
   const selectedAssets = data.assets.filter((a) => ids.includes(a.id))
   const assigned = assignments(selectedAssets, data.targets)
@@ -489,7 +522,7 @@ export function AssignPicker({ ids, close }: { ids: string[]; close: () => void 
       ))}
     </div>
   )
-  const changed = targets.filter((t) => !sameAssignment(t.assignments, draft[t.id]))
+  const changed = targets.filter((t) => !sameDraft(t, draft[t.id]))
   const compatible = (tool: Tool) => (tool === 'codex' ? ids : ids.filter((id) => id.startsWith('skill/')))
   const allowed = compatible(activeTool)
   const installName = (a: Asset) => a.kind + '/' + a.name.toLowerCase()
@@ -498,11 +531,10 @@ export function AssignPicker({ ids, close }: { ids: string[]; close: () => void 
   const severalVersions = names.size < compatibleAssets.length
   const others = data.assets.filter((a) => !ids.includes(a.id) && names.has(installName(a)))
   const existing = targets.map((t) =>
-    others.filter((a) => assignedIds(draft[t.id], activeTool).includes(a.id)),
+    others.filter((a) => assignedIds(resolvedByTarget[t.id], activeTool).includes(a.id)),
   )
-  const changedToolCount = new Set(
-    changed.flatMap((target) => changedTools(target.assignments, draft[target.id])),
-  ).size
+  const changedToolCount = new Set(changed.flatMap((target) => changedDraftTools(target, draft[target.id])))
+    .size
 
   if (pendingSync) {
     const actionableRows = pendingSync.rows.filter(actionable)
@@ -568,7 +600,7 @@ export function AssignPicker({ ids, close }: { ids: string[]; close: () => void 
   }
 
   return (
-    <Modal wide title="分配资源" close={close} locked={busy}>
+    <Modal wide title={group ? `分配资源组 · ${group.title}` : '分配资源'} close={close} locked={busy}>
       <form
         onSubmit={(e) => {
           e.preventDefault()
@@ -577,10 +609,18 @@ export function AssignPicker({ ids, close }: { ids: string[]; close: () => void 
             let latest: Workspace | undefined
             try {
               for (const t of changed) {
-                await save(t, draft[t.id])
+                const nextDraft = draft[t.id]
+                await saveDraft(t, nextDraft)
                 setTargets((previous) =>
                   previous.map((target) =>
-                    target.id === t.id ? { ...target, assignments: draft[t.id] } : target,
+                    target.id === t.id
+                      ? {
+                          ...target,
+                          assignments: resolveDraft(nextDraft, data.assets),
+                          direct_assignments: nextDraft.direct,
+                          group_assignments: nextDraft.groups,
+                        }
+                      : target,
                   ),
                 )
               }
@@ -643,7 +683,9 @@ export function AssignPicker({ ids, close }: { ids: string[]; close: () => void 
                 targets.reduce(
                   (sum, target) =>
                     sum +
-                    compatible(tool).filter((id) => assignedIds(draft[target.id], tool).includes(id)).length,
+                    compatible(tool).filter((id) =>
+                      assignedIds(resolvedByTarget[target.id], tool).includes(id),
+                    ).length,
                   0,
                 )
               }
@@ -669,7 +711,13 @@ export function AssignPicker({ ids, close }: { ids: string[]; close: () => void 
               </span>
             </div>
             {targets.map((t, index) => {
-              const count = allowed.filter((id) => assignedIds(draft[t.id], activeTool).includes(id)).length
+              const count = allowed.filter((id) =>
+                assignedIds(resolvedByTarget[t.id], activeTool).includes(id),
+              ).length
+              const subscribed = group ? isGroupSubscribed(draft[t.id], activeTool, group.key) : false
+              const originallySubscribed = group
+                ? isGroupSubscribed(initialDraft(t), activeTool, group.key)
+                : false
               return (
                 <div className="assign-row" key={t.id}>
                   <div className="identity">
@@ -690,19 +738,78 @@ export function AssignPicker({ ids, close }: { ids: string[]; close: () => void 
                       )}
                     </div>
                   </div>
-                  <Choice
-                    label={count + ' / ' + allowed.length + ' 项'}
-                    accessibleLabel={toolNames[activeTool] + ' · 分配至' + t.name}
-                    disabled={!allowed.length || busy}
-                    checked={count > 0 && count === allowed.length}
-                    partial={count > 0 && count < allowed.length}
-                    onChange={(v) =>
-                      setDraft((previous) => ({
-                        ...previous,
-                        [t.id]: updateAssignment(previous[t.id], activeTool, allowed, v),
-                      }))
-                    }
-                  />
+                  <div className="picker-target-actions">
+                    {group && (
+                      <button
+                        type="button"
+                        className={'auto-include-btn' + (subscribed ? ' active' : '')}
+                        aria-pressed={subscribed}
+                        disabled={!allowed.length || busy}
+                        title={
+                          subscribed
+                            ? '已开启整组自动纳入：本组后续新增资源将自动加入该位置'
+                            : '开启整组自动纳入：绑定整个分组，后续新增成员自动加入并建链'
+                        }
+                        onClick={() =>
+                          setDraft((previous) => ({
+                            ...previous,
+                            [t.id]: subscribed
+                              ? originallySubscribed
+                                ? toggleGroupSubscription(
+                                    previous[t.id],
+                                    activeTool,
+                                    group.key,
+                                    false,
+                                    data.assets,
+                                    true,
+                                  )
+                                : {
+                                    direct: {
+                                      ...previous[t.id].direct,
+                                      [activeTool]: assignedIds(initialDraft(t).direct, activeTool),
+                                    },
+                                    groups: {
+                                      ...previous[t.id].groups,
+                                      [activeTool]: assignedIds(previous[t.id].groups, activeTool).filter(
+                                        (k) => k !== group.key,
+                                      ),
+                                    },
+                                  }
+                              : toggleGroupSubscription(
+                                  previous[t.id],
+                                  activeTool,
+                                  group.key,
+                                  true,
+                                  data.assets,
+                                ),
+                          }))
+                        }
+                      >
+                        <Sparkles />
+                        {subscribed ? '已自动纳入' : '自动纳入'}
+                      </button>
+                    )}
+                    <Choice
+                      label={count + ' / ' + allowed.length + ' 项'}
+                      accessibleLabel={toolNames[activeTool] + ' · 分配至' + t.name}
+                      disabled={!allowed.length || busy}
+                      checked={count > 0 && count === allowed.length}
+                      partial={count > 0 && count < allowed.length}
+                      onChange={(v) =>
+                        setDraft((previous) => ({
+                          ...previous,
+                          [t.id]: toggleDraftAssets(
+                            previous[t.id],
+                            activeTool,
+                            allowed,
+                            v,
+                            data.assets,
+                            group?.key,
+                          ),
+                        }))
+                      }
+                    />
+                  </div>
                 </div>
               )
             })}
@@ -1001,6 +1108,9 @@ export function Projects() {
                         .filter((key) => assignedIds(t.assignments, key).length)
                         .map((key) => toolNames[key])
                         .join('、')
+                      const subGroupCount = new Set(
+                        tools.flatMap((key) => assignedIds(t.group_assignments || {}, key)),
+                      ).size
                       return (
                         <a className="assignment-project-row" href={'#/projects/' + t.id} key={t.id}>
                           <span className="assignment-project-name">
@@ -1021,7 +1131,13 @@ export function Projects() {
                           )}
                           <span className="assignment-project-tools">
                             <strong>{usedTools || '未分配'}</strong>
-                            {topCats && <small>{topCats}</small>}
+                            {(subGroupCount > 0 || topCats) && (
+                              <small>
+                                {[subGroupCount > 0 ? `自动纳入 ${subGroupCount} 组` : '', topCats]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </small>
+                            )}
                           </span>
                           <span className="assignment-project-link-state">
                             {pConflict > 0 ? (
@@ -1093,17 +1209,23 @@ export function Assignments({
 }) {
   const { data, go, refresh, preferredTool } = useHub()
   const global = project.id === 'global'
-  const [pending, setPending] = useState<{ original: Project; value: Assignment }>()
+  const [pending, setPending] = useState<{ original: Project; draft: AssignmentDraft }>()
   const [activeTool, setActiveTool] = useState<Tool>(
     () =>
       tools.find((tool) => tool === preferredTool) ??
-      tools.find((tool) => assignedIds(project.assignments, tool).length > 0) ??
+      tools.find(
+        (tool) =>
+          assignedIds(project.assignments, tool).length > 0 ||
+          assignedIds(project.group_assignments || {}, tool).length > 0,
+      ) ??
       'codex',
   )
   // Projects with existing assignments default to showing ONLY used skills so users see what the project uses immediately!
   const [viewMode, setViewMode] = useState<'all' | 'active' | 'unassigned'>(() => {
     if (!global) {
-      const hasAny = Object.values(project.assignments).some((ids) => (ids?.length || 0) > 0)
+      const hasAny =
+        Object.values(project.assignments).some((ids) => (ids?.length || 0) > 0) ||
+        Object.values(project.group_assignments || {}).some((keys) => (keys?.length || 0) > 0)
       return hasAny ? 'active' : 'all'
     }
     return 'all'
@@ -1129,8 +1251,11 @@ export function Assignments({
     setTempCollapsed(new Set())
   }, [search])
 
-  const value = pending?.value || project.assignments
+  const baseDraft = useMemo(() => initialDraft(project), [project])
+  const draft = pending?.draft || baseDraft
+  const value = useMemo(() => resolveDraft(draft, data.assets), [draft, data.assets])
   const activeIds = assignedIds(value, activeTool)
+  const subscribedGroupKeys = assignedIds(draft.groups, activeTool)
   const directory = global ? data.homes[activeTool] : data.project_dirs?.[activeTool]
   const assigned = useMemo(() => assignments(data.assets, data.targets), [data.assets, data.targets])
   const draftScopes = useMemo(
@@ -1229,16 +1354,42 @@ export function Assignments({
     setCollapsedState(new Set(alreadySolo ? [] : otherKeys))
   }
 
-  const select = (ids: string[], checked: boolean) => {
-    const next = updateAssignment(value, activeTool, ids, checked)
-    setPending(
-      sameAssignment(next, project.assignments)
-        ? undefined
-        : { original: pending?.original || project, value: next },
-    )
+  function applyDraft(next: AssignmentDraft) {
+    const origin = pending?.original || project
+    setPending(sameDraft(origin, next) ? undefined : { original: origin, draft: next })
   }
+
+  const select = (ids: string[], checked: boolean, unsubscribeGroupKey?: string) => {
+    applyDraft(toggleDraftAssets(draft, activeTool, ids, checked, data.assets, unsubscribeGroupKey))
+  }
+
+  function toggleAutoInclude(groupKey: string) {
+    const origin = pending?.original || project
+    const originDraft = initialDraft(origin)
+    const currentlyOn = isGroupSubscribed(draft, activeTool, groupKey)
+    const originallyOn = isGroupSubscribed(originDraft, activeTool, groupKey)
+    if (!currentlyOn) {
+      applyDraft(toggleGroupSubscription(draft, activeTool, groupKey, true, data.assets))
+    } else if (originallyOn) {
+      // Previously saved as subscribed: keep current members checked, just disable future auto-include
+      applyDraft(toggleGroupSubscription(draft, activeTool, groupKey, false, data.assets, true))
+    } else {
+      // Turned on earlier in this unsaved draft: revert to original direct selections for this tool
+      applyDraft({
+        direct: {
+          ...draft.direct,
+          [activeTool]: assignedIds(originDraft.direct, activeTool),
+        },
+        groups: {
+          ...draft.groups,
+          [activeTool]: assignedIds(draft.groups, activeTool).filter((k) => k !== groupKey),
+        },
+      })
+    }
+  }
+
   const activeVisible = visible.filter((asset) => activeIds.includes(asset.id)).length
-  const pendingToolCount = pending ? changedTools(pending.original.assignments, value).length : 0
+  const pendingToolCount = pending ? changedDraftTools(pending.original, draft).length : 0
 
   function changeFilter(tool: Tool, nextKind: '' | 'skill' | 'subagent') {
     const validKind = tool !== 'codex' && nextKind === 'subagent' ? '' : nextKind
@@ -1253,7 +1404,7 @@ export function Assignments({
   function handleSaveAndSync() {
     if (!pending) return
     void run(async () => {
-      await save(pending.original, value)
+      await saveDraft(pending.original, draft)
       setPending(undefined)
       const latest = await refresh()
       if (!latest) return
@@ -1475,11 +1626,14 @@ export function Assignments({
                     className="link"
                     disabled={busy}
                     onClick={() => {
-                      const next = tools.reduce(
-                        (current, tool) => updateAssignment(current, tool, missing, false),
-                        value,
+                      const nextDirect = tools.reduce(
+                        (current, tool) => ({
+                          ...current,
+                          [tool]: assignedIds(current, tool).filter((id) => !missing.includes(id)),
+                        }),
+                        draft.direct,
                       )
-                      setPending({ original: pending?.original || project, value: next })
+                      applyDraft({ ...draft, direct: nextDirect })
                     }}
                   >
                     取消这些分配
@@ -1557,6 +1711,34 @@ export function Assignments({
                   )}
                 </div>
               </div>
+              {subscribedGroupKeys.length > 0 && (
+                <div className="subscribed-groups-bar" role="status">
+                  <span className="subscribed-groups-label">
+                    <Sparkles size={13} />
+                    自动纳入分组（新增成员自动同步）：
+                  </span>
+                  <div className="subscribed-groups-pills">
+                    {subscribedGroupKeys.map((gKey) => {
+                      const info = describeGroupKey(gKey, data.assets)
+                      return (
+                        <button
+                          key={gKey}
+                          type="button"
+                          className="subscribed-group-pill"
+                          disabled={busy}
+                          title={`点击关闭「${info.title}」的自动纳入`}
+                          onClick={() => toggleAutoInclude(gKey)}
+                        >
+                          <span>
+                            {info.source} · {info.title}
+                          </span>
+                          <X size={12} />
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
               <div className="toolbar assignment-toolbar">
                 <SearchBox
                   value={search}
@@ -1675,12 +1857,17 @@ export function Assignments({
                   const ids = group.assets.map((asset) => asset.id)
                   const count = ids.filter((id) => activeIds.includes(id)).length
                   const closed = collapsed.has(group.key)
+                  const subscribed = isGroupSubscribed(draft, activeTool, group.key)
                   const name = resourceGroupLabel(group)
                   const groupId = 'assignment-group-' + encodeURIComponent(group.key)
                   return (
                     <div
                       key={group.key}
-                      className={'assignment-group' + (closed ? ' is-collapsed' : '')}
+                      className={
+                        'assignment-group' +
+                        (closed ? ' is-collapsed' : '') +
+                        (subscribed ? ' is-subscribed' : '')
+                      }
                       role="rowgroup"
                       aria-label={name}
                     >
@@ -1697,7 +1884,7 @@ export function Assignments({
                             checked={count === ids.length}
                             partial={count > 0 && count < ids.length}
                             disabled={busy}
-                            onChange={(v) => select(ids, v)}
+                            onChange={(v) => select(ids, v, group.key)}
                           />
                           <button
                             type="button"
@@ -1728,6 +1915,21 @@ export function Assignments({
                               {count} / {ids.length} 项
                             </span>
                           </button>
+                          <button
+                            type="button"
+                            className={'auto-include-btn' + (subscribed ? ' active' : '')}
+                            aria-pressed={subscribed}
+                            disabled={busy}
+                            title={
+                              subscribed
+                                ? '已开启整组自动纳入：本组后续新增资源会自动加入。点击关闭自动纳入'
+                                : '开启整组自动纳入：绑定整个分组，后续新增成员自动加入并同步软链接'
+                            }
+                            onClick={() => toggleAutoInclude(group.key)}
+                          >
+                            <Sparkles />
+                            <span>{subscribed ? '已自动纳入' : '自动纳入'}</span>
+                          </button>
                           {grouped.length > 1 && (
                             <button
                               type="button"
@@ -1750,6 +1952,7 @@ export function Assignments({
                         {!closed &&
                           group.assets.map((asset) => {
                             const linkRow = !pending ? rowByAsset.get(asset.id) : undefined
+                            const viaGroup = isAssetViaGroup(draft, activeTool, asset)
                             return (
                               <div className="assign-row" key={asset.id} role="row">
                                 <div role="cell" className="assignment-resource-cell">
@@ -1765,7 +1968,10 @@ export function Assignments({
                                     />
                                     <ResourceIcon kind={asset.kind} category={asset.category} />
                                     <span className="assignment-resource-text">
-                                      <strong>{asset.name}</strong>
+                                      <span className="assignment-resource-title-line">
+                                        <strong>{asset.name}</strong>
+                                        {viaGroup && <span className="via-group-pill">自动纳入</span>}
+                                      </span>
                                       <small>
                                         {[
                                           kindNames[asset.kind],

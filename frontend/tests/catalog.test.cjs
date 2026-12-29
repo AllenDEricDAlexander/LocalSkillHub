@@ -89,6 +89,14 @@ const {
   changedTools,
   sameAssignment,
   updateAssignment,
+  initialDraft,
+  resolveDraft,
+  toggleGroupSubscription,
+  toggleDraftAssets,
+  isGroupSubscribed,
+  isAssetViaGroup,
+  groupSubscriptions,
+  describeGroupKey,
   globalResourcePath,
   allToolPaths,
   sharedDirectory,
@@ -663,6 +671,90 @@ test('libraryStats aggregates category, tag, source, upstream, project and tool 
   // SSR-safe stored set helper
   assert.deepEqual([...readStoredSet('lsh-collapsed:test')], [])
   writeStoredSet('lsh-collapsed:test', new Set(['g1']))
+})
+
+test('group auto-inclusion resolves new members dynamically and transitions cleanly when unchecking single member', () => {
+  const gKey = repoKey(antDesignRepo)
+  const baseProj = {
+    id: 'demo',
+    name: 'Demo',
+    path: '/demo',
+    assignments: {},
+    direct_assignments: { codex: [localAntDesign.id] },
+    group_assignments: {},
+  }
+  let draft = initialDraft(baseProj)
+  assert.equal(isGroupSubscribed(draft, 'codex', gKey), false)
+
+  // Enable auto-inclusion for ant-design/antd-skill
+  draft = toggleGroupSubscription(draft, 'codex', gKey, true, assets)
+  assert.equal(isGroupSubscribed(draft, 'codex', gKey), true)
+  assert.equal(isAssetViaGroup(draft, 'codex', antDesign[0]), true)
+  assert.equal(isAssetViaGroup(draft, 'codex', localAntDesign), false)
+  const resolved1 = resolveDraft(draft, assets)
+  assert.deepEqual(
+    assignedIds(resolved1, 'codex').sort(),
+    [localAntDesign.id, ...antDesign.map((a) => a.id)].sort(),
+  )
+
+  // A brand-new upstream skill arriving later in the same repo is included automatically!
+  const futureSkill = skill('future-antd', 'future-antd', antDesignRepo)
+  const resolvedWithFuture = resolveDraft(draft, [...assets, futureSkill])
+  assert.ok(assignedIds(resolvedWithFuture, 'codex').includes(futureSkill.id))
+
+  // Unchecking 1 specific member inside an auto-included group drops whole-group subscription
+  // while keeping the remaining members selected in direct assignments!
+  const afterSingleUncheck = toggleDraftAssets(draft, 'codex', [antDesign[0].id], false, assets)
+  assert.equal(isGroupSubscribed(afterSingleUncheck, 'codex', gKey), false)
+  const remaining = assignedIds(resolveDraft(afterSingleUncheck, assets), 'codex')
+  assert.ok(!remaining.includes(antDesign[0].id))
+  for (const kept of antDesign.slice(1)) assert.ok(remaining.includes(kept.id))
+  assert.ok(remaining.includes(localAntDesign.id))
+
+  // Group subscription metadata & UI render check
+  const subTargets = [
+    { ...baseProj, group_assignments: { codex: [gKey], claude: [gKey] } },
+  ]
+  const subMap = groupSubscriptions(subTargets)
+  assert.equal(subMap.get(gKey).length, 1)
+  assert.deepEqual(subMap.get(gKey)[0].tools, ['codex', 'claude'])
+  assert.equal(describeGroupKey('local-group:研发套件', assets).title, '研发套件')
+
+  const React = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const noop = () => {}
+  const paths = allToolPaths({ codex: '/home/demo/.codex', claude: '/home/demo/.claude' })
+  const subscribedTarget = {
+    id: 'global',
+    name: '全局',
+    path: null,
+    assignments: { codex: antDesign.map((a) => a.id) },
+    direct_assignments: { codex: [] },
+    group_assignments: { codex: [gKey] },
+  }
+  const ctx = {
+    data: {
+      root: '/hub', platform: 'Linux', targets: [subscribedTarget], assets: antDesign,
+      homes: paths, defaults: paths, project_dirs: paths, default_project_dirs: paths,
+      issues: [], plan: [], revision: 'r-sub',
+    },
+    go: noop, refresh: async () => {}, notify: noop, checked: new Set(), setChecked: noop, target: 'global',
+  }
+  const html = renderToStaticMarkup(
+    React.createElement(HubContext.Provider, { value: ctx }, React.createElement(Assignments, { project: subscribedTarget })),
+  )
+  assert.ok(html.includes('已自动纳入'))
+  assert.ok(html.includes('自动纳入分组（新增成员自动同步）'))
+  const groupObj = groupResources(antDesign)[0]
+  const pickerHtml = renderToStaticMarkup(
+    React.createElement(
+      HubContext.Provider,
+      { value: ctx },
+      React.createElement(AssignPicker, { ids: antDesign.map((a) => a.id), group: groupObj, close: noop }),
+    ),
+  )
+  assert.ok(pickerHtml.includes('分配资源组 · ant-design/antd-skill'))
+  assert.ok(pickerHtml.includes('已自动纳入'))
 })
 
 test('content status is independent of the local commit and still supports metadata-only alignment', () => {

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Folder, GitFork } from 'lucide-react'
 import { hub, providerLabels, type Asset } from './api'
+import { autoSyncSubscribedAssets } from './assignmentModel'
 import { assignments, scopeDetails } from './catalog'
 import { useHub } from './state'
 import { Alert, DialogButtons, Modal, ResourceIcon, Select, useTask } from './ui'
@@ -79,13 +80,17 @@ export function ResourceGroupDialog({ assets, close }: { assets: Asset[]; close:
       } else {
         result = await hub<{ updated: number }>('resource_group', payload)
       }
-      await refresh(
-        !result.updated
-          ? '所选资源已是该配置'
-          : action === 'fork'
-            ? '已为 ' + result.updated + ' 项资源设置 Fork 来源'
-            : '已保存 ' + result.updated + ' 项资源的本地分组',
+      let msg = !result.updated
+        ? '所选资源已是该配置'
+        : action === 'fork'
+          ? '已为 ' + result.updated + ' 项资源设置 Fork 来源'
+          : '已保存 ' + result.updated + ' 项资源的本地分组'
+      const latest = await refresh(msg)
+      const autoLinked = await autoSyncSubscribedAssets(
+        latest,
+        assets.map((a) => a.id),
       )
+      if (autoLinked > 0) await refresh(`${msg}，并自动纳入同步 ${autoLinked} 项链接`)
       setChecked((previous) => new Set([...previous].filter((id) => !selectedIds.has(id))))
       close()
     })

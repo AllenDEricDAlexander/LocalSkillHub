@@ -13,6 +13,7 @@ import {
   RotateCcw,
   SearchX,
   Settings2,
+  Sparkles,
   X,
 } from 'lucide-react'
 import { toolNames, type Asset, type Detail, type Tool } from './api'
@@ -24,6 +25,7 @@ import {
   categoryOptions,
   defaults,
   groupResourcesBy,
+  groupSubscriptions,
   matchesOrigin,
   matchesScope,
   matchesTool,
@@ -86,7 +88,7 @@ type Props = {
   importLocal: () => void
   edit: (a: Detail) => void
   editLabels: (a: Asset) => void
-  assign: (ids: string[]) => void
+  assign: (ids: string[], group?: ResourceGroup) => void
 }
 
 export function CatalogView({
@@ -120,6 +122,7 @@ export function CatalogView({
 
   const { kind, category, query, tag, scope, origin, upstream, tool = '' } = current
   const assigned = useMemo(() => assignments(assets, targets), [assets, targets])
+  const subscriptions = useMemo(() => groupSubscriptions(targets), [targets])
   const selected = useMemo(() => assets.filter((a) => checked.has(a.id)), [assets, checked])
   const reviewing = review && !!selected.length
   // When searching by keyword, reviewing selection, or inspecting diffs, temporarily auto-expand matching groups
@@ -720,6 +723,14 @@ export function CatalogView({
                     ? '当前筛选'
                     : '本组'
                 const isSourceGroup = groupBy === 'source'
+                const subscribable = groupBy === 'source' || groupBy === 'category'
+                const groupSubs = subscribable ? subscriptions.get(group.key) || [] : []
+                const subHint = groupSubs
+                  .map(
+                    (s) =>
+                      `${s.target.name}（${s.tools.map((t) => toolNames[t]).join('、')}）`,
+                  )
+                  .join('；')
                 return (
                   <section
                     key={group.key}
@@ -759,6 +770,15 @@ export function CatalogView({
                         {group.source && (
                           <small className="resource-group-badge">
                             {group.custom ? '自定义' : group.source}
+                          </small>
+                        )}
+                        {groupSubs.length > 0 && (
+                          <small
+                            className="resource-group-auto"
+                            title={'已开启自动纳入：' + subHint}
+                          >
+                            <Sparkles size={11} />
+                            自动纳入 {groupSubs.length}
                           </small>
                         )}
                         {groupBy !== 'scope' && assignedInGroup > 0 && (
@@ -810,13 +830,17 @@ export function CatalogView({
                       {!choosing && (
                         <button
                           type="button"
-                          className="resource-group-assign"
+                          className="resource-group-assign resource-group-assign-pill"
                           aria-label={`分配 ${groupLabel}，${managementScope} ${ids.length} 项`}
-                          title={`分配${managementScope} ${ids.length} 项`}
-                          onClick={() => assign(ids)}
+                          title={
+                            subscribable
+                              ? `整组分配或开启自动纳入（${group.title}）`
+                              : `分配${managementScope} ${ids.length} 项`
+                          }
+                          onClick={() => assign(ids, subscribable ? group : undefined)}
                         >
                           <Link2 />
-                          <span>{managementScope === '本组' ? '分配本组' : '分配筛选项'}</span>
+                          <span>{managementScope === '本组' ? '整组分配' : '分配筛选项'}</span>
                         </button>
                       )}
                       {isSourceGroup && (

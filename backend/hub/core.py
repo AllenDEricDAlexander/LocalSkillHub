@@ -29,10 +29,10 @@ class Hub:
 
     def workspace(self):
         with self.lock:
-            targets = self.config.targets()
+            assets, issues = catalog.inventory(self.root)
+            targets = self.config.targets(assets=assets)
             homes = self.config.homes()
             project_dirs = self.config.project_dirs()
-            assets, issues = catalog.inventory(self.root)
             with self.database() as db:
                 rows = links.plan(db, self.root, targets, assets, homes, project_dirs)
             return {
@@ -58,7 +58,7 @@ class Hub:
                 return links.apply(
                     db,
                     self.root,
-                    self.config.targets(),
+                    self.config.targets(assets=assets),
                     assets,
                     self.config.homes(),
                     revision,
@@ -76,4 +76,7 @@ class Hub:
         }:
             raise ValueError("快照路径必须为独立的 .sqlite 文件")
         with self.lock.snapshot():
-            catalog.export_snapshot(self.root, self.config.targets(shared_only=True), output, commit)
+            assets, _ = catalog.inventory(self.root)
+            catalog.export_snapshot(
+                self.root, self.config.targets(shared_only=True, assets=assets), output, commit
+            )

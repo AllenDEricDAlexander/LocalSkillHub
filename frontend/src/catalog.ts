@@ -297,6 +297,66 @@ export function resourceGroupLabel(group: ResourceGroup) {
   return (group.custom ? '本地自定义分组' : group.source) + ' · ' + group.title
 }
 
+export function primaryGroupKey(asset: Asset) {
+  const category = asset.category || '未分类'
+  const customGroup = !asset.upstream ? asset.group?.trim() || '' : ''
+  return asset.upstream
+    ? repoKey(asset.upstream)
+    : customGroup
+      ? 'local-group:' + customGroup
+      : 'local:' + category
+}
+
+export function assetGroupKeys(asset: Asset) {
+  const category = asset.category || '未分类'
+  return [primaryGroupKey(asset), 'category:' + category]
+}
+
+export function describeGroupKey(key: string, assets: Asset[] = []) {
+  if (key.startsWith('github:') || key.startsWith('skillhub:')) {
+    const provider = key.startsWith('github:') ? 'github' : 'skillhub'
+    const found = assets.find((a) => a.upstream && repoKey(a.upstream) === key)
+    return {
+      key,
+      title: found?.upstream?.repo || key.slice(provider.length + 1),
+      source: providerLabels[provider],
+      custom: false,
+    }
+  }
+  if (key.startsWith('local-group:')) {
+    return { key, title: key.slice('local-group:'.length), source: '本地', custom: true }
+  }
+  if (key.startsWith('local:')) {
+    return { key, title: key.slice('local:'.length), source: '本地', custom: false }
+  }
+  if (key.startsWith('category:')) {
+    return { key, title: key.slice('category:'.length), source: '分类', custom: false }
+  }
+  return { key, title: key, source: '分组', custom: false }
+}
+
+export function groupSubscriptions(targets: Project[]) {
+  const map = new Map<string, { target: Project; tools: Tool[] }[]>()
+  for (const target of targets) {
+    const groups = target.group_assignments
+    if (!groups) continue
+    const byKey = new Map<string, Tool[]>()
+    for (const tool of tools) {
+      for (const gkey of assignedIds(groups, tool)) {
+        const list = byKey.get(gkey) ?? []
+        list.push(tool)
+        byKey.set(gkey, list)
+      }
+    }
+    for (const [gkey, toolList] of byKey) {
+      const entries = map.get(gkey) ?? []
+      entries.push({ target, tools: toolList })
+      map.set(gkey, entries)
+    }
+  }
+  return map
+}
+
 export function groupResources(assets: Asset[]) {
   const bySource = new Map<string, ResourceGroup>()
   for (const asset of assets) {

@@ -15,7 +15,7 @@ from . import (
     upstream_batch,
     upstream_fetch,
 )
-from .config import assignment_data
+from .config import assignment_data, group_assignment_data
 from .core import Hub
 from .source_binding import Bind, Coordinate, Preview, Update, attach
 from .tool_profiles import TOOLS
@@ -102,6 +102,8 @@ class Assignments(TargetRef):
     codex: list[str]
     claude: list[str]
     previous: dict[str, list[str]]
+    group_assignments: dict[str, list[str]] | None = None
+    previous_groups: dict[str, list[str]] | None = None
 
 
 class Homes(Body):
@@ -298,11 +300,12 @@ class Operations:
 
     def project_remove(self, item: TargetRef):
         with self.hub.lock, self.hub.database() as db:
+            assets = catalog.inventory(self.root)[0]
             rows = links.plan(
                 db,
                 self.root,
-                self.cfg.targets(),
-                catalog.inventory(self.root)[0],
+                self.cfg.targets(assets=assets),
+                assets,
                 self.cfg.homes(),
                 self.cfg.project_dirs(),
             )
@@ -316,15 +319,32 @@ class Operations:
             values = {"codex": item.codex, "claude": item.claude, **(item.model_extra or {})}
             if not set(values).issubset(TOOLS) or not set(item.previous).issubset(TOOLS):
                 raise ValueError("请求参数无效：未知工具")
+            if item.group_assignments is not None and not set(item.group_assignments).issubset(TOOLS):
+                raise ValueError("请求参数无效：未知工具")
+            if item.previous_groups is not None and not set(item.previous_groups).issubset(TOOLS):
+                raise ValueError("请求参数无效：未知工具")
+            assets = catalog.inventory(self.root)[0]
             previous = assignment_data(item.previous)
-            current = next((t for t in self.cfg.targets() if t["id"] == item.key), None)
-            if (
-                not current
-                or not set(values).issubset(item.previous)
-                or any(current["assignments"][tool] != previous[tool] for tool in item.previous)
-            ):
+            current = next((t for t in self.cfg.targets(assets=assets) if t["id"] == item.key), None)
+            if not current or not set(values).issubset(item.previous):
                 raise ValueError("分配清单已变更，请重新加载")
-            self.cfg.assign(item.key, values, catalog.inventory(self.root)[0])
+            if item.previous_groups is not None:
+                prev_groups = group_assignment_data(item.previous_groups)
+                if any(
+                    current["direct_assignments"][tool] != previous[tool] for tool in item.previous
+                ) or any(
+                    current["group_assignments"][tool] != prev_groups[tool]
+                    for tool in item.previous_groups
+                ):
+                    raise ValueError("分配清单已变更，请重新加载")
+            else:
+                if any(
+                    current["assignments"][tool] != previous[tool]
+                    and current["direct_assignments"][tool] != previous[tool]
+                    for tool in item.previous
+                ):
+                    raise ValueError("分配清单已变更，请重新加载")
+            self.cfg.assign(item.key, values, assets, item.group_assignments)
             return {"id": item.key}
 
     def settings(self, item: Homes):
@@ -354,11 +374,12 @@ class Operations:
 
     def rollback(self, item: Rollback):
         with self.hub.lock, self.hub.database() as db:
+            assets = catalog.inventory(self.root)[0]
             return links.rollback(
                 db,
                 self.root,
-                self.cfg.targets(),
-                catalog.inventory(self.root)[0],
+                self.cfg.targets(assets=assets),
+                assets,
                 self.cfg.homes(),
                 item.event_id,
             )
