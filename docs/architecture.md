@@ -86,19 +86,20 @@ targets/
 ```toml
 # library/skill/ui-review/meta.toml
 category = "前端"
-tags = ["界面", "审查"]
+tags = ["UI/UX"]
 summary = "检查界面的布局、交互与可访问性"
 ```
+
+来源由 `upstream.provider` 推导。已关联的资源显示 GitHub 或 SkillHub，未关联的显示本地。历史收集位置记录在 `imported_scope`，只在没有当前分配时补充展示。作用域按 `targets` 中各工具的分配关系计算，一个资源可以同时属于多个项目。读取旧版 `origin` 字段时会区分平台、仓库名和历史作用域。
 
 资源 ID 与磁盘位置分开。已关联的资源在 `library/skill/<slug>/` 下仅保留元数据，正文保存在原仓库对应的相对路径下。上游根目录本身就是 Skill 时，`path` 为空。SkillHub 的命名空间作为包名的一部分保留，例如 `library/skillhub/@namespace/slug/default/`。本地资源沿用原布局。
 
 ```toml
 # library/skill/remotion-render/meta.toml
 category = "视频"
-tags = ["Remotion", "渲染", "导出"]
+tags = ["Remotion"]
 summary = "渲染并导出 Remotion 视频"
-origin = "Codex 全局"
-origin_tags = ["全局", ".agents/skills"]
+imported_scope = "Codex 全局"
 
 [upstream]
 provider = "github"
@@ -156,11 +157,13 @@ claude = "/home/example/.claude"
 | 创建链接 | 目标不存在。Skill 链接到整个目录，Subagent 链接到 TOML |
 | 已链接 | 目标仍是受管链接且指向当前源，不重复写入 |
 | 重建链接 | 受管链接仍指向旧源，仓库位置或源位置发生变化 |
-| 接管原件 | 目标为与源内容完全相同的真实文件或目录，先同盘备份再建立链接 |
+| 接管原件 | 真实文件和目录内容、执行位一致时整件备份，再建立直连。项目 Skill 允许下述缓存或旧链接的情况 |
 | 移除链接 | 已取消分配、更换路径或改由全局提供。只移除仍与记录相符的受管链接，目标已不存在时清理记录 |
 | 冲突 | 同名资源冲突、外部链接、内容差异、资源无效或路径不安全。保留原状 |
 | 待绑定 | 本机没有项目路径，保留共享清单 |
 | 继承全局 | 相同工具已全局分配同一 ID，项目不再重复创建 |
+
+项目原件与库内 Skill 的唯一差异若是 `__pycache__` 中有对应源码的 `.pyc`，比对时可跳过这些字节码。完整备份仍参与指纹校验，执行前再次校验，备份被改动后禁止回滚。若目标已是另一项目受管 Skill 的别名，需满足两边工具、资源 ID 和库内源路径都相同，并确认对方仍在分配清单中。接管时保留旧链接本身，回滚时核对其原始链接文本并移回，保留相对路径含义。
 
 只有用户明确选中的可执行项进入 `apply`。本地引擎使用 SQLite 写事务串行校验，重新计算计划与 `revision`，拒绝过期计划。单项失败时尝试补偿该项，保留已成功的独立操作。操作日志记录实际结果。批量应用可能部分成功，请检查失败提示并重新生成计划。
 
@@ -172,9 +175,9 @@ claude = "/home/example/.claude"
 
 `.gitattributes` 对 `library/**` 禁用文本换行转换，保留原始文件字节。这样即使两台设备的 Git 换行设置不同，内容指纹仍然一致，预览时不会把换行差异误判为本地定制。
 
-共享快照由 `.github/workflows/catalog.yml` 生成。格式版本 2 记录来源提交、资源、用途摘要、分类、标签、导入来源、上游坐标、项目和分配关系，使用相对资源路径，不包含本机安装记录。生成后关闭文件，以只读方式检查完整性和来源提交，再将只含该文件的 Git tree 快进发布至 `catalog`。本机分发无需下载快照或等待 CI。
+共享快照由 `.github/workflows/catalog.yml` 生成。格式版本 3 记录来源提交、资源、用途摘要、分类、标签、来源平台、历史收集范围、上游坐标、项目和分配关系，使用相对资源路径，不包含本机安装记录。生成后关闭文件，以只读方式检查完整性和来源提交，再将只含该文件的 Git tree 快进发布至 `catalog`。本机分发无需下载快照或等待 CI。
 
-`.github/workflows/check.yml` 在 Ubuntu、macOS 和 Windows 上分别运行Python 和 Rust 测试、内置引擎自检及桌面应用打包。操作系统校验关注跨平台命名、中文和空格路径、符号链接权限、目录与文件链接、接管和恢复。工具是否实际加载资源仍取决于客户端版本和项目设置。
+`.github/workflows/check.yml` 在 Ubuntu、macOS 和 Windows 上分别运行 Python 和 Rust 测试、内置引擎自检及桌面应用打包。操作系统校验关注跨平台命名、中文和空格路径、符号链接权限、目录与文件链接、接管和恢复。工具是否实际加载资源仍取决于客户端版本和项目设置。
 
 ## 使用边界
 

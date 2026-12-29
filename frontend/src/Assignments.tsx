@@ -12,7 +12,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { hub, kindNames, toolNames, tools, type Assignment, type Project, type Tool } from './api'
-import { textMatch, categories } from './catalog'
+import { assignments, categories, scopeDetails, sourceLabel, textMatch } from './catalog'
 import { useHub } from './state'
 import { Alert, DialogButtons, Empty, Modal, PathField, ResourceIcon, SearchBox, Select, useTask } from './ui'
 
@@ -67,14 +67,16 @@ export function AssignPicker({ ids, close }: { ids: string[]; close: () => void 
     Object.fromEntries(targets.map((t) => [t.id, t.assignments])),
   )
   const selectedAssets = data.assets.filter((a) => ids.includes(a.id))
+  const assigned = assignments(selectedAssets, data.targets)
   const identity = (
     <div className="assignment-identities">
       {selectedAssets.map((a) => (
         <div key={a.id}>
           <strong>{a.name}</strong>
           <small>
-            来自 {a.origin || '本地'} · {a.id}
+            {sourceLabel(a)} · {a.id}
           </small>
+          <small>作用域 · {scopeDetails(a, assigned.get(a.id) || []).join('、')}</small>
           {a.upstream && (
             <small>
               {a.upstream.repo} · {a.upstream.channel}{' '}
@@ -108,7 +110,7 @@ export function AssignPicker({ ids, close }: { ids: string[]; close: () => void 
             identity
           ) : (
             <details>
-              <summary>已选 {ids.length} 项资源，查看名称与来源</summary>
+              <summary>已选 {ids.length} 项资源，查看来源与作用域</summary>
               {identity}
             </details>
           )}
@@ -306,6 +308,7 @@ export function Assignments({ project, edit }: { project: Project; edit?: () => 
   const { run, busy, error } = useTask()
   const value = pending?.value || project.assignments
   const global = project.id === 'global'
+  const assigned = assignments(data.assets, data.targets)
   const missing = [
     ...new Set(
       Object.values(value)
@@ -316,7 +319,7 @@ export function Assignments({ project, edit }: { project: Project; edit?: () => 
   const visible = data.assets.filter(
     (a) =>
       (!area || a.category === area) &&
-      textMatch(a, search) &&
+      textMatch(a, search, assigned.get(a.id)) &&
       (filter === 'active' ? tools.some((k) => value[k].includes(a.id)) : filter === '' || a.kind === filter),
   )
   const select = (tool: Tool, ids: string[], checked: boolean) => {
@@ -441,7 +444,10 @@ export function Assignments({ project, edit }: { project: Project; edit?: () => 
                   <div>
                     <strong>{asset.name}</strong>
                     <small>
-                      {[kindNames[asset.kind], asset.category, asset.origin].filter(Boolean).join(' · ')}
+                      {[kindNames[asset.kind], asset.category, sourceLabel(asset)].filter(Boolean).join(' · ')}
+                    </small>
+                    <small title={scopeDetails(asset, assigned.get(asset.id) || []).join('、')}>
+                      作用域 · {scopeDetails(asset, assigned.get(asset.id) || []).join('、')}
                     </small>
                   </div>
                 </div>

@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 
 export type Provider = 'github' | 'skillhub'
+export const providerLabels: Record<Provider, string> = { github: 'GitHub', skillhub: 'SkillHub' }
 export interface Upstream {
   provider: Provider
   repo: string
@@ -23,6 +24,7 @@ export type Asset = {
   category: string
   origin: string
   origin_tags: string[]
+  imported_scope?: string
   summary: string
   upstream?: Upstream | null
   tags: string[]

@@ -26,6 +26,7 @@ import {
   type Kind,
 } from './api'
 import { useHub } from './state'
+import { assignments, scopeDetails, sourceLabel } from './catalog'
 import { Alert, CopyPath, DialogButtons, Loading, Modal, PathField, ResourceIcon, useTask } from './ui'
 import { CatalogView, readFilters } from './CatalogView'
 import { AssignPicker } from './Assignments'
@@ -73,7 +74,7 @@ function MetaFields({
       </datalist>
       <label>
         场景标签
-        <input placeholder="多个标签用逗号分隔" value={tags} onChange={(e) => setTags(e.target.value)} />
+        <input placeholder="例如 React，必要时用逗号分隔" value={tags} onChange={(e) => setTags(e.target.value)} />
       </label>
     </div>
   )
@@ -173,7 +174,7 @@ function Editor({ existing, initial, close }: { existing?: Detail; initial: Kind
 }
 
 function LabelEditor({ asset, close }: { asset: Asset; close: () => void }) {
-  const { refresh } = useHub()
+  const { data, refresh } = useHub()
   const { busy, error, run } = useTask()
   const [category, setCategory] = useState(asset.category)
   const [tags, setTags] = useState(asset.tags.join('，'))
@@ -202,7 +203,10 @@ function LabelEditor({ asset, close }: { asset: Asset; close: () => void }) {
             <div>
               <strong>{asset.name}</strong>
               <small>
-                {asset.origin || '本地资源'} · {asset.id}
+                {sourceLabel(asset)} · {asset.id}
+              </small>
+              <small>
+                作用域 · {scopeDetails(asset, assignments([asset], data.targets).get(asset.id) || []).join('、')}
               </small>
             </div>
           </div>
@@ -256,11 +260,7 @@ function AssetDetails({
       .then(setDetail)
       .catch((err) => setError(errorText(err)))
   }, [asset.id])
-  const references = data.targets.flatMap((t) =>
-    tools
-      .filter((tool) => t.assignments[tool].includes(asset.id))
-      .map((tool) => t.name + ' · ' + toolNames[tool]),
-  )
+  const references = scopeDetails(asset, assignments([asset], data.targets).get(asset.id) || [])
   return (
     <Modal wide title="资源详情" close={close} locked={busy}>
       <div className="modal-body">
@@ -287,8 +287,8 @@ function AssetDetails({
         </div>
         <div className="asset-facts">
           <div>
-            <small>导入来源</small>
-            <span>{[asset.origin || '未记录', ...(asset.origin_tags || [])].join(' · ')}</span>
+            <small>来源</small>
+            <span>{sourceLabel(asset)}</span>
           </div>
           {asset.upstream && (
             <div>
@@ -300,6 +300,14 @@ function AssetDetails({
             </div>
           )}
           <div>
+            <small>作用域</small>
+            <div className="asset-scope-list">
+              {references.map((reference) => (
+                <span key={reference}>{reference}</span>
+              ))}
+            </div>
+          </div>
+          <div>
             <small>仓库路径</small>
             <CopyPath
               text={asset.source}
@@ -308,17 +316,6 @@ function AssetDetails({
               }
             />
           </div>
-        </div>
-        <div className="chips">
-          {references.length ? (
-            references.map((label, i) => (
-              <span className="chip blue" key={i}>
-                {label}
-              </span>
-            ))
-          ) : (
-            <small>暂未分配</small>
-          )}
         </div>
         {detail ? (
           <>

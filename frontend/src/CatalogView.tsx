@@ -3,7 +3,6 @@ import {
   Bot,
   Box,
   Braces,
-  Check,
   Clapperboard,
   CodeXml,
   Cpu,
@@ -25,7 +24,20 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { type Asset } from './api'
-import { assignments, categories, defaults, results, tagOptions, type Filters } from './catalog'
+import {
+  assignments,
+  categories,
+  defaults,
+  matchesScope,
+  results,
+  scopeDetails,
+  scopeNames,
+  scopeOptions,
+  sourceLabel,
+  sourceLabels,
+  tagOptions,
+  type Filters,
+} from './catalog'
 import { Empty, SearchBox, Select } from './ui'
 import { useHub } from './state'
 
@@ -44,7 +56,8 @@ const topics: Record<string, LucideIcon> = {
 export function readFilters(): Filters {
   try {
     const fields = JSON.parse(sessionStorage.getItem('lsh-search') || '{}')
-    return { ...defaults, ...fields }
+    const saved = { ...defaults, ...fields }
+    return { ...saved, origin: sourceLabels.includes(saved.origin) ? saved.origin : '' }
   } catch {
     return defaults
   }
@@ -71,16 +84,16 @@ export function CatalogView({ current, setCurrent, open, editLabels, assign }: P
     [assets, current.kind],
   )
   const topicsAvailable = useMemo(() => categories(typed), [typed])
-  const origins = useMemo(
-    () => [...new Set(typed.map((a) => a.origin || '未记录'))].sort((a, b) => a.localeCompare(b, 'zh')),
-    [typed],
-  )
+  const scopes = useMemo(() => scopeOptions(assets, targets), [assets, targets])
   const scoped = useMemo(
     () => typed.filter((a) => !current.category || a.category === current.category),
     [typed, current.category],
   )
   const choices = useMemo(() => tagOptions(scoped), [scoped])
-  const visible = useMemo(() => results(assets, current, assigned), [assets, current, assigned])
+  const visible = useMemo(
+    () => results(assets, current, assigned, targets),
+    [assets, current, assigned, targets],
+  )
   const selected = visible.filter((a) => checked.has(a.id)).map((a) => a.id)
   const { kind, category, query, tag, scope, origin } = current
   const markers = [category, tag, origin, scope].filter(Boolean)
@@ -100,8 +113,9 @@ export function CatalogView({ current, setCurrent, open, editLabels, assign }: P
     update({
       kind: next,
       category: items.some((a) => a.category === category) ? category : '',
-      origin: items.some((a) => (a.origin || '未记录') === origin) ? origin : '',
+      origin: items.some((a) => sourceLabel(a) === origin) ? origin : '',
       tag: items.some((a) => a.tags.includes(tag)) ? tag : '',
+      scope: items.some((a) => matchesScope(a, assigned.get(a.id) || [], scope, targets)) ? scope : '',
     })
   }
   function changeOne(id: string) {
@@ -154,7 +168,7 @@ export function CatalogView({ current, setCurrent, open, editLabels, assign }: P
           </div>
         </div>
         <div className="catalog-query">
-          <SearchBox value={query} set={(q) => update({ query: q })} placeholder="搜索名称、用途或标签" />
+          <SearchBox value={query} set={(q) => update({ query: q })} placeholder="搜索名称、用途、来源或作用域" />
           <button
             className={'filter-toggle' + (toggle || markers.length ? ' is-on' : '')}
             aria-pressed={toggle}
@@ -183,16 +197,15 @@ export function CatalogView({ current, setCurrent, open, editLabels, assign }: P
             </Select>
             <Select label="按来源筛选" value={origin} onChange={(v) => update({ origin: v })}>
               <option value="">全部来源</option>
-              {origins.map((name) => (
+              {sourceLabels.map((name) => (
                 <option key={name}>{name}</option>
               ))}
             </Select>
             <Select label="按作用域筛选" value={scope} onChange={(v) => update({ scope: v })}>
               <option value="">全部作用域</option>
-              <option value="-none">未分配</option>
-              {targets.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
+              {scopes.map(({ value, label }) => (
+                <option key={value} value={value}>
+                  {label}
                 </option>
               ))}
             </Select>
@@ -223,7 +236,7 @@ export function CatalogView({ current, setCurrent, open, editLabels, assign }: P
                     onClick={() => (field === 'category' ? chooseTopic('') : update({ [field]: '' }))}
                   >
                     {field === 'scope'
-                      ? targets.find((t) => t.id === scope)?.name || '未分配'
+                      ? scopes.find((option) => option.value === scope)?.label || scope
                       : current[field]}{' '}
                     <X />
                   </button>
@@ -260,9 +273,10 @@ export function CatalogView({ current, setCurrent, open, editLabels, assign }: P
             </div>
             {list && !selected.length && (
               <>
-                <span className="field-title">分类</span>
-                <span className="field-title">标签</span>
-                <span className="field-title">导入来源 / 分配</span>
+                <span className="field-title topic-title">分类</span>
+                <span className="field-title tags-title">标签</span>
+                <span className="field-title">来源</span>
+                <span className="field-title">作用域</span>
                 <span className="field-title">操作</span>
               </>
             )}
@@ -270,10 +284,12 @@ export function CatalogView({ current, setCurrent, open, editLabels, assign }: P
           <div className="catalog-items">
             {visible.map((a) => {
               const CategoryIcon = a.kind === 'subagent' ? Bot : topics[a.category] || Braces
-              const source = a.origin || '未记录'
+              const source = sourceLabel(a)
               const refs = assigned.get(a.id) || []
+              const scopes = scopeNames(a, refs)
+              const location = scopeDetails(a, refs).join('；')
               const chosen = checked.has(a.id)
-              const info = a.name + ' · ' + source
+              const info = [a.name, source, location, a.id].join(' · ')
               return (
                 <article
                   className={'resource' + (chosen ? ' selected' : '')}
@@ -291,7 +307,7 @@ export function CatalogView({ current, setCurrent, open, editLabels, assign }: P
                     <button
                       className="open-resource"
                       onClick={() => open(a)}
-                      title={a.name + ' · ' + (a.summary || a.description)}
+                      title={info + ' · ' + (a.summary || a.description)}
                     >
                       <span className="resource-name">
                         {a.kind === 'skill' ? <FileCode2 /> : <Bot />}
@@ -300,49 +316,51 @@ export function CatalogView({ current, setCurrent, open, editLabels, assign }: P
                       <span className="resource-description">{a.summary || a.description}</span>
                     </button>
                   </div>
-                  <button
-                    className="topic-label"
-                    aria-pressed={category === a.category}
-                    onClick={() => chooseTopic(a.category)}
-                  >
-                    <CategoryIcon />
-                    {a.category}
-                  </button>
-                  <div className="tag-line">
-                    {a.tags.map((t) => (
-                      <button
-                        key={t}
-                        aria-pressed={t === tag}
-                        className="usage-tag"
-                        title={'筛选标签 ' + t}
-                        onClick={() => {
-                          update({ tag: t === tag ? '' : t })
-                          window.scrollTo(0, 0)
-                        }}
-                      >
-                        {t}
-                      </button>
-                    ))}
-                    {!a.tags.length && (
-                      <button className="add-tags" onClick={() => editLabels(a)}>
-                        <Tag />
-                        添加标签
-                      </button>
-                    )}
+                  <div className="resource-classification">
+                    <button
+                      className="topic-label"
+                      aria-pressed={category === a.category}
+                      onClick={() => chooseTopic(a.category)}
+                    >
+                      <CategoryIcon />
+                      {a.category}
+                    </button>
+                    <div className="tag-line">
+                      {a.tags.map((t) => (
+                        <button
+                          key={t}
+                          aria-pressed={t === tag}
+                          className="usage-tag"
+                          title={'筛选标签 ' + t}
+                          onClick={() => {
+                            update({ tag: t === tag ? '' : t })
+                            window.scrollTo(0, 0)
+                          }}
+                        >
+                          {t}
+                        </button>
+                      ))}
+                      {!a.tags.length && (
+                        <button className="add-tags" onClick={() => editLabels(a)}>
+                          <Tag />
+                          添加标签
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div className="resource-origin">
-                    <span title={[source, ...(a.origin_tags || [])].join(' · ')}>
-                      <span className="origin-prefix">来自 </span>
-                      {source}
-                    </span>
-                    {!refs.length ? (
-                      <small className="not-assigned">未分配</small>
-                    ) : (
-                      <small title={refs.map((ref) => ref.name).join('、')}>
-                        <Check />
-                        已分配 {refs.length}
-                      </small>
+                  <div className="resource-source" title={[source, a.upstream?.repo].filter(Boolean).join(' · ')}>
+                    <small className="resource-meta-label">来源</small>
+                    <span>{source}</span>
+                  </div>
+                  <div className="resource-scope" title={location} aria-label={location}>
+                    <small className="resource-meta-label">作用域</small>
+                    {scopes.length > 0 && (
+                      <span className="scope-name">{scopes[0]}</span>
                     )}
+                    {scopes.length > 1 && (
+                      <small className="scope-more">+{scopes.length - 1} 个作用域</small>
+                    )}
+                    {!refs.length && <small className="not-assigned">未分配</small>}
                   </div>
                   <div className="row-actions">
                     <button

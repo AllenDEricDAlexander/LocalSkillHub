@@ -10,7 +10,8 @@ import {
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react'
-import { hub, errorText, openSource, type Asset, type Provider, type Upstream } from './api'
+import { hub, errorText, openSource, providerLabels, type Asset, type Provider, type Upstream } from './api'
+import { assignments, scopeDetails, sourceLabel, textMatch } from './catalog'
 import { Alert, DialogButtons, Empty, Modal, SearchBox, useTask } from './ui'
 import { useHub } from './state'
 
@@ -37,7 +38,7 @@ const labels = {
   same: '内容一致',
   conflict: '冲突',
 }
-const platforms = { github: 'GitHub', skillhub: 'SkillHub' }
+const platforms = providerLabels
 const shortVersion = (v: string) => (v.match(/^[a-f0-9]{40}$/i) ? v.slice(0, 9) : v)
 const identifier = (s: Coordinate) => [s.provider, s.repo, s.channel, s.ref].join(':')
 const groupTitle = (v: string) => (v === 'default' ? '默认组' : v === 'stellar' ? 'Stellar-Enclosure' : v)
@@ -259,7 +260,7 @@ function SourceForm({
   onClose: () => void
   onPreview: (p: Preview) => void
 }) {
-  const { refresh } = useHub()
+  const { data, refresh } = useHub()
   const [provider, setProvider] = useState<Provider>('github')
   const [repo, setRepo] = useState('')
   const [channel, setChannel] = useState('default')
@@ -288,8 +289,12 @@ function SourceForm({
       >
         <div className="modal-body">
           {asset && (
-            <div>
-              <strong>{asset.name}</strong> · {asset.origin || '本地'}
+            <div className="assignment-identities">
+              <div>
+                <strong>{asset.name}</strong>
+                <small>{sourceLabel(asset)}</small>
+                <small>作用域 · {scopeDetails(asset, assignments([asset], data.targets).get(asset.id) || []).join('、')}</small>
+              </div>
             </div>
           )}
           <div className="segments">
@@ -376,9 +381,10 @@ function SourceForm({
 
 export function Sources() {
   const {
-    data: { assets },
+    data: { assets, targets },
   } = useHub()
   const groups = useMemo(() => upstreamGroups(assets), [assets])
+  const assigned = useMemo(() => assignments(assets, targets), [assets, targets])
   const local = assets.filter((a) => a.kind === 'skill' && !a.upstream)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [filter, setFilter] = useState('')
@@ -401,9 +407,7 @@ export function Sources() {
     ),
   )
   const filtered = shown.flatMap((r) => r.channels)
-  const untracked = local.filter((a) =>
-    [a.name, a.category, a.origin, a.summary].join(' ').toLowerCase().includes(search),
-  )
+  const untracked = local.filter((a) => textMatch(a, search, assigned.get(a.id)))
   async function check(group: Group) {
     setChecks((c) => ({ ...c, [releaseKey(group.source)]: { busy: true } }))
     let result: Check
@@ -644,8 +648,9 @@ export function Sources() {
               <div className="flex">
                 <strong>{a.name}</strong>
                 <small>
-                  {a.origin || '本地'} · {a.category}
+                  {sourceLabel(a)} · {a.category}
                 </small>
+                <small>作用域 · {scopeDetails(a, assigned.get(a.id) || []).join('、')}</small>
               </div>
               <button onClick={() => setEditing({ asset: a })}>关联来源</button>
             </div>
