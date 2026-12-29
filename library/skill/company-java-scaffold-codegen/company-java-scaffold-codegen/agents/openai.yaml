@@ -1,0 +1,6 @@
+interface:
+  display_name: "Company Java Scaffold Codegen"
+  short_description: "Generate company-style Java scaffold code."
+  default_prompt: "Use $company-java-scaffold-codegen to generate Java module code following the company scaffold conventions."
+policy:
+  allow_implicit_invocation: true

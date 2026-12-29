@@ -1,0 +1,16 @@
+category = "设计"
+tags = [
+    "UI/UX",
+]
+summary = "把反复出现的设计反馈整理为规范和检查规则"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "emilkowalski/skills"
+channel = "stellar"
+ref = ""
+path = "skills/learn-taste"
+revision = "3ee2f065beba5b627beba0217d79d17b9c2a8423"
+modified = true
+digest = "577b7117989a8b5c6e093eb46f6f020ae4c3c7a5d7c313e0fde4015c7c8e044f"

@@ -1,0 +1,16 @@
+category = "视频"
+tags = [
+    "Remotion",
+]
+summary = "查找 Remotion API 和使用示例"
+imported_scope = "Codex 全局"
+
+[upstream]
+provider = "github"
+repo = "remotion-dev/skills"
+channel = "default"
+ref = ""
+path = "skills/remotion-docs"
+revision = ""
+modified = false
+digest = "c07f37093095f8c25b4bf8a66127cc2c415411867221cf6eaa8f3019ac86beb3"

@@ -1,0 +1,16 @@
+category = "动效"
+tags = [
+    "交互动效",
+]
+summary = "实现和修复悬停、进退场与组件状态动画"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "motiondivision/ai-kit"
+channel = "stellar"
+ref = ""
+path = "skills/animate"
+revision = "293de53a125d2f1626a5a315fe33d99b0b5349a6"
+modified = true
+digest = "0514db681707ffe50b05a64edcb27fda44912e27eee85d0386314289d898cf55"

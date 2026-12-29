@@ -1,0 +1,16 @@
+category = "前端"
+tags = [
+    "表格",
+]
+summary = "订阅和控制 React 表格状态"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "TanStack/table"
+channel = "stellar"
+ref = ""
+path = "packages/react-table/skills/table-state"
+revision = "1c9b27536fba1a39c809392a47a0554dbcabbf9e"
+modified = true
+digest = "60ff39148818c2efb84ca385caba351998ffe4ac7aa98042f6180b8a90b26b96"

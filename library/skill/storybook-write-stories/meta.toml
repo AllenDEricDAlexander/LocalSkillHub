@@ -1,0 +1,16 @@
+category = "前端"
+tags = [
+    "Storybook",
+]
+summary = "编写组件状态、交互示例和模拟数据"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "storybookjs/storybook"
+channel = "stellar"
+ref = ""
+path = "code/lib/codex-plugin/plugins/storybook/skills/write-stories"
+revision = "300fde2dca8afdc53fc5942bd11abb7bc9799e48"
+modified = true
+digest = "1f1e3429ee0b0b8b76f9662eb316c800cc8f7c0178342987ee9133c0c2094302"

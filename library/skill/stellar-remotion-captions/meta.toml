@@ -1,0 +1,16 @@
+category = "视频"
+tags = [
+    "Remotion",
+]
+summary = "给视频添加字幕并调整排版和样式"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "remotion-dev/skills"
+channel = "stellar"
+ref = ""
+path = "skills/remotion-captions"
+revision = "2d814248b8204fd4ee081ec67a8d334f020a3b88"
+modified = true
+digest = "0aa9d9e63596da4d67a4501e044872372dcb7796a7929262014b5cc62c1b85d8"

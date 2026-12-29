@@ -1,0 +1,4 @@
+interface:
+  display_name: "Flowet Config Generator"
+  short_description: "Generate verified Flowet step and data mappings"
+  default_prompt: "Use $flowet-config-generator to derive globals, configJson, and dataConvertJson from a flow requirement, root schema, and target API docs."

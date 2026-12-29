@@ -1,0 +1,16 @@
+category = "前端"
+tags = [
+    "Ant Design",
+]
+summary = "查询组件属性、编写示例并排查 antd 问题"
+imported_scope = "Codex 全局"
+
+[upstream]
+provider = "github"
+repo = "ant-design/antd-skill"
+channel = "default"
+ref = ""
+path = "skills/antd"
+revision = ""
+modified = false
+digest = "af0712e3ab582e22056e97fd77769588b064147c3e95d0b694cf4113f0a68fb5"

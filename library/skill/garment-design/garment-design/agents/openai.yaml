@@ -1,0 +1,4 @@
+interface:
+  display_name: "AI 服装设计与生成"
+  short_description: "从自然语言或参考图设计三维服装，支持标品多码试穿、动作与内部支撑验收"
+  default_prompt: "用 $garment-design 设计并生成一套原创服装，自动检查后把多视角成衣图和可旋转的模型交给我验收。"

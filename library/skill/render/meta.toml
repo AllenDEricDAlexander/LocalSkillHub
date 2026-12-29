@@ -1,0 +1,6 @@
+category = "工程制造"
+tags = [
+    "CAD",
+]
+summary = "用 CAD Explorer 检视机械或机器人模型并保存快照"
+imported_scope = "Codex 全局"

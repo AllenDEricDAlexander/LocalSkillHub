@@ -1,0 +1,16 @@
+category = "视频"
+tags = [
+    "Remotion",
+]
+summary = "预览视频并检查时间轴和合成内容"
+imported_scope = "Codex 全局"
+
+[upstream]
+provider = "github"
+repo = "remotion-dev/skills"
+channel = "default"
+ref = ""
+path = "skills/remotion-studio"
+revision = ""
+modified = false
+digest = "582bd36906998b542ca4489d69b14836f550d0b9c7b1f7a36f0f35be4212d73b"

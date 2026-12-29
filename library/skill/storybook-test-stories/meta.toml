@@ -1,0 +1,16 @@
+category = "测试"
+tags = [
+    "Storybook",
+]
+summary = "执行组件故事的交互与可访问性测试"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "storybookjs/storybook"
+channel = "stellar"
+ref = ""
+path = "code/lib/codex-plugin/plugins/storybook/skills/test-stories"
+revision = "300fde2dca8afdc53fc5942bd11abb7bc9799e48"
+modified = true
+digest = "d97e01ab2b35d9b02542d3547e668497a1722f6adfe60dea0e2b3e56ce396809"

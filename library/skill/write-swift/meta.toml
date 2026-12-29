@@ -1,0 +1,16 @@
+category = "前端"
+tags = [
+    "移动端",
+]
+summary = "编写现代 Swift 类型模型与并发逻辑"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "emilkowalski/skills"
+channel = "stellar"
+ref = ""
+path = "skills/write-swift"
+revision = "3ee2f065beba5b627beba0217d79d17b9c2a8423"
+modified = false
+digest = "d0eda120aed9764a6ba2a175571346801da307494dc5bc0b2c7f2104bcc65040"

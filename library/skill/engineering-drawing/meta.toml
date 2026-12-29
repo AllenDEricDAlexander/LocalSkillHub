@@ -1,0 +1,16 @@
+category = "工程制造"
+tags = [
+    "CAD",
+]
+summary = "从三维零件生成带投影视图和尺寸的 PDF 工程图"
+imported_scope = "elderlywatch"
+
+[upstream]
+provider = "github"
+repo = "earthtojake/text-to-cad"
+channel = "elderlywatch"
+ref = ""
+path = "skills/engineering-drawing"
+revision = ""
+modified = true
+digest = "0689a510f80a425cc69f0e2a8509e99e3b286bdd5e41a16002e92b1c578dca8e"

@@ -1,0 +1,16 @@
+category = "测试"
+tags = [
+    "质量检查",
+]
+summary = "用极长文本和缺失数据检查界面能否正常显示"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "emilkowalski/skills"
+channel = "stellar"
+ref = ""
+path = "skills/break-ui"
+revision = "3ee2f065beba5b627beba0217d79d17b9c2a8423"
+modified = true
+digest = "2dad9f18540e596caf15115e78d8768b70bb2fe6e4de59e0be0587cdd0f4934a"

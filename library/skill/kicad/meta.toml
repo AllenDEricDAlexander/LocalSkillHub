@@ -1,0 +1,16 @@
+category = "硬件"
+tags = [
+    "电子设计",
+]
+summary = "分析原理图、板图、封装、网表及设计规则"
+imported_scope = "Codex 全局"
+
+[upstream]
+provider = "github"
+repo = "aklofas/kicad-happy"
+channel = "default"
+ref = ""
+path = "skills/kicad"
+revision = ""
+modified = true
+digest = "c318d3553e9406d134830792757b5f286f321da9727707dd46952feb67df808a"

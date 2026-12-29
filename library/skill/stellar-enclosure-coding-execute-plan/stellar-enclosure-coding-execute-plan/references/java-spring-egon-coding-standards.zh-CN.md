@@ -1,0 +1,122 @@
+# Java、Spring 与 Stellar-Enclosure-COLA 执行规范
+
+依赖变更和 DDL/CRUD 模板遵循 `references/backend-code-generation.md` 及执行 skill 的自主决策规则。考虑单独授权引入依赖前，先尝试利用已有能力合规实现。
+
+Read `references/egon-java-cqe-contract.md` for the effective 2026-12-01 modeling, enum, MP, validation, uniqueness, CQE and architecture contract.
+
+> 本文件是 `references/java-spring-egon-coding-standards.md` 的全中文审核镜像。第一个 Java Step 前必须先读取 `references/user-mandated-java-rules.zh-CN.md`，再读取本文；每个 Step 门禁和最终审核都要应用。生效规则是绝对约束，本文只能补执行证据，不能弱化，也不授权无关清理。
+
+## 优先级与停止边界
+
+依次执行：用户最新明确要求和适用 `AGENTS.md`；当前项目明确约定与已选 Archetype；有效 Specs 与已批准 Plan；本参考；最后才是兼容的附近旧风格。
+
+合规需要调整局部文件或实现时，按 skill 的保持原意修订流程处理，并验证合规候选。尚未解决的合规冲突和实质性变更按阻塞条件处理。每次验证候选都须检查强制规范。
+
+## 编码前架构与复用检查
+
+第一个 Step 前以及 Step 首次触达新模块时：
+
+1. 检查真实 Tree、Build Manifest、Java/Spring Boot 版本、依赖管理、`lombok.config`、生成源码、测试和全部环境 Profile；
+2. 根据证据且只识别一种允许架构：传统 `biz.controller`、`biz.service`、嵌套 `biz.service.impl`、`biz.dao`、`biz.config`、`biz.utils`、`biz.domain`；或准确的 Light、Service、Web archetype Tree、Verifier 与依赖方向；
+3. 搜索模块和 Stellar-Enclosure-COLA 已有 Entity/PO、BO/DTO/VO、Query/Command/Event、Converter、Validator、Component、Repository/DAO、Gateway、Service/Domain Service、Exception、Result、Enum、工具、Starter 和基础设施；
+4. 对照当前路径和解析依赖重新验证 Plan 复用账本；
+5. 优先 JDK/Spring/Spring Boot，再选已有 Starter、Stellar-Enclosure-COLA Component/公共设施或模块内抽象；
+6. 确有能力缺口时，在现有依赖内选择最小合规实现，或沿用已授权的依赖变更。记录能力缺口、候选和影响。确实需要超出当前授权的新依赖时，按依赖门禁处理。
+
+禁止混合架构或重复能力。必须重新核实 common core `BaseConverter<S,T>` / `BaseForwardConverter<S,T>`、`ValidationUtils`、MapStructPlus、Starter Validation 和 Archetype Qualifier 传播等候选。
+
+## 触达代码执行规则
+
+### Java 语义命名
+
+新增/实质修改载体使用准确 `*PO`、`*BO`、`*DTO`、`*VO`、`*Query`、`*Command`、`*Event`、协议入参 `*DTO`、输出 `*Result` 和既有 `*PageQuery`/`*PageResult`；只有真实身份/生命周期才用 `*Entity`。`*DAO` 是访问组件；行为类型使用准确职责后缀。
+
+禁止新增 `Data`、`Info`、`Param`、`Bean` 含糊载体。没有真实边界/生命周期差异时不能每层造类。
+
+### 校验与规范化
+
+每组输入约束在选定的 Controller、Facade、Consumer、Job 或共享 Application 入口校验一次。记录 Jakarta 约束、分组、格式归一化、错误映射和正反测试。内部调用遵循已验证的契约。
+
+电话号码在一个命名边界使用 libphonenumber 等成熟方案处理地区、规范化和有效性。业务约束使用自定义注解与 ConstraintValidator 扩展，通用规则复用原生约束；ValidationUtils 仅手工触发，不承载全部业务校验。
+
+必须验证约束/Group 选择、规范化顺序、Null/Blank、错误映射和聚焦负例。
+
+### 对象模型与转换
+
+- 普通 POJO/实体使用 `class`，默认 `@Data`、`@NoArgsConstructor`、`@AllArgsConstructor`、`@Accessors(chain = true)`，按构造目标选择 `@Builder` 或 `@SuperBuilder`；父类状态参与相等性时使用 `@EqualsAndHashCode(callSuper = true)`。仅不可变值对象可以用 `record`；无父类等编译边界见 `references/egon-java-cqe-contract.md`。
+- 不可变值对象可用 `record`，不套用可变 class 注解；仅字段少不能证明值对象语义。
+
+核对构造目标、父类链与生成签名；按 `references/egon-java-cqe-contract.md` 的场景规则处理 Builder、无父类和零字段。其他框架/API 冲突先尝试合规修复，无法解决时按阻塞条件处理。
+
+跨层转换用 MapStruct/MapStructPlus，每个新增受影响 Converter 必须实现/继承 Egon `BaseConverter<S,T>` / `BaseForwardConverter<S,T>`。核对泛型、空值、默认、枚举、时间、敏感字段、生成实现、Bean 和测试。禁止 Setter/Getter、`BeanUtils.copyProperties`、反射、JSON 和自建 Converter 绕过。验证前修复不一致，无法在已确认原意内合规修复时按阻塞条件处理。
+
+### Spring Bean、日志与注入
+
+- 具体业务类使用 Lombok `@Slf4j`，日志参数化、可操作、不泄密；
+- 每个 Spring Bean 有稳定显式组件/`@Bean` 名；
+- Final 字段配合 Lombok `@RequiredArgsConstructor`，禁止字段 `@Autowired` 和业务手写注入构造器；
+- 在消歧或明确绑定时使用 `@Qualifier("stableBeanName")`。
+- 检查 `lombok.config` 会把 Qualifier 复制到生成构造参数，不能假设字段注解自动生效。
+
+### 工具、JSON、时间与配置
+
+- 工具顺序：JDK、已管理 Commons（lang3、collections4、io、text、codec、beanutils）、Guava；Tika 仅真实内容识别；禁止重复 Utils 和随意增加库；BeanUtils 不得用于业务转换；
+- JSON 只用 Spring Boot Jackson；外部 DTO/VO/Result/Command/Query/Event 按协议使用必要 Jackson 注解；禁止 Gson/Fastjson 或序列化映射；
+- 新增/触达时间只用 `java.time`，明确时区、精度、Clock、持久化和 JSON；禁止新增 `Date`、`Calendar`、`SimpleDateFormat`；
+- 配置优先带校验 `@ConfigurationProperties`；Key 变化时比较全部环境 Profile，保持相同结构/核心 Key，Value 可不同。
+
+### 复杂业务行为
+
+落实有效 Plan 中服务具体变化点的模式，并验证参与者、选择、失败和测试。直接流程保持直接。
+
+## 每 Step 阻断型 Manual Check
+
+锁定 Step 时，把 Plan 适用 ID 抄入 Step Manual Check 表，并补齐预检发现的适用 ID。每项分别记录 Applicability、Status、Evidence、Finding、Required action/exception。当前 Step 能修复的基线问题纳入其有效范围，在候选改动上重新核验。
+
+提交前：
+
+- 每个适用行必须有具体 Diff/路径/符号/命令证据且为 `PASS`；
+- 真实不适用行必须有证据与原因且为 `N/A`；
+- `FAIL`、`BLOCKED`、`UNKNOWN`、缺失 ID/证据或未关闭例外会让 Step 保持 `In Progress`/`Blocked`，禁止按完成提交；
+- 每个 Coding Step 的 `MC-SCOPE-001` 与 `MC-TEST-001` 都适用；
+- `MC-BLOCKER-001` 汇总全部未关闭行。
+
+使用 `references/step-gate-checklist.md` 的六列表。Static Search/Test 通过也不能替代人工逐项复核。
+
+## 稳定 Manual Check 目录
+
+| Check ID | 阻断主题 |
+| --- | --- |
+| `MC-ARCH-001` | 保持唯一允许架构 |
+| `MC-REUSE-001` | 新增前已检查 Spring/Starter/Egon/模块复用 |
+| `MC-DEP-001` | 新依赖变更有授权及引入依据，自研有必要的能力缺口证据 |
+| `MC-NAME-001` | 触达类型语义明确且无含糊载体后缀 |
+| `MC-VALID-001` | 每组输入约束在一个入口校验，有分组、规范化、错误映射和测试证据 |
+| `MC-MODEL-001` | 已使用 值对象 record/普通 class 与按场景选择的 Builder，否则冲突阻断 |
+| `MC-CONVERT-001` | 每个新增受影响 Converter 使用 MapStruct/MapStructPlus，双向映射使用 Egon `BaseConverter`，不可逆投影使用 `BaseForwardConverter` |
+| `MC-LOG-001` | 触达业务类使用 `@Slf4j` 和安全日志 |
+| `MC-BEAN-001` | 触达的 Bean 有明确名称，适用的 Lombok 注入构造器有显式 `@Autowired` 并验证 Qualifier 传播 |
+| `MC-UTIL-001` | 只用获准工具且无重复 Helper |
+| `MC-JSON-001` | Jackson 是唯一 JSON 体系且契约注解正确 |
+| `MC-TIME-001` | 时间使用 `java.time` 并明确语义 |
+| `MC-CONFIG-001` | 所有环境 Profile 保持等价配置 Key |
+| `MC-PATTERN-001` | 设计模式解决有证据的真实变化点，直接流程保持直接 |
+| `MC-SCOPE-001` | 触达代码合规且无无关大重构 |
+| `MC-TEST-001` | 聚焦测试/静态检查证明适用规范与行为 |
+| `MC-BLOCKER-001` | 所有阻断/失败已关闭且无静默例外 |
+
+## 最终审核规则
+
+全部 Step 完成后，针对最终 Tree 与交付 Commit 重新逐项执行 17 项检查。按 `references/final-spec-audit.md` 修复符合条件的发现并刷新受影响证据。最终 PASS 要求所有适用项 PASS、所有 N/A 有证据。剩余失败、未满足要求或缺失证据按最终审核的结论规则处理。
+
+时间边界还必须遵循 `references/time-semantics.zh-CN.md`：发生时刻 UTC、纯日期语义不偏移、显式业务时区计算及前端展示转换。`MC-TIME-001` 要求适用映射/序列化/日历/夏令时/精度/兼容证据。
+
+
+## 构造器注入补充规则（2026-10-13）
+
+Spring 依赖注入构造器即使只有一个，也统一显式声明 `@Autowired`。保留 final 依赖字段，采用
+`@RequiredArgsConstructor(onConstructor_ = @Autowired)`；保留稳定 Bean 名。需要消歧或明确绑定时，使用 `@Qualifier` 并验证其传播到构造参数。
+多个构造器时，仅标注实际用于依赖注入的构造器。字段注入仍禁止。
+DTO、PO、异常、纯 Domain 值对象构造和 `@ConfigurationProperties` 构造绑定不适用本规则；给绑定构造器
+添加 `@Autowired` 会改变绑定语义。验证实际生成构造器的注解和参数 Qualifier，不能只检查 Lombok 文本。
+以 source-projects 和 CRUD 模板为生产来源，不手改生成 Java。本补充落实 Rule 4，保留历史用户原文。

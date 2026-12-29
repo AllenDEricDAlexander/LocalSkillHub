@@ -1,0 +1,16 @@
+category = "工程制造"
+tags = [
+    "三维建模",
+]
+summary = "用项目的 CAD 环境交互设计零件、机构与切割轮廓"
+imported_scope = "elderlywatch"
+
+[upstream]
+provider = "github"
+repo = "earthtojake/text-to-cad"
+channel = "elderlywatch"
+ref = ""
+path = "skills/cad"
+revision = ""
+modified = true
+digest = "baff7957cf52e8104dfd489020c1952ea212ecb5bd1b0f934cbdd6331586ab1b"

@@ -1,0 +1,16 @@
+category = "前端"
+tags = [
+    "表格",
+]
+summary = "注册和调试表格开发工具"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "TanStack/table"
+channel = "stellar"
+ref = ""
+path = "packages/table-devtools/skills/devtools"
+revision = "1c9b27536fba1a39c809392a47a0554dbcabbf9e"
+modified = true
+digest = "37f79b4496421cd4e72215a1484626ed0458ca48c948b369a861528857f7bccb"

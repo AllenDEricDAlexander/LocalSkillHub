@@ -1,0 +1,16 @@
+category = "机器人"
+tags = [
+    "仿真",
+]
+summary = "编写和核对 ROS、MoveIt 与 MuJoCo 的机器人模型"
+imported_scope = "elderlywatch"
+
+[upstream]
+provider = "github"
+repo = "earthtojake/text-to-cad"
+channel = "elderlywatch"
+ref = ""
+path = "skills/robot-simulation"
+revision = ""
+modified = true
+digest = "7cc52d42709207f5836eede177b668bd501ea567fbe068b176d5e46c67bb287d"

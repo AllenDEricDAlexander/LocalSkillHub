@@ -1,0 +1,16 @@
+category = "动效"
+tags = [
+    "GSAP",
+]
+summary = "减少动画重排和卡顿，优化渲染开销"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "greensock/gsap-skills"
+channel = "stellar"
+ref = ""
+path = "skills/gsap-performance"
+revision = "aed9cfd3277740755f6bfc1155c7aa645403b760"
+modified = false
+digest = "bfd0e5fba9d5bd55874e6b0594f37bc69d2aeac298153131c68f4ff1cb9e731b"

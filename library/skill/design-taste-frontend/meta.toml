@@ -1,0 +1,16 @@
+category = "设计"
+tags = [
+    "UI/UX",
+]
+summary = "设计和评审网站、产品页与管理控制台"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "Leonxlnx/taste-skill"
+channel = "stellar"
+ref = ""
+path = "skills/taste-skill"
+revision = "033b4aa63209158a6a8dd90c8a20bc2e782efbca"
+modified = true
+digest = "6a15cc84025f5ea4152b7f713d30e134fcfd30633636553c2044d08e11d908d1"

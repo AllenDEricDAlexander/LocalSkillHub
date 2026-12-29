@@ -1,0 +1,6 @@
+category = "机器人"
+tags = [
+    "仿真",
+]
+summary = "生成和校验 SDF 模型与仿真世界"
+imported_scope = "Codex 全局"

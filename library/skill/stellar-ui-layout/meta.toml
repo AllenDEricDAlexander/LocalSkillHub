@@ -1,0 +1,6 @@
+category = "设计"
+tags = [
+    "UI/UX",
+]
+summary = "设计控制台页面的栅格、间距和视觉层级"
+imported_scope = "Stellar-Enclosure"

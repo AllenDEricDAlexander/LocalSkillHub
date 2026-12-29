@@ -1,0 +1,16 @@
+category = "视频"
+tags = [
+    "Remotion",
+]
+summary = "组织可交互的 Remotion 标记和元素"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "remotion-dev/skills"
+channel = "stellar"
+ref = ""
+path = "skills/remotion-interactivity"
+revision = "2d814248b8204fd4ee081ec67a8d334f020a3b88"
+modified = true
+digest = "defeb70d2e6f4bd10ba57e17432e0065e1e2847e64f59e70019b01d6508bd9e5"

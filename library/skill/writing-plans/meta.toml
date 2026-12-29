@@ -1,0 +1,16 @@
+category = "研发工具"
+tags = [
+    "开发流程",
+]
+summary = "把需求拆成可实施、可验证的开发步骤"
+imported_scope = "Claude Code 全局"
+
+[upstream]
+provider = "github"
+repo = "obra/superpowers"
+channel = "default"
+ref = ""
+path = "skills/writing-plans"
+revision = "bb92a77741419a4ab5f06e711a283343f1ada0c3"
+modified = false
+digest = "1850ddb175efd61ed1bf97c0743b8c691ff1b6d2225ea3faac30187f4b2cb069"

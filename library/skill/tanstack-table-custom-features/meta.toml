@@ -1,0 +1,16 @@
+category = "前端"
+tags = [
+    "表格",
+]
+summary = "扩展自定义表格功能与生命周期"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "TanStack/table"
+channel = "stellar"
+ref = ""
+path = "packages/table-core/skills/custom-features"
+revision = "1c9b27536fba1a39c809392a47a0554dbcabbf9e"
+modified = true
+digest = "1329dddb97334b62dc3f9acdded40a15f3826f1734c1769709cee23deaf75151"

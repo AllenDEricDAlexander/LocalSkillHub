@@ -1,0 +1,16 @@
+category = "视频"
+tags = [
+    "Remotion",
+]
+summary = "查找并导入社区共享的视频元素"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "remotion-dev/skills"
+channel = "stellar"
+ref = ""
+path = "skills/remotion-elements"
+revision = "2d814248b8204fd4ee081ec67a8d334f020a3b88"
+modified = true
+digest = "dd9ea09de933790679e952e723aa0fb1caeb3f26cf5f2d0b55f4329fd302e7c9"

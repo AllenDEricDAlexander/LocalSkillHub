@@ -1,0 +1,16 @@
+category = "前端"
+tags = [
+    "UI/UX",
+]
+summary = "排查字体、图片及异步内容导致的布局跳动"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "emilkowalski/skills"
+channel = "stellar"
+ref = ""
+path = "skills/fix-layout-shift"
+revision = "3ee2f065beba5b627beba0217d79d17b9c2a8423"
+modified = true
+digest = "966f1eb51e9d98a01d8a7505080b55c6f6ceb2c91065380ed411c615a9b8b88b"

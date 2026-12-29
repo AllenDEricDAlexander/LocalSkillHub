@@ -1,0 +1,16 @@
+category = "视频"
+tags = [
+    "Remotion",
+]
+summary = "升级 Remotion 及其关联依赖"
+imported_scope = "Codex 全局"
+
+[upstream]
+provider = "github"
+repo = "remotion-dev/skills"
+channel = "default"
+ref = ""
+path = "skills/remotion-upgrade"
+revision = ""
+modified = false
+digest = "f0ed06427a91f94b7cbc3ea173efc6f2618ae546d74e5ecad4f38b11a504fa19"

@@ -1,0 +1,16 @@
+category = "动效"
+tags = [
+    "GSAP",
+]
+summary = "在 Vue 和 Svelte 中管理动画生命周期"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "greensock/gsap-skills"
+channel = "stellar"
+ref = ""
+path = "skills/gsap-frameworks"
+revision = "aed9cfd3277740755f6bfc1155c7aa645403b760"
+modified = false
+digest = "b91c49dcbbbccfa57d7c263f4cd3011e776db0157c3666a1c80b59a9392bd18e"

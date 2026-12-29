@@ -1,0 +1,16 @@
+category = "设计"
+tags = [
+    "UI/UX",
+]
+summary = "按现有项目的主题与组件规范优化交互设计"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "nextlevelbuilder/ui-ux-pro-max-skill"
+channel = "stellar"
+ref = ""
+path = ".claude/skills/ui-ux-pro-max"
+revision = "336a501bafa5d34c3d91f39b45d35636d410252b"
+modified = true
+digest = "fc8130dd57f541d65260905f0fe003eda0eb8567ed557c64e3a8c91448d6af8a"

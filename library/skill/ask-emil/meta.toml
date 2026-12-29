@@ -1,0 +1,16 @@
+category = "设计"
+tags = [
+    "UI/UX",
+]
+summary = "按界面问题选择适合的设计或动效工具"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "emilkowalski/skills"
+channel = "stellar"
+ref = ""
+path = "skills/ask-emil"
+revision = "3ee2f065beba5b627beba0217d79d17b9c2a8423"
+modified = true
+digest = "f82ad4233992f240cabeaadc85c2cf7688e9a2bf4446b6eca91f569538df54b1"

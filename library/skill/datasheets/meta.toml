@@ -1,0 +1,16 @@
+category = "硬件"
+tags = [
+    "电子设计",
+]
+summary = "从芯片手册提取引脚定义、电气参数和外设信息"
+imported_scope = "Codex 全局"
+
+[upstream]
+provider = "github"
+repo = "aklofas/kicad-happy"
+channel = "default"
+ref = ""
+path = "skills/datasheets"
+revision = ""
+modified = true
+digest = "1d91da9d8cb8b2a67d6b0b0e855da80245334182ab288a0c2ffc16eee54f20ac"

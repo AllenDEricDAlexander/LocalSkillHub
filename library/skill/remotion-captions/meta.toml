@@ -1,0 +1,16 @@
+category = "视频"
+tags = [
+    "Remotion",
+]
+summary = "转写、显示字幕并为字幕添加动画"
+imported_scope = "Codex 全局"
+
+[upstream]
+provider = "github"
+repo = "remotion-dev/skills"
+channel = "default"
+ref = ""
+path = "skills/remotion-captions"
+revision = ""
+modified = false
+digest = "866fe0c5fe2d3c39a908812c8e769efb86da555310f3b342a58556414c6f75b7"

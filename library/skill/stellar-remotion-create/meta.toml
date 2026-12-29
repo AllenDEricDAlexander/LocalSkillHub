@@ -1,0 +1,16 @@
+category = "视频"
+tags = [
+    "Remotion",
+]
+summary = "创建新的 Remotion 视频项目和合成"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "remotion-dev/skills"
+channel = "stellar"
+ref = ""
+path = "skills/remotion-create"
+revision = "2d814248b8204fd4ee081ec67a8d334f020a3b88"
+modified = true
+digest = "bcba2b4ce67d65ba95850c720809f9aad4cb42c23d8ac65157b9d185a6862a49"

@@ -1,0 +1,16 @@
+category = "视频"
+tags = [
+    "Remotion",
+]
+summary = "按视频任务选择对应的 Remotion 技能"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "remotion-dev/skills"
+channel = "stellar"
+ref = ""
+path = "skills/remotion-best-practices"
+revision = "2d814248b8204fd4ee081ec67a8d334f020a3b88"
+modified = true
+digest = "a6b450a72e8649e30fc51e6357ab5ec420941e0fb6f36a2435d738bc6bc65753"

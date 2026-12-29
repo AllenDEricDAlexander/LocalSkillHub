@@ -1,0 +1,16 @@
+category = "视频"
+tags = [
+    "Remotion",
+]
+summary = "读取、转换和处理音视频素材"
+imported_scope = "Codex 全局"
+
+[upstream]
+provider = "github"
+repo = "remotion-dev/skills"
+channel = "default"
+ref = ""
+path = "skills/remotion-multimedia"
+revision = ""
+modified = false
+digest = "cb8a83b5892931350d8ddf360d0ebc23827c16d9860851f3cb52be402c687753"

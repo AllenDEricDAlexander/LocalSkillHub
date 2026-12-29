@@ -1,0 +1,16 @@
+category = "视频"
+tags = [
+    "Remotion",
+]
+summary = "组织可交互的 Remotion 标记和元素"
+imported_scope = "Codex 全局"
+
+[upstream]
+provider = "github"
+repo = "remotion-dev/skills"
+channel = "default"
+ref = ""
+path = "skills/remotion-interactivity"
+revision = ""
+modified = false
+digest = "c3248e66937e2d32132ea2f0a505324e0c434d3116dadceb93bd62609cfadf1c"

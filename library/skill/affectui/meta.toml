@@ -1,0 +1,16 @@
+category = "前端"
+tags = [
+    "React",
+]
+summary = "用 affectUI 搭建对话、工具调用和智能体运行界面"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "flohoeller/affectui"
+channel = "stellar"
+ref = ""
+path = "skills/affectui"
+revision = "6c9f337169745e9b6cdc04b13d60ac1ca86f7076"
+modified = true
+digest = "f42499a8597c1081633e406a347fb0092c259d5091044dfc8f11f1f5b396b261"

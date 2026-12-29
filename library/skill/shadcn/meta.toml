@@ -1,0 +1,16 @@
+category = "前端"
+tags = [
+    "React",
+]
+summary = "安装、定制并组合 shadcn 界面组件"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "shadcn-ui/ui"
+channel = "stellar"
+ref = ""
+path = "skills/shadcn"
+revision = "7d685c2bd1f478c9227ccf762c5724d98d15bbcd"
+modified = true
+digest = "ed3f719910bf44a504c0a5378cc6ca2c1b375dbde698549eab2179a577b70d10"

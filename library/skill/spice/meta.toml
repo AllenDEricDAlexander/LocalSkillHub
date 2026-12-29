@@ -1,0 +1,16 @@
+category = "硬件"
+tags = [
+    "电子设计",
+]
+summary = "对原理图中的局部电路进行自动仿真验证"
+imported_scope = "Codex 全局"
+
+[upstream]
+provider = "github"
+repo = "aklofas/kicad-happy"
+channel = "default"
+ref = ""
+path = "skills/spice"
+revision = ""
+modified = true
+digest = "af3c55d79da2e51a4185268870aa2772df6a361a1f7de705fee6cfa391c2a955"

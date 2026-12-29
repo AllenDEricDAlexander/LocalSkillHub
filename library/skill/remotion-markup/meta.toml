@@ -1,0 +1,16 @@
+category = "视频"
+tags = [
+    "Remotion",
+]
+summary = "编排视频内容、动画与效果标记"
+imported_scope = "Codex 全局"
+
+[upstream]
+provider = "github"
+repo = "remotion-dev/skills"
+channel = "default"
+ref = ""
+path = "skills/remotion-markup"
+revision = ""
+modified = false
+digest = "947c0abbb914f9a526f3407ab8ddb8e48b8c9f6315b5146adb1efdbab6ddac8c"

@@ -1,0 +1,6 @@
+category = "机器人"
+tags = [
+    "仿真",
+]
+summary = "定义机器人规划组、碰撞规则和语义描述"
+imported_scope = "Codex 全局"

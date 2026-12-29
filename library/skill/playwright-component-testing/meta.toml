@@ -1,0 +1,16 @@
+category = "测试"
+tags = [
+    "Playwright",
+]
+summary = "搭建组件用例页并运行交互测试"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "microsoft/playwright"
+channel = "stellar"
+ref = ""
+path = "packages/playwright-core/src/tools/skills/playwright-component-testing"
+revision = "854ed017757ddb4c8f064fbc8360e1f6e2c8921e"
+modified = false
+digest = "40f0bc9fc05614c7604a1bcc20650e8718bd0d35b0e2723e911f4a0a39cbcdc8"

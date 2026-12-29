@@ -1,0 +1,16 @@
+category = "前端"
+tags = [
+    "文件上传",
+]
+summary = "接入 Uppy 并调试上传、重试和恢复"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "transloadit/uppy"
+channel = "stellar"
+ref = ""
+path = "skills/uppy"
+revision = "81501f8d41fc32de757f44d3f02b620f74d0fadc"
+modified = false
+digest = "945549ddf96c13282c5fb3f0982857f0a6afd47b124a56624973ffd74f0c46d6"

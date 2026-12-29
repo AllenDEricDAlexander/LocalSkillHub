@@ -1,0 +1,6 @@
+category = "研发工具"
+tags = [
+    "开发流程",
+]
+summary = "基于已授权的屏幕记录还原近期工作上下文"
+imported_scope = "Codex 全局"

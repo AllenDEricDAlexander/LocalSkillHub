@@ -1,0 +1,16 @@
+category = "硬件"
+tags = [
+    "电子设计",
+]
+summary = "整理电子元件清单，核对料号、库存和供应商"
+imported_scope = "Codex 全局"
+
+[upstream]
+provider = "github"
+repo = "aklofas/kicad-happy"
+channel = "default"
+ref = ""
+path = "skills/bom"
+revision = ""
+modified = true
+digest = "02f1b30e7114799c825ec33ad1de3a5de69dcdc30243fe77709833787db44f27"

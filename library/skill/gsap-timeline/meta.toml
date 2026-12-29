@@ -1,0 +1,16 @@
+category = "动效"
+tags = [
+    "GSAP",
+]
+summary = "用时间轴控制动画序列、嵌套和相对位置"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "greensock/gsap-skills"
+channel = "stellar"
+ref = ""
+path = "skills/gsap-timeline"
+revision = "aed9cfd3277740755f6bfc1155c7aa645403b760"
+modified = false
+digest = "f4876ae96dd1ac32c8898d501684a6f6eda97fb5ff5c062142d10afe82085f61"

@@ -1,0 +1,16 @@
+category = "前端"
+tags = [
+    "Storybook",
+]
+summary = "配置预览环境和组件开发工具"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "storybookjs/storybook"
+channel = "stellar"
+ref = ""
+path = "code/lib/codex-plugin/plugins/storybook/skills/setup"
+revision = "300fde2dca8afdc53fc5942bd11abb7bc9799e48"
+modified = true
+digest = "08bf0eaa4cfca6126ba4fa2500f5d7ec62256a70d7b449cedc3958e7975210e2"

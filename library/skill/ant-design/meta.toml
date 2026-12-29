@@ -1,0 +1,16 @@
+category = "前端"
+tags = [
+    "Ant Design",
+]
+summary = "选择 Ant Design、Pro 和 X 的组件与工具"
+imported_scope = "Codex 全局"
+
+[upstream]
+provider = "github"
+repo = "ant-design/antd-skill"
+channel = "default"
+ref = ""
+path = "skills/ant-design"
+revision = ""
+modified = false
+digest = "fd80928d751e0cc0294efe5fe57eb2f57508f12b5d50200be224d02d920d54e2"

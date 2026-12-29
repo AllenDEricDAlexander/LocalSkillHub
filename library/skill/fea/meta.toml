@@ -1,0 +1,16 @@
+category = "工程制造"
+tags = [
+    "仿真",
+]
+summary = "分析静态载荷下的应力、变形和零件强度"
+imported_scope = "elderlywatch"
+
+[upstream]
+provider = "github"
+repo = "earthtojake/text-to-cad"
+channel = "elderlywatch"
+ref = ""
+path = "skills/fea"
+revision = ""
+modified = true
+digest = "6a46868a97f39bba523045a5ebda3809d87ecc7a6d9227e52ef500c093c39527"

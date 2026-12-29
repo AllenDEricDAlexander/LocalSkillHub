@@ -1,0 +1,16 @@
+category = "工程制造"
+tags = [
+    "CAD",
+]
+summary = "按 SendCutSend 规则检查项目零件的下单文件"
+imported_scope = "elderlywatch"
+
+[upstream]
+provider = "github"
+repo = "earthtojake/text-to-cad"
+channel = "elderlywatch"
+ref = ""
+path = "skills/sendcutsend"
+revision = ""
+modified = true
+digest = "8d8021c934e42278a25cb9eb273e382cc452c31013c0e5fa9562d3729988d214"

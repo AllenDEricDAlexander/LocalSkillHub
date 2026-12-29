@@ -1,0 +1,6 @@
+category = "设计"
+tags = [
+    "UI/UX",
+]
+summary = "为网页和移动端选择合适的风格、字体和配色"
+imported_scope = "Codex 全局"

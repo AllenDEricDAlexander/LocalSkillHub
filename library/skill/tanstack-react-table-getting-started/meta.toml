@@ -1,0 +1,16 @@
+category = "前端"
+tags = [
+    "表格",
+]
+summary = "初始化 React 表格并接入查询和虚拟滚动"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "TanStack/table"
+channel = "stellar"
+ref = ""
+path = "packages/react-table/skills/getting-started"
+revision = "1c9b27536fba1a39c809392a47a0554dbcabbf9e"
+modified = true
+digest = "85a23a1d65452941788bf792b14d9fdbee7fca825e02667ac3ae784fe718a893"

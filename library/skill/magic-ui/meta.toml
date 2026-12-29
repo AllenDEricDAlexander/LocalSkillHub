@@ -1,0 +1,16 @@
+category = "前端"
+tags = [
+    "React",
+]
+summary = "添加、自定义和调试 Magic UI 组件"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "magicuidesign/magicui"
+channel = "stellar"
+ref = ""
+path = "skills/magic-ui"
+revision = "822fd48c941ad3aacaa8d202ade119200ffec3cc"
+modified = true
+digest = "c09e4a334893354363bf41f29651093487e1780f6b63fdd1c77aeffcc99ff479"

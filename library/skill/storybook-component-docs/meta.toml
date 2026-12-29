@@ -1,0 +1,16 @@
+category = "前端"
+tags = [
+    "Storybook",
+]
+summary = "查询组件属性、接口和使用示例"
+imported_scope = "Stellar-Enclosure"
+
+[upstream]
+provider = "github"
+repo = "storybookjs/storybook"
+channel = "stellar"
+ref = ""
+path = "code/lib/codex-plugin/plugins/storybook/skills/component-docs"
+revision = "300fde2dca8afdc53fc5942bd11abb7bc9799e48"
+modified = true
+digest = "bba2adc3cb2df93e0cb5db23331723515bd080e2194dd0119381aec97c3f53a8"
