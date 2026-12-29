@@ -1,2 +1,4 @@
 * text=auto eol=lf
+# Imported resources must retain their original bytes for upstream comparison.
+library/** -text !eol
 *.sqlite binary

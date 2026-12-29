@@ -85,6 +85,45 @@ def test_publish_then_fetch_and_fast_forward(clones):
     assert not (second / target).exists()
 
 
+def test_upstream_bytes_and_labels_survive_a_second_checkout(clones, monkeypatch):
+    from hub import catalog, upstream, upstream_fetch
+
+    first, second, _ = clones
+    project = Path(__file__).resolve().parents[2]
+    for name in (".gitattributes", ".gitignore"):
+        write(first, name, (project / name).read_text(encoding="utf-8"))
+    git(first, "add", ".gitattributes", ".gitignore")
+    git(first, "commit", "-m", "Configure checkout rules")
+    git(first, "push", "origin", "main")
+    git_sync.pull(second)
+    git(second, "config", "core.autocrlf", "true")
+    payload = b"---\r\nname: ui\r\ndescription: UI reviews\r\n---\r\n"
+
+    def fetch(provider, repo, ref, destination, paths):
+        folder = destination / "skills" / "ui"
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_bytes(payload)
+        (folder / "LICENSE").write_bytes(b"license\r\n")
+        return "1" * 40
+
+    monkeypatch.setattr(upstream_fetch, "fetch", fetch)
+    preview = upstream.preview(first, "github", "owner/tools")
+    upstream.apply(first, preview["token"], [preview["items"][0]["key"]])
+    saved = catalog.detail(first, "skill/ui")
+    catalog.update_metadata(first, saved["id"], "前端", ["UI"], "检查界面", saved["updated_at"])
+    git_sync.publish(first, "Add labeled UI skill")
+    git_sync.pull(second)
+
+    restored = catalog.detail(second, saved["id"])
+    assert restored["summary"] == "检查界面" and restored["tags"] == ["UI"]
+    assert restored["source"] == "library/github/owner/tools/default/skills/ui"
+    source = second / restored["source"]
+    assert (source / "SKILL.md").read_bytes() == payload
+    assert upstream.digest(source) == restored["upstream"]["digest"]
+    check = upstream.preview(second, "github", "owner/tools", registered_only=True)
+    assert check["items"][0]["status"] == "same"
+
+
 def test_nonmanaged_changes_and_commits_are_protected(clones):
     first, _, origin = clones
     remote_before = git(origin, "rev-parse", "main")
