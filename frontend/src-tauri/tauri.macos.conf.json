@@ -1,0 +1,10 @@
+{
+  "bundle": {
+    "externalBin": [],
+    "macOS": {
+      "files": {
+        "Resources/engine": "binaries/localskillhub-engine"
+      }
+    }
+  }
+}

@@ -1,282 +1,186 @@
-"""在 Windows、macOS 和 Linux 上启动本地开发服务。"""
+"""Build and launch the native LocalSkillHub application without a web server."""
 
 from __future__ import annotations
 
+import argparse
 import hashlib
+import json
 import os
-import re
 import shutil
-import signal
-import socket
 import subprocess
 import sys
-import threading
-import time
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-HOST = "127.0.0.1"
-API_PORT = 8731
-WEB_PORT = 5187
+UI = ROOT / "frontend"
+TAURI = UI / "src-tauri"
+ENGINE = ROOT / "backend"
+WORK = ROOT / ".local" / "desktop"
+RELEASE = TAURI / "target" / "release"
+MAC = sys.platform == "darwin"
 WINDOWS = os.name == "nt"
-STARTUP_TIMEOUT = 300
+EXE = ".exe" if WINDOWS else ""
+APP = RELEASE / "bundle" / "macos" / "LocalSkillHub.app" if MAC else RELEASE / f"localskillhub{EXE}"
 
 
-class LaunchError(Exception):
-    pass
+def tool(name: str) -> str:
+    path = shutil.which(name)
+    if not path:
+        raise RuntimeError(f"构建需要 {name}，请按 README 安装开发工具。")
+    return path
 
 
-def find_tool(name: str) -> str:
-    executable = shutil.which(name)
-    if executable is None:
-        raise LaunchError(f"找不到 {name}，请安装并加入 PATH。")
-    return executable
+def output(*args: str) -> str:
+    return subprocess.check_output(args, cwd=ROOT, text=True).strip()
 
 
-def require_free_port(port: int) -> None:
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-            if WINDOWS:
-                probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-            else:
-                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            probe.bind((HOST, port))
-    except OSError as exc:
-        raise LaunchError(f"端口 {HOST}:{port} 无法绑定，请检查端口占用。({exc})") from exc
-
-
-def command_line(executable: str, args: list[str]) -> list[str] | str:
-    # Windows 的 npm 入口为 cmd 文件，显式使用 cmd.exe 处理含空格的安装路径。
-    if WINDOWS and executable.lower().endswith((".cmd", ".bat")):
-        interpreter = os.environ.get("COMSPEC", "cmd.exe")
-        prefix = subprocess.list2cmdline([interpreter, "/d", "/s", "/c"])
-        command = subprocess.list2cmdline([executable, *args])
-        return f'{prefix} "{command}"'
-    return [executable, *args]
-
-
-def start_child(
-    executable: str,
-    args: list[str],
-    cwd: Path,
-    children: list[subprocess.Popen],
-) -> subprocess.Popen:
-    options = (
-        {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
-        if WINDOWS
-        else {"start_new_session": True}
+def build_engine() -> Path:
+    """Freeze the engine for the host OS and architecture, before Tauri builds."""
+    target = next(
+        line[6:] for line in output(tool("rustc"), "-vV").splitlines() if line.startswith("host: ")
     )
-    process = subprocess.Popen(
-        command_line(executable, args),
-        cwd=cwd,
-        stdin=subprocess.DEVNULL,
-        **options,
-    )
-    children.append(process)
-    return process
-
-
-def kill_windows_tree(process: subprocess.Popen) -> None:
-    if process.poll() is None:
-        try:
-            subprocess.run(
-                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=10,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-        if process.poll() is None:
-            process.kill()
-
-
-def signal_group(process: subprocess.Popen, signum: int) -> None:
-    try:
-        os.killpg(process.pid, signum)
-    except ProcessLookupError:
-        pass
-
-
-def group_running(process: subprocess.Popen) -> bool:
-    if WINDOWS:
-        return process.poll() is None
-    try:
-        os.killpg(process.pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
-
-
-def stop_children(children: list[subprocess.Popen]) -> None:
-    # 先发送正常退出信号，再处理仍存活的进程组及其子进程。
-    for process in reversed(children):
-        if WINDOWS:
-            try:
-                os.kill(process.pid, signal.CTRL_BREAK_EVENT)
-            except OSError:
-                kill_windows_tree(process)
-        else:
-            signal_group(process, signal.SIGTERM)
-
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        for process in children:
-            process.poll()
-        if not any(group_running(process) for process in children):
-            break
-        time.sleep(0.1)
-
-    for process in children:
-        if WINDOWS:
-            kill_windows_tree(process)
-        elif group_running(process):
-            signal_group(process, signal.SIGKILL)
-        try:
-            process.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            print(f"子进程 {process.pid} 未能退出。", file=sys.stderr)
-
-
-def node_runtime(node: str) -> str:
-    result = subprocess.run(
-        [node, "-p", 'process.version + " " + process.platform + " " + process.arch'],
-        capture_output=True,
-        text=True,
+    venv = WORK / "venv"
+    subprocess.run(
+        [tool("uv"), "sync", "--frozen", "--no-dev", "--group", "desktop", "--python", "3.13"],
+        cwd=ENGINE,
+        env={**os.environ, "UV_PROJECT_ENVIRONMENT": str(venv)},
         check=True,
-        timeout=10,
     )
-    runtime = result.stdout.strip()
-    match = re.match(r"v(\d+)\.(\d+)\.", runtime)
-    if not match or (int(match[1]), int(match[2])) < (22, 12):
-        raise LaunchError("请安装 Node.js 22.12 或更高版本。")
-    return runtime
+    python = venv / ("Scripts/python.exe" if WINDOWS else "bin/python")
+    name = "localskillhub-engine"
+    binaries = TAURI / "binaries"
+    binaries.mkdir(parents=True, exist_ok=True)
+    # macOS rechecks freshly unpacked libraries on every launch of a single
+    # file executable. Ship them once inside the signed application instead.
+    binary = binaries / name / name if MAC else binaries / f"{name}-{target}{EXE}"
+    subprocess.run(
+        [
+            python,
+            "-B",
+            "-m",
+            "PyInstaller",
+            "--onedir" if MAC else "--onefile",
+            "--noconfirm",
+            "--noupx",
+            "--name",
+            name,
+            "--paths",
+            ENGINE,
+            "--distpath",
+            binaries if MAC else WORK / "dist",
+            "--workpath",
+            WORK / "build",
+            "--specpath",
+            WORK,
+            "--collect-data",
+            "certifi",
+            ENGINE / "hub/worker.py",
+        ],
+        cwd=ROOT,
+        check=True,
+    )
+    if not MAC:
+        shutil.copy2(WORK / "dist" / f"{name}{EXE}", binary)
+    check_engine(binary)
+    return binary
 
 
-def ensure_frontend(
-    npm: str,
-    runtime: str,
-    children: list[subprocess.Popen],
-    stopping: threading.Event,
-) -> None:
-    frontend = ROOT / "frontend"
-    modules = frontend / "node_modules"
-    stamp = modules / ".localskillhub-dependencies"
-    fingerprint = hashlib.sha256(
-        (frontend / "package-lock.json").read_bytes()
-        + (frontend / "package.json").read_bytes()
-        + runtime.encode()
+def check_engine(binary: Path) -> None:
+    """Smoke-test the actual frozen executable, never the user's library."""
+    with tempfile.TemporaryDirectory(dir=WORK, prefix="smoke-") as temp:
+        root = Path(temp).resolve()
+        (root / "targets").mkdir()
+        (root / "library").mkdir()
+        (root / "targets/global.toml").write_bytes(b"[assignments]\ncodex=[]\nclaude=[]\n")
+        sample = root / "library/skill/sample"
+        (sample / "sample").mkdir(parents=True)
+        (sample / "meta.toml").write_text('category = "测试"\ntags = ["桌面"]\n', encoding="utf-8")
+        (sample / "sample/SKILL.md").write_bytes(b"---\nname: sample\ndescription: Test\n---\n")
+        messages = b"".join(
+            json.dumps({"id": i, "operation": name, "data": {}}).encode() + b"\n"
+            for i, name in enumerate(("workspace", "history", "git_status"), start=1)
+        )
+        result = subprocess.run(
+            [binary, "--root", root, "--home", root / "home"],
+            input=messages,
+            stdout=subprocess.PIPE,
+            cwd=temp,
+            timeout=90,
+            check=True,
+        )
+        rows = [json.loads(line) for line in result.stdout.splitlines()]
+        replies = {row["id"]: row.get("result") for row in rows}
+        if len(rows) != 3 or set(replies) != {1, 2, 3} or any("error" in row for row in rows):
+            raise RuntimeError(f"内置引擎自检失败，{rows}")
+        if replies[1]["assets"][0]["category"] != "测试" or replies[1]["plan"] or replies[2]:
+            raise RuntimeError("内置引擎的隔离资源库自检失败。")
+    print("内置引擎自检通过。", flush=True)
+
+
+def ensure_ui() -> None:
+    runtime = output(tool("node"), "-p", "process.version+' '+process.platform+' '+process.arch")
+    stamp = UI / "node_modules/.localskillhub-dependencies"
+    signature = hashlib.sha256(
+        (UI / "package-lock.json").read_bytes() + (UI / "package.json").read_bytes() + runtime.encode()
     ).hexdigest()
-
     if (
         stamp.is_file()
-        and stamp.read_text(encoding="utf-8").strip() == fingerprint
-        and (modules / "vite" / "package.json").is_file()
-        and (modules / "react" / "package.json").is_file()
+        and stamp.read_text().strip() == signature
+        and (UI / "node_modules/@tauri-apps/cli/tauri.js").is_file()
     ):
         return
-
-    print("正在根据锁文件安装前端依赖…", flush=True)
-    process = start_child(npm, ["ci", "--no-audit", "--no-fund"], frontend, children)
-    while process.poll() is None:
-        if stopping.wait(0.2):
-            raise KeyboardInterrupt
-    if process.returncode != 0:
-        raise LaunchError(f"npm ci 执行失败（退出码 {process.returncode}）。")
-    children.remove(process)
-    stamp.write_text(fingerprint + "\n", encoding="utf-8")
+    subprocess.run([tool("npm"), "ci", "--no-audit", "--no-fund"], cwd=UI, check=True)
+    stamp.write_text(signature + "\n", encoding="utf-8")
 
 
-def port_listening(port: int) -> bool:
-    try:
-        with socket.create_connection((HOST, port), timeout=0.2):
-            return True
-    except OSError:
-        return False
+def build(package: bool) -> None:
+    ensure_ui()
+    build_engine()
+    command = [tool("node"), "node_modules/@tauri-apps/cli/tauri.js", "build"]
+    if package or MAC:
+        command.extend(["--bundles", "app" if MAC else "nsis" if WINDOWS else "deb"])
+    else:
+        command.append("--no-bundle")
+    subprocess.run(
+        [*command, "--", "--locked"],
+        cwd=UI,
+        env={**os.environ, "CARGO_TARGET_DIR": str(TAURI / "target")},
+        check=True,
+    )
+    if not APP.exists():
+        raise RuntimeError(f"构建结果缺失，{APP}")
+    if MAC:
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", APP], check=True)
+        check_engine(APP / "Contents/Resources/engine/localskillhub-engine")
+    print(f"桌面程序已生成于 {APP}", flush=True)
 
 
-def verify_processes(services: dict[str, subprocess.Popen]) -> None:
-    for name, process in services.items():
-        code = process.poll()
-        if code is not None:
-            raise LaunchError(f"{name} 已退出（退出码 {code}）。请检查上方日志。")
+def launch() -> None:
+    if MAC:
+        subprocess.run(["open", APP, "--args", "--workspace", ROOT], check=True)
+    else:
+        subprocess.Popen([APP, "--workspace", ROOT], cwd=RELEASE, start_new_session=not WINDOWS)
 
 
-def main() -> int:
-    children: list[subprocess.Popen] = []
-    stopping = threading.Event()
-
-    def request_stop(_signum: int, _frame: object) -> None:
-        stopping.set()
-
-    signal.signal(signal.SIGINT, request_stop)
-    signal.signal(signal.SIGTERM, request_stop)
-    if hasattr(signal, "SIGBREAK"):
-        signal.signal(signal.SIGBREAK, request_stop)
-    # 后台使用 nohup 启动时保留其忽略 SIGHUP 的设定。
-    if hasattr(signal, "SIGHUP") and signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:
-        signal.signal(signal.SIGHUP, request_stop)
-
-    try:
-        uv = find_tool("uv")
-        node = find_tool("node")
-        npm = find_tool("npm.cmd" if WINDOWS else "npm")
-        runtime = node_runtime(node)
-        for port in (API_PORT, WEB_PORT):
-            require_free_port(port)
-
-        ensure_frontend(npm, runtime, children, stopping)
-        if stopping.is_set():
-            return 130
-        # 依赖安装可能耗时，启动服务之前再次确认端口可用。
-        for port in (API_PORT, WEB_PORT):
-            require_free_port(port)
-
-        backend = start_child(
-            uv,
-            [
-                "run", "--frozen", "python", "-m", "uvicorn", "hub.api:app",
-                "--host", HOST, "--port", str(API_PORT),
-            ],
-            ROOT / "backend",
-            children,
-        )
-        frontend = start_child(
-            npm, ["run", "dev"], ROOT / "frontend", children
-        )
-        services = {"后端": backend, "前端": frontend}
-
-        print("正在等待前端和后端启动…", flush=True)
-        deadline = time.monotonic() + STARTUP_TIMEOUT
-        while not stopping.is_set():
-            verify_processes(services)
-            if port_listening(API_PORT) and port_listening(WEB_PORT):
-                verify_processes(services)
-                print(
-                    f"LocalSkillHub 已启动\n"
-                    f"管理页面  http://{HOST}:{WEB_PORT}/\n"
-                    f"后端接口  http://{HOST}:{API_PORT}/docs\n"
-                    "按 Ctrl+C 停止。",
-                    flush=True,
-                )
-                break
-            if time.monotonic() >= deadline:
-                raise LaunchError("服务启动超时，请检查上方日志。")
-            stopping.wait(0.2)
-
-        while not stopping.wait(0.2):
-            verify_processes(services)
-        return 130
-    except KeyboardInterrupt:
-        return 130
-    except (OSError, LaunchError, subprocess.SubprocessError) as exc:
-        print(f"启动失败：{exc}", file=sys.stderr, flush=True)
-        return 1
-    finally:
-        stop_children(children)
+def main() -> None:
+    parser = argparse.ArgumentParser(description="构建并启动 LocalSkillHub 桌面应用")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--build", action="store_true", help="仅构建当前系统的发布包")
+    mode.add_argument("--engine", action="store_true", help="仅构建和检查本机内置引擎")
+    mode.add_argument("--rebuild", action="store_true", help="重新构建桌面程序并启动")
+    args = parser.parse_args()
+    if args.engine:
+        build_engine()
+        return
+    if args.build or args.rebuild or not APP.exists():
+        build(package=args.build)
+    if not args.build:
+        launch()
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        main()
+    except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        raise SystemExit(f"LocalSkillHub 启动或构建失败，{exc}") from exc
