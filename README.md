@@ -26,7 +26,7 @@ LocalSkillHub 是一款纯 Rust + React 原生 Tauri 2 桌面应用。它用独�
 | Windows | 运行 `*-setup.exe` 安装到当前用户，随后从开始菜单打开。需要 WebView2。 |
 | Linux | Debian / Ubuntu 安装 `.deb`，Fedora / RHEL 安装 `.rpm`，包管理器会自动处理 WebKitGTK 等依赖。 |
 
-安装包单二进制内置界面与原生 Rust 引擎，个人资源位于你独立的 Git 资源库（包含 `library/` 和 `targets/global.toml`）。首次使用请选择已克隆的资源库根目录，应用会记住这个位置，下次直接打开。在「本机设置」里可以随时切换资源库。使用 Git 同步时需要本机安装 Git 并配置好远端凭证。
+安装包单二进制内置界面与原生 Rust 引擎，个人资源位于你独立的 Git 资源库（包含 `library/` 目录；`targets/` 分配与设备清单在首次配置时按需自动创建）。首次使用请选择已克隆的资源库根目录，应用会记住这个位置，下次直接打开。在「本机设置」里可以随时切换资源库。使用 Git 同步时需要本机安装 Git 并配置好远端凭证。
 
 - 在「资源库」按 `⌘F` 或 `Ctrl+F` 搜索。按 `⌘R` 或 `Ctrl+R` 刷新工作区。
 - 导入时用系统窗口选择目录或 Subagent TOML。资源详情中的文件夹按钮可直接定位到库内目录。

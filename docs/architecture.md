@@ -28,30 +28,47 @@ flowchart TB
     end
 ```
 
-## 标准 Tauri 2 目录布局
+## 领域分包目录布局
 
-| 边界 | 实现位置 | 职责 |
-| --- | --- | --- |
-| 桌面界面 | `src/`、`index.html`、`vite.config.ts` | 资源卡片和嵌套集合、批量分配、分组订阅、项目与多设备绑定、同步、统计、历史和本机设置 |
-| Tauri 宿主入口 | `src-tauri/src/main.rs`、`workspace.rs` | 原生窗口、单实例、工作区偏好 `workspace.json`、无窗口 `cli` 分流与阻塞任务调度 |
-| 核心引擎与分发调度 | `src-tauri/src/hub/mod.rs`、`workspace_lock.rs` | 35 项强类型操作分发、进程内可重入锁与跨进程 `.local/workspace.lock` 文件锁 |
-| 命令行入口 | `src-tauri/src/hub/cli.rs`、`./localskillhub` | 解析命令参数，从文件或标准输入接收数据，输出 UTF-8 JSON，与桌面端共享同一套 Rust 操作 |
-| 资源库与标签 | `src-tauri/src/hub/catalog.rs` | 解析 YAML 与 TOML、单条与原子批量创建、扫描导入、标签 CRUD、移入回收站、导出 SQLite 快照 v4 |
-| 上游发现与分组 | `src-tauri/src/hub/upstream_fetch.rs`、`upstream.rs` | HTTPS 安全重定向、兼容 SHA-1（40 位）与 SHA-256（64 位）Git 引用解析、分组预览、拉取备份、切换本地维护或 GitHub Fork |
-| 配置与多设备路径 | `src-tauri/src/hub/tool_profiles.rs`、`device_id.rs`、`config.rs` | 15 工具默认路径、MAC 硬件地址识别、`targets/devices.toml` 多设备项目路径记忆与智能扫描、整组动态订阅 |
-| 软链接与回滚 | `src-tauri/src/hub/links.rs` | 物理路径合并计划、版本校验、SQLite `IMMEDIATE` + `SAVEPOINT` 事务建链、原件接管备份与精确回滚 |
-| 调用统计 | `src-tauri/src/hub/usage.rs` | 增量扫描 Codex 与 Claude Code 本机 JSONL 会话日志，写入 `.local/usage.sqlite` |
-| Git 同步 | `src-tauri/src/hub/git_sync.rs` | 凭证脱敏与私钥拦截、限定 `library/` 与 `targets/` 范围的发布、支持 `devices.toml` 自动合并的快进拉取 |
+### 前端 `src/`
+
+| 包路径 | 职责 |
+| --- | --- |
+| `src/main.tsx`、`src/app/` | 应用启动入口、路由壳层 `App.tsx`、全局工作区上下文 `state.ts` 与基础主题样式 |
+| `src/platform/` | Tauri 原生 IPC 桥接 `api.ts`、核心领域类型与 15 工具跨平台路径计算 `toolPaths.ts` |
+| `src/components/` | 通用 UI 原语 `ui.tsx`、分层矢量徽标 `LayerMark.tsx`、工具与项目共享目录选择器 `ToolSelect.tsx` |
+| `src/library/` | 资源检索与多维分组模型 `catalog.ts`、网格/列表视图 `CatalogView.tsx`、本地新建/批量编辑器 `LocalEditorModal.tsx`、扫描导入弹窗 `LocalImportModal.tsx`、详情抽屉 `ResourceSheet.tsx`、维护方式切换 `ResourceGroupDialog.tsx` 与标签管理 `TagManagerModal.tsx` |
+| `src/sources/` | 上游坐标与差异比对模型 `upstream.ts`、并发检查 Hook `useUpstream.ts`、上游导入与拉取弹窗 `Sources.tsx` 及仓库筛选器 `UpstreamFilter.tsx` |
+| `src/assignments/` | 动态分组订阅状态机 `assignmentModel.ts`、15 工具与通用目录分配工作台 `AssignmentsWorkbench.tsx`、项目管理 `ProjectsPage.tsx`、快速分配弹窗 `AssignPicker.tsx`、多设备 MAC 路径绑定与智能扫描 `DeviceBindingsModal.tsx` 及链接同步弹窗 `LinkSyncModal.tsx` |
+| `src/management/` | 操作审计与一键回滚 `HistoryPage.tsx`、Git 同步工作台 `GitPage.tsx`、本机工具路径设置 `SettingsPage.tsx` |
+| `src/usage/` | 小时/日/月统计聚合与多维资源分布模型 `usageStats.ts`、统计分析看板 `UsagePage.tsx` |
+
+### 后端 `src-tauri/src/`
+
+| 包路径 | 职责 |
+| --- | --- |
+| `src-tauri/src/main.rs`、`lib.rs` | 5 行精简二进制入口、无窗口 `cli` 预分流、单实例与应用插件装配 |
+| `src-tauri/src/commands.rs`、`workspace.rs` | Tauri IPC 命令处理器、工作区校验、`workspace.json` 记忆与阻塞任务并发计数保护 |
+| `src-tauri/src/ops/` | 核心 `Hub` 与 35 项强类型操作分发器 `mod.rs`、进程内可重入锁 + `.local/workspace.lock` 跨进程文件锁 `lock.rs` 及集成测试 `tests.rs` |
+| `src-tauri/src/cli/` | 原生命令行参数解析与执行器（与 `./localskillhub` 共享同一二进制） |
+| `src-tauri/src/catalog/` | 资源解析与原子批量 CRUD `mod.rs`、全局标签管理 `tags.rs`、SQLite 快照 v4 导出 `snapshot.rs` |
+| `src-tauri/src/upstream/` | HTTPS 安全重定向与兼容 SHA-1（40 位）/ SHA-256（64 位）Git 引用解析 `fetch.rs`、分组差异预览、拉取备份及本地/Fork 维护切换 `mod.rs` |
+| `src-tauri/src/config/` | 15 工具默认配置 `tool_profiles.rs`、硬件 MAC 识别 `device_id.rs`、`targets/` 按需落盘、多设备项目路径记忆与智能扫描、整组动态订阅 `mod.rs` |
+| `src-tauri/src/distribution/` | 物理路径合并计划、版本校验、SQLite `IMMEDIATE` + `SAVEPOINT` 事务建链、原件接管备份与精确回滚 |
+| `src-tauri/src/usage/` | 增量扫描 Codex 与 Claude Code 本机 JSONL 会话日志，写入 `.local/usage.sqlite` |
+| `src-tauri/src/sync/` | 凭证脱敏与私钥拦截、限定 `library/` 与 `targets/` 范围的发布、支持 `devices.toml` 自动合并的快进拉取 |
 
 ## 单二进制桌面与 CLI 并发
 
 React 静态资源由 Vite 构建并直接嵌入 Tauri Rust 二进制，无需任何 Python 运行时、PyInstaller 侧车或本地 HTTP 服务。
 
 - **桌面调用**：前端通过 `invoke("hub", { operation, data })` 直接调用同进程 Rust 引擎（在 `tokio::task::spawn_blocking` 线程池中执行，绝不阻塞 UI 渲染）。
-- **无窗口 CLI**：可执行文件在初始化单实例插件和窗口前识别 `cli` 参数，直接在同一二进制内运行 `hub::cli::run_from_env` 并以标准退出码退出，即使桌面窗口正在运行也不会抢夺焦点。
+- **无窗口 CLI**：可执行文件在初始化单实例插件和窗口前识别 `cli` 参数，直接在同一二进制内运行 `cli::run_from_env` 并以标准退出码退出，即使桌面窗口正在运行也不会抢夺焦点。
 - **跨进程互斥**：`WorkspaceLock` 同时结合进程内可重入锁与每个资源库的 `.local/workspace.lock` 操作系统文件锁；上游下载阶段先释放工作区锁，落盘前重新校验版本与文件指纹。
 
 ## 数据布局
+
+个人资源库仅需包含 `library/` 目录即可打开，`targets/` 目录与分配清单会在首次保存分配、项目或设备路径时自动按需生成（应用源码仓库自身不提交空的 `targets/`）：
 
 ```text
 library/
