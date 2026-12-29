@@ -15,7 +15,7 @@ import unicodedata
 import uuid
 from collections import Counter
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from functools import wraps
 from pathlib import Path
 
@@ -204,7 +204,7 @@ def _walk_payload(folder: Path) -> tuple[list[Path], list[Path]]:
 
 def _parse_content(kind: str, content: str) -> tuple[str, str]:
     if not isinstance(content, str):
-        raise ValueError("Resource content must be a string")
+        raise ValueError("资源内容必须为字符串")  # noqa: TRY004 - user input error
     if kind == "skill":
         lines = content.lstrip("\ufeff").splitlines()
         if not lines or lines[0].strip() != "---":
@@ -217,7 +217,7 @@ def _parse_content(kind: str, content: str) -> tuple[str, str]:
     else:
         value = tomllib.loads(content)
     if not isinstance(value, dict):
-        raise ValueError("Resource metadata must be a mapping")
+        raise ValueError("资源元数据需要键值对")  # noqa: TRY004 - invalid file
     name = _portable_name(value.get("name"))
     payload_name = name if kind == "skill" else f"{name}.toml"
     if payload_name.casefold() == "meta.toml":
@@ -276,7 +276,7 @@ def _entry(
         "category": category,
         "tags": tags,
         "source": payload.relative_to(root).as_posix(),
-        "updated_at": datetime.fromtimestamp(modified, timezone.utc).isoformat(),
+        "updated_at": datetime.fromtimestamp(modified, UTC).isoformat(),
         "files": len(files),
     }
     return row, content, tree, entry

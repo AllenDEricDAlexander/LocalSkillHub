@@ -7,7 +7,6 @@ import pytest
 
 from hub import catalog
 
-
 SKILL = """---
 name: writing
 description: A useful writing skill

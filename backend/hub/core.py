@@ -1,0 +1,59 @@
+"""Application services shared by the browser and CLI."""
+
+import os
+import sqlite3
+from contextlib import closing, contextmanager
+from pathlib import Path
+from threading import RLock
+
+from . import catalog, links
+from .config import Config
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class Hub:
+    def __init__(self, root: Path = ROOT, home: Path | None = None):
+        self.root = root.resolve()
+        self.config = Config(self.root, home)
+        self.lock = RLock()
+
+    @contextmanager
+    def database(self):
+        self.config.ensure_safe()
+        self.config.local.mkdir(mode=0o700, exist_ok=True)
+        with closing(sqlite3.connect(self.config.local / "state.sqlite")) as db:
+            db.row_factory = sqlite3.Row
+            yield db
+
+    def workspace(self):
+        targets = self.config.targets()
+        homes = self.config.homes()
+        assets, issues = catalog.inventory(self.root)
+        with self.database() as db:
+            rows = links.plan(db, self.root, targets, assets, homes)
+        return {
+            "root": str(self.root),
+            "platform": os.uname().sysname.replace("Darwin", "macOS")
+            if hasattr(os, "uname")
+            else "Windows",
+            "homes": {tool: str(path) for tool, path in homes.items()},
+            "defaults": {tool: str(path) for tool, path in self.config.defaults.items()},
+            "targets": targets,
+            "assets": assets,
+            "issues": issues,
+            "plan": rows,
+            "revision": links.revision(rows),
+        }
+
+    def apply(self, revision: str, keys: list[str]):
+        assets, _ = catalog.inventory(self.root)
+        with self.database() as db:
+            return links.apply(
+                db, self.root, self.config.targets(), assets, self.config.homes(), revision, keys
+            )
+
+    def snapshot(self, output: Path, commit: str):
+        if output.suffix != ".sqlite" or output.resolve() == self.config.local / "state.sqlite":
+            raise ValueError("快照路径必须为独立的 .sqlite 文件")
+        catalog.export_snapshot(self.root, self.config.targets(shared_only=True), output, commit)
