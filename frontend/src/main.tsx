@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowLeftRight,
+  ChartNoAxesCombined,
   Check,
   ChevronRight,
   FolderKanban,
@@ -25,14 +26,17 @@ import { hub, actionable, errorText, type GitInfo, type Workspace } from './api'
 import { Alert, Loading, WorkspaceChooser } from './ui'
 import { HubContext, type Page } from './state'
 import { Library } from './Library'
+import { Usage } from './Usage'
 import { Sources } from './Sources'
 import { Assignments, Projects } from './Assignments'
 import { GitPage, HistoryPage, Plan, Settings } from './Management'
 import './styles.css'
 import './catalog.css'
+import './usage.css'
 
 const navigation = {
   library: { title: '资源库', icon: Layers3 },
+  usage: { title: '调用统计', icon: ChartNoAxesCombined },
   global: { title: '全局分配', icon: Globe2 },
   projects: { title: '项目管理', icon: FolderKanban },
   plan: { title: '链接计划', icon: Link2 },
@@ -203,6 +207,7 @@ function App() {
         <nav>
           <div className="group-title">工作区</div>
           {nav('library')}
+          {nav('usage')}
           {nav('global')}
           {nav('projects')}
           {nav('plan')}
@@ -301,6 +306,7 @@ function App() {
               </details>
             )}
             {page === 'library' && <Library />}
+            {page === 'usage' && <Usage />}
             {page === 'global' && <Assignments project={data.targets[0]} />}
             {page === 'projects' && <Projects key={target} />}
             {page === 'plan' && <Plan key={data.revision} />}

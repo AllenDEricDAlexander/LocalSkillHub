@@ -81,6 +81,23 @@ export type HistoryRow = {
   message: string
   can_rollback: boolean
 }
+export type UsageDailyRow = {
+  date: string
+  asset_id: string
+  tool: Tool
+  target_id: string
+  calls: number
+  reads: number
+  last_used: string
+}
+export type UsageReport = {
+  daily: UsageDailyRow[]
+  updated_at: string | null
+  files: number
+  skipped: number
+  unmatched: number
+  warnings: string[]
+}
 export type GitInfo = {
   branch: string
   remote: string
@@ -131,6 +148,7 @@ type HubOperation =
   | 'settings'
   | 'apply'
   | 'history'
+  | 'usage'
   | 'rollback'
   | 'git_status'
   | 'git_fetch'

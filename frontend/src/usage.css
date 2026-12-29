@@ -1,0 +1,438 @@
+.usage-page {
+  min-width: 0;
+}
+.usage-page .page-heading {
+  margin-bottom: 20px;
+}
+.usage-page .page-heading > button {
+  flex-shrink: 0;
+}
+.usage-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 0 0 12px;
+}
+.usage-filters .segments button {
+  padding-inline: 11px;
+  white-space: nowrap;
+}
+.usage-filters .select {
+  max-width: 185px;
+  min-width: 110px;
+}
+.usage-filters .repo-filter {
+  width: 180px;
+}
+.usage-filters .search {
+  flex: 1 1 155px;
+  min-width: 155px;
+  margin-right: 0;
+}
+.usage-scan-status {
+  color: var(--muted);
+  margin: 10px 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.usage-scan-status span {
+  display: inline-block;
+}
+.usage-warnings {
+  margin-bottom: 12px;
+}
+.usage-warnings ul {
+  margin-block: 6px 0;
+  padding-inline-start: 20px;
+}
+.usage-explanation {
+  padding-block: 0 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.usage-explanation summary {
+  cursor: pointer;
+  width: fit-content;
+  color: var(--blue);
+  font-weight: 500;
+}
+.usage-explanation p {
+  margin-top: 6px;
+  max-width: 84ch;
+  line-height: 1.65;
+}
+.usage-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0 0 14px;
+}
+.usage-metrics > div {
+  padding: 14px 17px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+.usage-metrics dt,
+.usage-detail-summary dt {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 550;
+}
+.usage-call-key,
+.usage-read-key {
+  display: inline-block;
+  border-radius: 2px;
+  background: var(--blue);
+}
+.usage-read-key {
+  background: var(--lavender);
+}
+.usage-metrics i,
+.usage-legend i {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+}
+.usage-metrics dd,
+.usage-detail-summary dd {
+  font-size: 29px;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+  margin: 3px 0 0;
+  overflow-wrap: anywhere;
+}
+.usage-metrics dd small {
+  font-size: 14px;
+  color: var(--muted);
+  font-weight: 450;
+  letter-spacing: 0;
+  margin-left: 4px;
+}
+.usage-metrics p {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.usage-trend {
+  margin-bottom: 14px;
+}
+.usage-section-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 13px 16px;
+}
+.usage-section-head h2 {
+  font-size: 15px;
+  white-space: nowrap;
+}
+.usage-section-head h2 small {
+  font-size: 12px;
+  font-weight: 450;
+  color: var(--muted);
+  margin-left: 5px;
+}
+.usage-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  color: var(--text);
+  font-size: 12px;
+}
+.usage-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.usage-chart {
+  display: flex;
+  gap: 9px;
+  padding: 14px 16px 8px;
+  font-size: 10px;
+  color: var(--muted);
+}
+.usage-axis {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: space-between;
+  padding-bottom: 24px;
+  height: 139px;
+  font-variant-numeric: tabular-nums;
+}
+.usage-plot-scroll {
+  min-width: 0;
+  flex: 1;
+  overflow-x: auto;
+  padding: 0 4px 3px;
+}
+.usage-plot {
+  display: flex;
+  gap: 2px;
+  position: relative;
+  min-width: 100%;
+}
+.usage-plot::before {
+  content: '';
+  position: absolute;
+  inset: 6px 0 30px;
+  border-top: 1px dashed var(--line);
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(
+    to bottom,
+    transparent calc(50% - 0.5px),
+    var(--line) calc(50% - 0.5px),
+    var(--line) calc(50% + 0.5px),
+    transparent calc(50% + 0.5px)
+  );
+  pointer-events: none;
+}
+.usage-bucket {
+  flex: 1 1 0;
+  min-width: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 6px;
+}
+.usage-bars {
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  height: 106px;
+}
+.usage-bars i {
+  width: min(38%, 16px);
+  border-radius: 3px 3px 0 0;
+}
+.usage-date {
+  white-space: nowrap;
+  height: 24px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  padding-top: 7px;
+}
+.usage-bucket:first-child .usage-date {
+  align-self: flex-start;
+}
+.usage-bucket:last-child .usage-date {
+  align-self: flex-end;
+}
+.usage-empty-trend {
+  min-height: 100px;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  color: var(--muted);
+  font-size: 13px;
+  background: var(--side);
+}
+.usage-ranking-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  font-size: 12px;
+}
+.usage-ranking-options label {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  white-space: nowrap;
+  cursor: pointer;
+  color: var(--text);
+}
+.usage-ranking-options input[type='checkbox'] {
+  accent-color: var(--primary);
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+.usage-ranking-options .select select {
+  height: 33px;
+  font-size: 12px;
+}
+.usage-ranking-options .select > svg {
+  top: 9px;
+}
+.usage-table-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+}
+.usage-table {
+  width: 100%;
+  min-width: 600px;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.usage-table th,
+.usage-table td {
+  padding: 10px 12px;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.usage-table th {
+  background: var(--side);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.usage-table th[aria-sort='descending'] {
+  color: var(--blue);
+}
+.usage-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.usage-rank {
+  text-align: center;
+  width: 58px;
+  color: var(--muted);
+}
+.usage-table td:nth-child(2) {
+  width: 38%;
+  max-width: 0;
+}
+.usage-table td:last-child {
+  padding-inline: 4px 10px;
+}
+.usage-table .usage-name {
+  display: flex;
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  gap: 9px;
+}
+.usage-name > span:last-child {
+  display: block;
+  min-width: 0;
+}
+.usage-name strong,
+.usage-table td small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.usage-name strong {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 550;
+}
+.usage-name:hover strong {
+  color: var(--blue);
+  text-decoration: underline;
+}
+.usage-table td small {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+  margin-top: 2px;
+}
+.usage-name .resource-icon {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 7px;
+}
+.usage-name .resource-icon svg {
+  width: 16px;
+  height: 16px;
+}
+.usage-number {
+  font-weight: 550;
+}
+.usage-unused .usage-number,
+.usage-last-cell {
+  color: var(--muted);
+}
+.usage-detail-source {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.usage-detail-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 13px;
+  gap: 12px;
+  background: var(--side);
+  border-radius: 8px;
+  margin: 0;
+}
+.usage-detail-summary dd {
+  font-size: 19px;
+}
+.usage-detail-summary > div:last-child dd {
+  font-size: 13px;
+  letter-spacing: 0;
+  font-weight: 500;
+  padding-top: 4px;
+}
+.usage-records {
+  min-width: 470px;
+}
+.usage-records td:nth-child(2) {
+  width: auto;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.usage-sr-only {
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (max-width: 1050px) {
+  .usage-filters .search {
+    max-width: none;
+  }
+  .usage-filters .repo-filter {
+    width: 160px;
+  }
+  .usage-metrics > div {
+    padding-inline: 12px;
+  }
+}
+@media (max-width: 650px) {
+  .usage-filters .segments {
+    width: 100%;
+  }
+  .usage-filters .segments button {
+    flex: 1;
+  }
+  .usage-filters .select,
+  .usage-filters .repo-filter {
+    flex: 1 1 145px;
+    max-width: none;
+  }
+  .usage-metrics {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 7px;
+  }
+  .usage-metrics > div {
+    padding: 9px 12px;
+  }
+  .usage-metrics dd {
+    font-size: 23px;
+  }
+}

@@ -29,16 +29,29 @@ function loadCatalog() {
         directory,
         'src/catalog.ts',
         'src/api.ts',
+        'src/usageStats.ts',
       ],
       { cwd: frontend, stdio: 'inherit' },
     )
-    return require(join(directory, 'catalog.js'))
+    return {
+      ...require(join(directory, 'catalog.js')),
+      ...require(join(directory, 'usageStats.js')),
+    }
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }
 }
 
-const { defaults, assignments, repoKey, upstreamOptions, results, toggleVisible } = loadCatalog()
+const {
+  defaults,
+  assignments,
+  repoKey,
+  upstreamOptions,
+  results,
+  toggleVisible,
+  usageSummary,
+  trendBuckets,
+} = loadCatalog()
 
 const antDesignRepo = { provider: 'github', repo: 'ant-design/antd-skill' }
 const textToCadRepo = { provider: 'github', repo: 'earthtojake/text-to-cad' }
@@ -220,4 +233,59 @@ test('select all and clear in a filtered repository preserve hidden selections',
   assert.deepEqual(toggleVisible(selected, visibleIds, false), new Set([textToCad[0].id]))
   assert.deepEqual(toggleVisible(previous, [], true), previous)
   assert.deepEqual(toggleVisible(previous, [], false), previous)
+})
+
+const usageFilters = {
+  period: '7',
+  tool: '',
+  target: '',
+  upstream: repoKey(antDesignRepo),
+  query: '',
+  showUnused: true,
+  sort: 'calls',
+}
+const today = new Date(2026, 0, 2, 0, 15)
+function usageDay(asset, date, tool, target_id, calls, reads) {
+  return { asset_id: asset.id, date, tool, target_id, calls, reads, last_used: date + 'T12:00:00Z' }
+}
+const daily = [
+  usageDay(antDesign[0], '2025-12-26', 'codex', 'global', 100, 0),
+  usageDay(antDesign[0], '2025-12-27', 'codex', 'global', 2, 1),
+  usageDay(antDesign[0], '2026-01-01', 'claude', 'global', 1, 0),
+  usageDay(antDesign[2], '2026-01-02', 'codex', 'stellar', 0, 6),
+  usageDay(textToCad[0], '2026-01-02', 'codex', 'watch', 9, 4),
+]
+
+test('usage range follows local calendar days and keeps same-name versions separate', () => {
+  const stats = usageSummary(assets, daily, usageFilters, today)
+  assert.equal(stats.days.length, 7)
+  assert.equal(stats.days[0], '2025-12-27')
+  assert.equal(stats.days.at(-1), '2026-01-02')
+  assert.deepEqual(stats.totals, { calls: 3, reads: 7 })
+  assert.equal(stats.ordered.length, 4)
+  assert.equal(stats.used, 2)
+  assert.deepEqual(
+    stats.ordered.slice(0, 2).map((entry) => entry.asset.id),
+    [antDesign[0].id, antDesign[2].id],
+  )
+  assert.equal(stats.ordered[0].rows.length, 2)
+  const chart = trendBuckets(stats.rows, stats.days)
+  assert.deepEqual(chart[1], { date: '2025-12-28', calls: 0, reads: 0 })
+  assert.deepEqual(chart.at(-1), { date: '2026-01-02', calls: 0, reads: 6 })
+})
+
+test('usage filters, ranking, unused entries and missing months agree', () => {
+  const select = (filters) => usageSummary(assets, daily, { ...usageFilters, ...filters }, today)
+  const stats = select({ period: '30', tool: 'codex', target: 'stellar', showUnused: false })
+  assert.equal(stats.days.length, 30)
+  assert.equal(stats.ordered.length, 1)
+  assert.deepEqual(stats.totals, { calls: 0, reads: 6 })
+  assert.equal(select({ sort: 'reads' }).ordered[0].asset.id, antDesign[2].id)
+  assert.equal(select({ query: 'stellar-ant-design' }).matching.length, 1)
+  assert.equal(select({ period: '' }).totals.calls, 103)
+  assert.deepEqual(trendBuckets([daily[0], { ...daily[3], date: '2026-02-01' }], []), [
+    { date: '2025-12', calls: 100, reads: 0 },
+    { date: '2026-01', calls: 0, reads: 0 },
+    { date: '2026-02', calls: 0, reads: 6 },
+  ])
 })
