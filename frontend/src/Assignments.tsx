@@ -57,9 +57,19 @@ import {
   type ResourceGroup,
 } from './catalog'
 import { UpstreamFilter } from './UpstreamFilter'
-import { ActiveToolStrip } from './ToolSelect'
+import {
+  FlatToolBar,
+  ProjectDirBar,
+  groupAssignedIds,
+  prioritizeDisplayTools,
+  projectDirectoryGroups,
+  projectDirGroups,
+  type ProjectDirectoryGroup,
+  type ProjectDirGroup,
+} from './ToolSelect'
 import {
   changedDraftTools,
+  compatibleForGroupTool,
   initialDraft,
   isAssetViaGroup,
   isGroupSubscribed,
@@ -67,9 +77,10 @@ import {
   sameDraft,
   toggleDraftAssets,
   toggleGroupSubscription,
+  updateAssignment,
   type AssignmentDraft,
 } from './assignmentModel'
-import { globalResourcePath } from './toolPaths'
+import { allToolPaths, globalResourcePath, sharedDirectory } from './toolPaths'
 import { storageGet, storageSet, useHub, usePersistedSet } from './state'
 import {
   Alert,
@@ -84,6 +95,8 @@ import {
   useTask,
 } from './ui'
 
+export { projectDirectoryGroups, projectDirGroups, groupAssignedIds, type ProjectDirectoryGroup }
+
 function saveDraft(project: Project, draft: AssignmentDraft) {
   const base = initialDraft(project)
   return hub('assign', {
@@ -93,6 +106,54 @@ function saveDraft(project: Project, draft: AssignmentDraft) {
     previous: normalizeAssignment(base.direct),
     previous_groups: normalizeAssignment(base.groups),
   })
+}
+
+function toggleDraftAssetsForTools(
+  draft: AssignmentDraft,
+  targetTools: readonly Tool[],
+  ids: string[],
+  selected: boolean,
+  assets: Asset[],
+  unsubscribeGroupKey?: string,
+): AssignmentDraft {
+  let working = draft
+  const assetMap = new Map(assets.map((a) => [a.id, a]))
+  for (const tool of targetTools) {
+    const compatibleIds = ids.filter((id) => {
+      if (id.startsWith('subagent/')) return tool === 'codex'
+      const asset = assetMap.get(id)
+      return asset ? compatibleForGroupTool(asset, tool) : true
+    })
+    if (compatibleIds.length > 0 || (!selected && unsubscribeGroupKey)) {
+      working = toggleDraftAssets(
+        working,
+        tool,
+        compatibleIds,
+        selected,
+        assets,
+        unsubscribeGroupKey,
+      )
+    }
+  }
+  return working
+}
+
+function toggleGroupSubscriptionForTools(
+  draft: AssignmentDraft,
+  targetTools: readonly Tool[],
+  groupKey: string,
+  assets: Asset[],
+): AssignmentDraft {
+  const currentlyOn = targetTools.some((t) => isGroupSubscribed(draft, t, groupKey))
+  let working = draft
+  for (const tool of targetTools) {
+    if (!currentlyOn) {
+      working = toggleGroupSubscription(working, tool, groupKey, true, assets)
+    } else if (isGroupSubscribed(working, tool, groupKey)) {
+      working = toggleGroupSubscription(working, tool, groupKey, false, assets, true)
+    }
+  }
+  return working
 }
 
 function Choice({
@@ -453,6 +514,26 @@ export function AssignPicker({
     [targets, draft, data.assets],
   )
 
+  const projectDirsMap = useMemo(() => allToolPaths(data.project_dirs), [data.project_dirs])
+  const sharedProjSiblings = useMemo(
+    () => sharedDirectory(projectDirsMap, activeTool, data.platform),
+    [projectDirsMap, activeTool, data.platform],
+  )
+  const activeProjectDir = (projectDirsMap[activeTool] ?? '').trim().replace(/[/\\]+$/, '')
+  const projectPeerTools = useMemo<Tool[]>(
+    () => (activeProjectDir ? [activeTool, ...sharedProjSiblings] : [activeTool]),
+    [activeProjectDir, activeTool, sharedProjSiblings],
+  )
+  const sharedDirHint = useMemo(() => {
+    if (!activeProjectDir || sharedProjSiblings.length === 0) return ''
+    const ordered = prioritizeDisplayTools(projectPeerTools)
+    const sample = ordered
+      .slice(0, 2)
+      .map((t) => toolNames[t])
+      .join('、')
+    return `项目内共用 ${activeProjectDir}（含 ${sample}${ordered.length > 2 ? ` 等 ${ordered.length} 款` : ''}）`
+  }, [activeProjectDir, sharedProjSiblings, projectPeerTools])
+
   const selectedAssets = data.assets.filter((a) => ids.includes(a.id))
   const assigned = assignments(selectedAssets, data.targets)
   const identity = (
@@ -491,9 +572,13 @@ export function AssignPicker({
   const names = new Set(compatibleAssets.map(installName))
   const severalVersions = names.size < compatibleAssets.length
   const others = data.assets.filter((a) => !ids.includes(a.id) && names.has(installName(a)))
-  const existing = targets.map((t) =>
-    others.filter((a) => assignedIds(resolvedByTarget[t.id], activeTool).includes(a.id)),
-  )
+  const existing = targets.map((t) => {
+    const targetAssigned =
+      t.id === 'global'
+        ? assignedIds(resolvedByTarget[t.id], activeTool)
+        : groupAssignedIds(resolvedByTarget[t.id], projectPeerTools)
+    return others.filter((a) => targetAssigned.includes(a.id))
+  })
   const changedToolsSet = useMemo(
     () => new Set(changed.flatMap((target) => changedDraftTools(target, draft[target.id]))),
     [changed, draft],
@@ -638,26 +723,30 @@ export function AssignPicker({
             </details>
           )}
           <div className="tool-switch">
-            <ActiveToolStrip
+            <FlatToolBar
               value={activeTool}
               change={setActiveTool}
               available={availableTools}
               disabled={busy}
               dirtyTools={changedToolsSet}
-              countOf={(tool) =>
-                targets.reduce(
-                  (sum, target) =>
-                    sum +
-                    compatible(tool).filter((id) =>
-                      assignedIds(resolvedByTarget[target.id], tool).includes(id),
-                    ).length,
-                  0,
-                )
-              }
+              ariaLabel="选择分配工具"
+              countOf={(tool) => {
+                const toolDir = (projectDirsMap[tool] ?? '').trim().replace(/[/\\]+$/, '')
+                const peers: Tool[] = toolDir
+                  ? [tool, ...sharedDirectory(projectDirsMap, tool, data.platform)]
+                  : [tool]
+                return targets.reduce((sum, target) => {
+                  const targetAssigned =
+                    target.id === 'global'
+                      ? assignedIds(resolvedByTarget[target.id], tool)
+                      : groupAssignedIds(resolvedByTarget[target.id], peers)
+                  return sum + compatible(tool).filter((id) => targetAssigned.includes(id)).length
+                }, 0)
+              }}
             />
             {changed.length > 0 && (
               <small role="status">
-                待保存 · {changed.length} 个作用域 / {changedToolsSet.size} 个工具
+                待保存 · {changed.length} 个作用域
               </small>
             )}
           </div>
@@ -675,12 +764,15 @@ export function AssignPicker({
               </span>
             </div>
             {targets.map((t, index) => {
-              const count = allowed.filter((id) =>
-                assignedIds(resolvedByTarget[t.id], activeTool).includes(id),
-              ).length
-              const subscribed = group ? isGroupSubscribed(draft[t.id], activeTool, group.key) : false
-              const originallySubscribed = group
-                ? isGroupSubscribed(initialDraft(t), activeTool, group.key)
+              const targetTools: readonly Tool[] =
+                t.id === 'global' ? [activeTool] : projectPeerTools
+              const effectiveAssigned =
+                t.id === 'global'
+                  ? assignedIds(resolvedByTarget[t.id], activeTool)
+                  : groupAssignedIds(resolvedByTarget[t.id], targetTools)
+              const count = allowed.filter((id) => effectiveAssigned.includes(id)).length
+              const subscribed = group
+                ? targetTools.some((tool) => isGroupSubscribed(draft[t.id], tool, group.key))
                 : false
               return (
                 <div className="assign-row" key={t.id}>
@@ -691,6 +783,9 @@ export function AssignPicker({
                       {t.id !== 'global' && !t.path && <small>待绑定</small>}
                       {!(t.id === 'global' ? data.homes[activeTool] : data.project_dirs?.[activeTool]) && (
                         <small>待配置工具路径</small>
+                      )}
+                      {t.id !== 'global' && sharedDirHint && allowed.some((id) => id.startsWith('skill/')) && (
+                        <small className="picker-shared-dir-note">{sharedDirHint}</small>
                       )}
                       {existing[index].length > 0 && (
                         <small className="assigned-version">
@@ -714,35 +809,12 @@ export function AssignPicker({
                         onClick={() =>
                           setDraft((previous) => ({
                             ...previous,
-                            [t.id]: subscribed
-                              ? originallySubscribed
-                                ? toggleGroupSubscription(
-                                    previous[t.id],
-                                    activeTool,
-                                    group.key,
-                                    false,
-                                    data.assets,
-                                    true,
-                                  )
-                                : {
-                                    direct: {
-                                      ...previous[t.id].direct,
-                                      [activeTool]: assignedIds(initialDraft(t).direct, activeTool),
-                                    },
-                                    groups: {
-                                      ...previous[t.id].groups,
-                                      [activeTool]: assignedIds(previous[t.id].groups, activeTool).filter(
-                                        (k) => k !== group.key,
-                                      ),
-                                    },
-                                  }
-                              : toggleGroupSubscription(
-                                  previous[t.id],
-                                  activeTool,
-                                  group.key,
-                                  true,
-                                  data.assets,
-                                ),
+                            [t.id]: toggleGroupSubscriptionForTools(
+                              previous[t.id],
+                              targetTools,
+                              group.key,
+                              data.assets,
+                            ),
                           }))
                         }
                       >
@@ -759,9 +831,9 @@ export function AssignPicker({
                       onChange={(v) =>
                         setDraft((previous) => ({
                           ...previous,
-                          [t.id]: toggleDraftAssets(
+                          [t.id]: toggleDraftAssetsForTools(
                             previous[t.id],
-                            activeTool,
+                            targetTools,
                             allowed,
                             v,
                             data.assets,
@@ -907,6 +979,10 @@ export function Projects() {
   }>({ open: false, scope: 'projects', title: '项目链接状态与同步' })
   const [projectQuery, setProjectQuery] = useState('')
 
+  const dirGroups = useMemo(
+    () => projectDirGroups(data.project_dirs, data.platform),
+    [data.project_dirs, data.platform],
+  )
   const projectPlanRows = useMemo(() => scopedPlanRows(data.plan, 'projects'), [data.plan])
   const pendingAll = useMemo(() => projectPlanRows.filter(actionable), [projectPlanRows])
   const conflictAll = useMemo(
@@ -933,15 +1009,15 @@ export function Projects() {
     return projects.filter((p) => {
       const ids = [...new Set(tools.flatMap((t) => assignedIds(p.assignments, t)))]
       const skillNames = ids.map((id) => assetById.get(id)?.name || id).join(' ')
-      const activeToolLabel = tools
-        .filter((t) => assignedIds(p.assignments, t).length > 0)
-        .map((t) => toolNames[t])
+      const activeGroupsSearch = dirGroups
+        .filter((g) => groupAssignedIds(p.assignments, g.tools).length > 0)
+        .map((g) => `${g.dir} ${g.fullToolsList} ${g.tools.join(' ')}`)
         .join(' ')
-      return `${p.name} ${p.id} ${p.path || ''} ${skillNames} ${activeToolLabel}`
+      return `${p.name} ${p.id} ${p.path || ''} ${skillNames} ${activeGroupsSearch}`
         .toLowerCase()
         .includes(q)
     })
-  }, [projects, projectQuery, assetById])
+  }, [projects, projectQuery, assetById, dirGroups])
 
   function quickSyncAllProjects() {
     if (!pendingAll.length) return
@@ -1009,7 +1085,7 @@ export function Projects() {
                 <SearchBox
                   value={projectQuery}
                   set={setProjectQuery}
-                  placeholder="搜索项目、路径或资源…"
+                  placeholder="搜索项目、目录、兼容工具或资源…"
                 />
               )}
               <button
@@ -1084,7 +1160,7 @@ export function Projects() {
                   <div className="wb-proj-head" role="row">
                     <span role="columnheader">项目名称</span>
                     <span role="columnheader">本机目录</span>
-                    <span role="columnheader">启用工具与自动纳入</span>
+                    <span role="columnheader">生效目录与兼容工具</span>
                     <span role="columnheader" className="num">
                       已分配
                     </span>
@@ -1103,12 +1179,18 @@ export function Projects() {
                     const pKeep = pRows.filter(
                       (r) => r.action === 'keep' || r.action === 'inherited',
                     ).length
-                    const activeToolEntries = tools
-                      .map((key) => ({
-                        tool: key,
-                        name: toolNames[key],
-                        count: assignedIds(t.assignments, key).length,
-                      }))
+                    const activeDirEntries = dirGroups
+                      .map((group) => {
+                        const idsInGroup = groupAssignedIds(t.assignments, group.tools)
+                        const skillCount = idsInGroup.filter((id) => !id.startsWith('subagent/')).length
+                        const subagentCount = idsInGroup.length - skillCount
+                        return {
+                          group,
+                          count: idsInGroup.length,
+                          skillCount,
+                          subagentCount,
+                        }
+                      })
                       .filter((item) => item.count > 0)
                     const subGroupCount = new Set(
                       tools.flatMap((key) => assignedIds(t.group_assignments || {}, key)),
@@ -1156,22 +1238,42 @@ export function Projects() {
                         </div>
 
                         <div className="wb-proj-cell-tools" role="cell">
-                          {activeToolEntries.length > 0 ? (
-                            <div className="wb-proj-tool-tags">
-                              <span className="wb-proj-tool-summary">
-                                {activeToolEntries
-                                  .slice(0, 4)
-                                  .map((item) => `${item.name} ${item.count}`)
-                                  .join(' · ')}
-                                {activeToolEntries.length > 4 &&
-                                  ` +${activeToolEntries.length - 4}`}
-                              </span>
+                          {activeDirEntries.length > 0 ? (
+                            <div className="wb-proj-dir-list">
+                              {activeDirEntries.map(({ group, count, skillCount, subagentCount }) => {
+                                const onlySubagents = skillCount === 0 && subagentCount > 0
+                                const dirText = onlySubagents
+                                  ? '.codex/agents'
+                                  : group.dir || '待配置目录'
+                                const compatText = onlySubagents
+                                  ? `Codex Subagent · ${subagentCount} 项`
+                                  : group.isShared
+                                    ? `通用（${group.shortToolsHint}）· ${count} 项`
+                                    : `${toolNames[group.primaryTool]} · ${count} 项`
+                                const hoverTitle = onlySubagents
+                                  ? `.codex/agents：Codex Subagent · ${subagentCount} 项`
+                                  : group.isShared
+                                    ? `${dirText} 通用目录：同时兼容 ${group.fullToolsList} · 共 ${count} 项`
+                                    : `${dirText}：${group.fullToolsList} · ${count} 项`
+                                return (
+                                  <span
+                                    key={group.key}
+                                    className="wb-proj-dir-item"
+                                    title={hoverTitle}
+                                  >
+                                    <code className="wb-proj-dir-code">{dirText}</code>
+                                    <span className="wb-proj-dir-meta">{compatText}</span>
+                                  </span>
+                                )
+                              })}
                               {subGroupCount > 0 && (
-                                <span className="wb-subtle-tag">自动纳入 {subGroupCount} 组</span>
+                                <span className="wb-subtle-tag is-auto">
+                                  +{subGroupCount} 组自动纳入
+                                </span>
                               )}
                             </div>
                           ) : subGroupCount > 0 ? (
-                            <span className="wb-subtle-tag">自动纳入 {subGroupCount} 组</span>
+                            <span className="wb-subtle-tag is-auto">自动纳入 {subGroupCount} 组</span>
                           ) : (
                             <span className="wb-faint-dash">未分配</span>
                           )}
@@ -1268,7 +1370,7 @@ export function Projects() {
                 <Empty
                   icon={<Folder />}
                   title="没有匹配的项目"
-                  description="换个项目名称、目录路径或已用资源关键词试试。"
+                  description="换个项目名称、目录路径、兼容工具（如 agy / Codex）或已用资源关键词试试。"
                 >
                   <button type="button" onClick={() => setProjectQuery('')}>
                     清除搜索
@@ -1279,7 +1381,7 @@ export function Projects() {
               <Empty
                 icon={<FolderPlus />}
                 title="还没有项目"
-                description="新建项目以独立管理该项目各 AI 工具启用的 Skill 与软链接。"
+                description="新建项目以按生效目录（如通用的 .agents/skills 或独立的 .claude/skills）管理项目级 Skill 与软链接。"
               >
                 <button
                   type="button"
@@ -1366,19 +1468,79 @@ export function Assignments({
     setTempCollapsed(new Set())
   }, [search])
 
+  const dirGroups = useMemo(
+    () => projectDirGroups(data.project_dirs, data.platform),
+    [data.project_dirs, data.platform],
+  )
+  const currentDirGroup = useMemo<ProjectDirGroup>(
+    () => dirGroups.find((g) => g.tools.includes(activeTool)) ?? dirGroups[0],
+    [dirGroups, activeTool],
+  )
+  const scopeTools = useMemo<readonly Tool[]>(
+    () => (global ? [activeTool] : currentDirGroup.tools),
+    [global, activeTool, currentDirGroup],
+  )
+  const supportsSubagentInScope = useMemo(
+    () => scopeTools.includes('codex'),
+    [scopeTools],
+  )
+  const contextLabel = global ? toolNames[activeTool] : currentDirGroup.shortLabel
+
   const baseDraft = useMemo(() => initialDraft(project), [project])
   const baseValue = useMemo(() => resolveDraft(baseDraft, data.assets), [baseDraft, data.assets])
   const draft = pending?.draft || baseDraft
   const value = useMemo(() => resolveDraft(draft, data.assets), [draft, data.assets])
-  const activeIds = assignedIds(value, activeTool)
-  const baseActiveIds = assignedIds(baseValue, activeTool)
-  const subscribedGroupKeys = assignedIds(draft.groups, activeTool)
-  const directory = global ? data.homes[activeTool] : data.project_dirs?.[activeTool]
+
+  const activeIds = useMemo(
+    () => (global ? assignedIds(value, activeTool) : groupAssignedIds(value, scopeTools)),
+    [global, value, activeTool, scopeTools],
+  )
+  const baseActiveIds = useMemo(
+    () => (global ? assignedIds(baseValue, activeTool) : groupAssignedIds(baseValue, scopeTools)),
+    [global, baseValue, activeTool, scopeTools],
+  )
+  const subscribedGroupKeys = useMemo(
+    () =>
+      global
+        ? assignedIds(draft.groups, activeTool)
+        : [...new Set(scopeTools.flatMap((t) => assignedIds(draft.groups, t)))],
+    [global, draft.groups, activeTool, scopeTools],
+  )
+
+  const directory = global ? data.homes[activeTool] : currentDirGroup.dir
   const resolvedToolDir = directory
     ? global
       ? globalResourcePath(directory, 'skill', data.platform)
       : directory
     : ''
+  const resolvedSubagentGlobalDir =
+    global && activeTool === 'codex' && directory
+      ? globalResourcePath(directory, 'subagent', data.platform)
+      : ''
+
+  const resolvedProjectFullDir = useMemo(() => {
+    if (global || !currentDirGroup.dir) return ''
+    const sep = data.platform === 'Windows' ? '\\' : '/'
+    const rel =
+      data.platform === 'Windows'
+        ? currentDirGroup.dir.replace(/\//g, '\\')
+        : currentDirGroup.dir
+    const rootPrefix = project.path ? project.path.replace(/[/\\]+$/, '') : '<项目目录>'
+    return rootPrefix + sep + rel
+  }, [global, currentDirGroup.dir, data.platform, project.path])
+
+  // Check if a legacy project TOML only listed skills under some tools (e.g. codex) in a shared directory
+  const hasUnsyncedPeersInDir = useMemo(() => {
+    if (global || !currentDirGroup.isShared) return false
+    const unionSkillIds = activeIds.filter((id) => !id.startsWith('subagent/'))
+    if (!unionSkillIds.length && !subscribedGroupKeys.length) return false
+    return currentDirGroup.tools.some((t) => {
+      const toolSkills = assignedIds(value, t).filter((id) => !id.startsWith('subagent/'))
+      if (toolSkills.length !== unionSkillIds.length) return true
+      const toolGroups = assignedIds(draft.groups, t)
+      return toolGroups.length !== subscribedGroupKeys.length
+    })
+  }, [global, currentDirGroup, activeIds, subscribedGroupKeys, value, draft.groups])
 
   const assigned = useMemo(() => assignments(data.assets, data.targets), [data.assets, data.targets])
   const draftScopes = useMemo(
@@ -1398,10 +1560,13 @@ export function Assignments({
   const rowByAsset = useMemo(() => {
     const map = new Map<string, LinkRow>()
     for (const row of scopeRows) {
-      if (linkTools(row).includes(activeTool)) map.set(row.asset_id, row)
+      const rowTools = linkTools(row)
+      if (rowTools.some((t) => scopeTools.includes(t))) {
+        map.set(row.asset_id, row)
+      }
     }
     return map
-  }, [scopeRows, activeTool])
+  }, [scopeRows, scopeTools])
 
   const changedToolsList = useMemo(
     () => (pending ? changedDraftTools(pending.original, draft) : []),
@@ -1412,6 +1577,10 @@ export function Assignments({
   const usedToolCount = useMemo(
     () => tools.filter((tool) => assignedIds(value, tool).length > 0).length,
     [value],
+  )
+  const usedDirGroupCount = useMemo(
+    () => dirGroups.filter((g) => groupAssignedIds(value, g.tools).length > 0).length,
+    [dirGroups, value],
   )
   const totalUniqueInProject = useMemo(
     () => new Set(tools.flatMap((tool) => assignedIds(value, tool))).size,
@@ -1425,15 +1594,19 @@ export function Assignments({
         .filter((id) => !data.assets.some((a) => a.id === id)),
     ),
   ]
-  const forTool = (tool: Tool, mode: string) =>
-    data.assets.filter(
-      (a) => supportsKind(tool, a.kind) && ((mode !== 'subagent' && mode !== 'skill') || a.kind === mode),
+  const forScopeTools = (targetTools: readonly Tool[], mode: string) => {
+    const allowsSubagent = targetTools.some((t) => supportsKind(t, 'subagent'))
+    return data.assets.filter(
+      (a) =>
+        (a.kind === 'skill' || allowsSubagent) &&
+        ((mode !== 'subagent' && mode !== 'skill') || a.kind === mode),
     )
-  const allCompatible = forTool(activeTool, '')
+  }
+  const allCompatible = forScopeTools(scopeTools, '')
   const assignedCompatibleCount = allCompatible.filter((a) => activeIds.includes(a.id)).length
   const unassignedCompatibleCount = allCompatible.length - assignedCompatibleCount
 
-  const candidates = forTool(activeTool, kindFilter)
+  const candidates = forScopeTools(scopeTools, kindFilter)
   const repos = upstreamOptions(candidates)
   const visible = candidates.filter((a) => {
     if (area && (a.category || '未分类') !== area) return false
@@ -1492,44 +1665,60 @@ export function Assignments({
   }
 
   const select = (ids: string[], checked: boolean, unsubscribeGroupKey?: string) => {
-    applyDraft(toggleDraftAssets(draft, activeTool, ids, checked, data.assets, unsubscribeGroupKey))
+    applyDraft(
+      toggleDraftAssetsForTools(draft, scopeTools, ids, checked, data.assets, unsubscribeGroupKey),
+    )
   }
 
   function toggleAutoInclude(groupKey: string) {
-    const origin = pending?.original || project
-    const originDraft = initialDraft(origin)
-    const currentlyOn = isGroupSubscribed(draft, activeTool, groupKey)
-    const originallyOn = isGroupSubscribed(originDraft, activeTool, groupKey)
-    if (!currentlyOn) {
-      applyDraft(toggleGroupSubscription(draft, activeTool, groupKey, true, data.assets))
-    } else if (originallyOn) {
-      applyDraft(toggleGroupSubscription(draft, activeTool, groupKey, false, data.assets, true))
-    } else {
-      applyDraft({
-        direct: {
-          ...draft.direct,
-          [activeTool]: assignedIds(originDraft.direct, activeTool),
-        },
-        groups: {
-          ...draft.groups,
-          [activeTool]: assignedIds(draft.groups, activeTool).filter((k) => k !== groupKey),
-        },
-      })
+    applyDraft(
+      toggleGroupSubscriptionForTools(draft, scopeTools, groupKey, data.assets),
+    )
+  }
+
+  function alignSharedDirPeers() {
+    if (global || !currentDirGroup.isShared) return
+    const unionDirectSkills = [
+      ...new Set(
+        currentDirGroup.tools.flatMap((t) =>
+          assignedIds(draft.direct, t).filter((id) => !id.startsWith('subagent/')),
+        ),
+      ),
+    ]
+    let next = draft
+    for (const gKey of subscribedGroupKeys) {
+      for (const t of currentDirGroup.tools) {
+        if (!isGroupSubscribed(next, t, gKey)) {
+          next = toggleGroupSubscription(next, t, gKey, true, data.assets)
+        }
+      }
     }
+    let nextDirect = next.direct
+    for (const t of currentDirGroup.tools) {
+      nextDirect = updateAssignment(nextDirect, t, unionDirectSkills, true)
+    }
+    applyDraft({ ...next, direct: nextDirect })
   }
 
   const activeVisible = visible.filter((asset) => activeIds.includes(asset.id)).length
   const pendingToolCount = changedToolsList.length
+  const pendingDirCount = useMemo(
+    () => dirGroups.filter((g) => g.tools.some((t) => changedToolsSet.has(t))).length,
+    [dirGroups, changedToolsSet],
+  )
 
   function changeFilter(tool: Tool, nextKind: '' | 'skill' | 'subagent') {
-    const validKind = tool !== 'codex' && nextKind === 'subagent' ? '' : nextKind
-    const available = forTool(tool, validKind)
+    const nextGroup = global ? undefined : dirGroups.find((g) => g.tools.includes(tool))
+    const nextScopeTools: readonly Tool[] = nextGroup ? nextGroup.tools : [tool]
+    const allowsSubagent = nextScopeTools.includes('codex')
+    const validKind = !allowsSubagent && nextKind === 'subagent' ? '' : nextKind
+    const available = forScopeTools(nextScopeTools, validKind)
     if (upstream && !available.some((a) => matchesUpstream(a, upstream))) setUpstream('')
     if (area && !available.some((a) => (a.category || '未分类') === area)) setArea('')
     setActiveTool(tool)
     setKindFilter(validKind)
-    // When switching to an unused tool in project detail, reveal all resources so user can assign right away
-    if (!global && viewMode === 'active' && assignedIds(value, tool).length === 0) {
+    // When switching to an unused directory/tool in project detail, reveal all resources so user can assign right away
+    if (!global && viewMode === 'active' && groupAssignedIds(value, nextScopeTools).length === 0) {
       setViewMode('all')
     }
   }
@@ -1620,17 +1809,24 @@ export function Assignments({
     const checked = activeIds.includes(asset.id)
     const wasChecked = baseActiveIds.includes(asset.id)
     const linkRow = !pending ? rowByAsset.get(asset.id) : undefined
-    const viaGroup = isAssetViaGroup(draft, activeTool, asset)
-    const otherToolsInProject = !global
-      ? tools
-          .filter((t) => t !== activeTool && assignedIds(value, t).includes(asset.id))
-          .map((t) => toolNames[t])
+    const viaGroup = scopeTools.some((t) => isAssetViaGroup(draft, t, asset))
+    const otherDirsInProject = !global
+      ? dirGroups
+          .filter(
+            (g) =>
+              g.key !== currentDirGroup.key &&
+              groupAssignedIds(value, g.tools).includes(asset.id),
+          )
+          .map((g) => g.dir || toolNames[g.primaryTool])
       : []
+    const enabledInGlobal = !global
+      ? scopeTools.some((t) => assignedIds(data.targets[0].assignments, t).includes(asset.id))
+      : false
     const scopeSummary = global
       ? scopeDetails(asset, draftScopes.get(asset.id) || []).join('、')
-      : otherToolsInProject.length > 0
-        ? `本项目亦用于 ${otherToolsInProject.join('、')}`
-        : assignedIds(data.targets[0].assignments, activeTool).includes(asset.id)
+      : otherDirsInProject.length > 0
+        ? `本项目亦启用 ${otherDirsInProject.join('、')}`
+        : enabledInGlobal
           ? '全局已启用'
           : ''
 
@@ -1644,7 +1840,7 @@ export function Assignments({
           <label className="wb-resource-choice">
             <input
               type="checkbox"
-              aria-label={toolNames[activeTool] + ' · 分配 ' + asset.name + ' · ' + asset.id}
+              aria-label={contextLabel + ' · 分配 ' + asset.name + ' · ' + asset.id}
               checked={checked}
               disabled={busy}
               onChange={(event) => select([asset.id], event.target.checked)}
@@ -1735,7 +1931,13 @@ export function Assignments({
           <h1>{global ? '全局分配' : project.name}</h1>
           <span className="wb-topbar-stat">
             共启用 {totalUniqueInProject} 项资源
-            {usedToolCount > 0 ? ` · ${usedToolCount} 个工具` : ''}
+            {global
+              ? usedToolCount > 0
+                ? ` · ${usedToolCount} 个工具`
+                : ''
+              : usedDirGroupCount > 0
+                ? ` · ${usedDirGroupCount} 个生效目录`
+                : ''}
           </span>
           {!global && (
             <>
@@ -1821,7 +2023,11 @@ export function Assignments({
 
           {pending && (
             <div className="wb-draft-controls" role="status">
-              <span className="wb-dirty-summary">{pendingToolCount} 个工具待保存</span>
+              <span className="wb-dirty-summary">
+                {global
+                  ? `${pendingToolCount} 个工具待保存`
+                  : `${pendingDirCount} 个生效目录待保存`}
+              </span>
               <button
                 type="button"
                 className="compact"
@@ -1844,61 +2050,132 @@ export function Assignments({
         </div>
       </header>
 
-      {/* Row 2: Active Tool Switcher Strip */}
+      {/* Row 2: Flat Tool Bar (Global) OR Shared Project Directory Tabs (Project) */}
       <div className="wb-tool-strip">
-        <div className="wb-tool-strip-left">
-          <span className="wb-strip-label">{global ? '工具' : '启用工具'}</span>
-          <ActiveToolStrip
-            value={activeTool}
-            change={changeTool}
-            disabled={busy}
-            dirtyTools={changedToolsSet}
-            countOf={(tool) => assignedIds(value, tool).length}
-            selectLabel="分配工具"
-          />
-        </div>
-        <div className="wb-tool-strip-right">
-          {subscribedGroupKeys.length > 0 && (
-            <div className="wb-subscribed-inline" role="status">
-              <span className="wb-subscribed-title">
-                <Sparkles />
-                自动纳入 {subscribedGroupKeys.length} 组
-              </span>
-              {subscribedGroupKeys.map((gKey) => {
-                const info = describeGroupKey(gKey, data.assets)
-                return (
-                  <button
-                    key={gKey}
-                    type="button"
-                    className="wb-subscribed-chip"
-                    disabled={busy}
-                    title={`点击关闭「${info.title}」的自动纳入分组（新增成员自动同步）`}
-                    onClick={() => toggleAutoInclude(gKey)}
-                  >
-                    <span>{info.title}</span>
-                    <X />
-                  </button>
-                )
-              })}
+        <div className="wb-tool-strip-main">
+          <div className="wb-tool-strip-left">
+            <span className="wb-strip-label">{global ? '工具' : '生效目录'}</span>
+            {global ? (
+              <FlatToolBar
+                value={activeTool}
+                change={changeTool}
+                disabled={busy}
+                dirtyTools={changedToolsSet}
+                countOf={(tool) => assignedIds(value, tool).length}
+                ariaLabel="全局分配工具"
+              />
+            ) : (
+              <ProjectDirBar
+                groups={dirGroups}
+                activeKey={currentDirGroup.key}
+                change={(g) => changeTool(g.primaryTool)}
+                disabled={busy}
+                countOf={(g) => groupAssignedIds(value, g.tools).length}
+                isDirtyGroup={(g) => g.tools.some((t) => changedToolsSet.has(t))}
+              />
+            )}
+          </div>
+
+          {(global || subscribedGroupKeys.length > 0) && (
+            <div className="wb-tool-strip-right">
+              {subscribedGroupKeys.length > 0 && (
+                <div className="wb-subscribed-inline" role="status">
+                  <span className="wb-subscribed-title">
+                    <Sparkles />
+                    自动纳入 {subscribedGroupKeys.length} 组
+                  </span>
+                  {subscribedGroupKeys.map((gKey) => {
+                    const info = describeGroupKey(gKey, data.assets)
+                    return (
+                      <button
+                        key={gKey}
+                        type="button"
+                        className="wb-subscribed-chip"
+                        disabled={busy}
+                        title={`点击关闭「${info.title}」的自动纳入分组（新增成员自动同步）`}
+                        onClick={() => toggleAutoInclude(gKey)}
+                      >
+                        <span>{info.title}</span>
+                        <X />
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+              {global && (
+                <div className="wb-tool-target-dir">
+                  {resolvedToolDir ? (
+                    <code
+                      title={
+                        resolvedSubagentGlobalDir
+                          ? `Skill: ${resolvedToolDir} · Subagent: ${resolvedSubagentGlobalDir}`
+                          : resolvedToolDir
+                      }
+                      dir="ltr"
+                    >
+                      {resolvedToolDir}
+                      {resolvedSubagentGlobalDir ? ' · agents' : ''}
+                    </code>
+                  ) : (
+                    <button
+                      type="button"
+                      className="link"
+                      disabled={busy}
+                      onClick={() => go('settings')}
+                    >
+                      待配置 {toolNames[activeTool]} 路径
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
-          <div className="wb-tool-target-dir">
-            {resolvedToolDir ? (
-              <code title={resolvedToolDir} dir="ltr">
-                {resolvedToolDir}
-              </code>
+        </div>
+
+        {!global && (
+          <div className="wb-dir-compat-bar">
+            {currentDirGroup.dir ? (
+              <span
+                className="wb-dir-compat-text"
+                title={`目标路径：${resolvedProjectFullDir} · 兼容工具：${currentDirGroup.fullToolsList}`}
+              >
+                <span>软连接写入</span>
+                <code dir="ltr">{currentDirGroup.dir}</code>
+                <span>
+                  {currentDirGroup.isShared
+                    ? `— 对 ${currentDirGroup.compatSummary}同时生效` +
+                      (currentDirGroup.tools.includes('codex')
+                        ? '（Codex Subagent → .codex/agents）'
+                        : '')
+                    : `— 对 ${toolNames[currentDirGroup.primary]} 独立生效`}
+                </span>
+              </span>
             ) : (
+              <span className="wb-dir-compat-text">
+                <span>尚未配置 {toolNames[currentDirGroup.primary]} 的项目相对目录</span>
+                <button
+                  type="button"
+                  className="link"
+                  disabled={busy}
+                  onClick={() => go('settings')}
+                >
+                  前往本机设置
+                </button>
+              </span>
+            )}
+            {hasUnsyncedPeersInDir && (
               <button
                 type="button"
-                className="link"
+                className="link wb-align-peers-btn"
                 disabled={busy}
-                onClick={() => go('settings')}
+                title={`将当前目录下的 Skill 清单同步写入全部 ${currentDirGroup.tools.length} 款同目录工具配置，方便在资源库按任一工具（如 agy）筛选`}
+                onClick={alignSharedDirPeers}
               >
-                待配置 {toolNames[activeTool]} 路径
+                同步清单至全部 {currentDirGroup.tools.length} 款同目录工具
               </button>
             )}
           </div>
-        </div>
+        )}
       </div>
 
       {/* Inline error / missing asset warnings (only when non-empty) */}
@@ -1981,7 +2258,7 @@ export function Assignments({
                 </option>
               ))}
             </Select>
-            {activeTool === 'codex' && (
+            {supportsSubagentInScope && (
               <Select
                 value={kindFilter}
                 onChange={(v) => changeFilter(activeTool, v as '' | 'skill' | 'subagent')}
@@ -2065,13 +2342,13 @@ export function Assignments({
           <div
             className="wb-resource-table"
             role="table"
-            aria-label={toolNames[activeTool] + ' · 资源分配'}
+            aria-label={contextLabel + ' · 资源分配'}
           >
             <div className={'wb-list-head' + (isFlat ? ' is-sticky' : '')} role="row">
               <div className="wb-list-head-left" role="columnheader">
                 <Choice
                   label="全选当前结果"
-                  accessibleLabel={toolNames[activeTool] + ' · 全选当前结果'}
+                  accessibleLabel={contextLabel + ' · 全选当前结果'}
                   checked={activeVisible > 0 && activeVisible === visible.length}
                   partial={activeVisible > 0 && activeVisible < visible.length}
                   disabled={!visible.length || busy}
@@ -2090,7 +2367,7 @@ export function Assignments({
                 <span>
                   {!isFlat && grouped.length > 0
                     ? `${grouped.length} 个分组 · 展开 ${grouped.filter((g) => !collapsed.has(g.key)).length}`
-                    : `${toolNames[activeTool]} 分配与链接状态`}
+                    : `${contextLabel} 分配与链接状态`}
                 </span>
               </div>
             </div>
@@ -2100,7 +2377,7 @@ export function Assignments({
                 <div role="cell">
                   {viewMode === 'active' && assignedCompatibleCount === 0 ? (
                     <div className="wb-empty-state-inline">
-                      <p>{toolNames[activeTool]} 当前尚未启用任何资源。</p>
+                      <p>{contextLabel} 当前尚未启用任何资源。</p>
                       <button type="button" onClick={() => setViewMode('all')}>
                         浏览全部 {allCompatible.length} 项资源并勾选分配
                       </button>
@@ -2126,7 +2403,9 @@ export function Assignments({
                 const ids = group.assets.map((asset) => asset.id)
                 const count = ids.filter((id) => activeIds.includes(id)).length
                 const closed = collapsed.has(group.key)
-                const subscribed = isGroupSubscribed(draft, activeTool, group.key)
+                const subscribed = scopeTools.some((t) =>
+                  isGroupSubscribed(draft, t, group.key),
+                )
                 const name = resourceGroupLabel(group)
                 const groupId = 'assignment-group-' + encodeURIComponent(group.key)
                 return (
@@ -2157,7 +2436,7 @@ export function Assignments({
                         </button>
                         <Choice
                           accessibleLabel={
-                            toolNames[activeTool] +
+                            contextLabel +
                             ' · 选择分组 ' +
                             name +
                             (filtered ? '（当前筛选）' : '')

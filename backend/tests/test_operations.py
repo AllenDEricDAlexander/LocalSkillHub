@@ -357,3 +357,175 @@ def test_group_subscription_auto_includes_future_assets(workspace):
     assert call("project_remove", {"key": "autoproj"}) == {"removed": "autoproj"}
 
 
+def test_tag_crud_and_empty_tag_persistence(workspace):
+    root, call = workspace
+    assert info(call)["tags"] == []
+    assert not (root / "library/tags.toml").exists()
+
+    call("asset_save", {**SKILL, "slug": "s1", "tags": ["前端", "React"]})
+    call(
+        "asset_save",
+        {
+            "kind": "skill",
+            "slug": "s2",
+            "tags": ["后端"],
+            "content": "---\nname: s2\ndescription: S2\n---\n# S2\n",
+        },
+    )
+    call("asset_save", {**AGENT, "slug": "a1", "tags": ["React", "审查"]})
+    assert info(call)["tags"] == ["React", "前端", "后端", "审查"]
+
+    # Validation errors on invalid tag names or unknown assets
+    for bad in ("", "   ", "bad\ntag", "bad\x00tag", "x" * 65):
+        with pytest.raises(ValueError, match="标签名称"):
+            call("tag_create", {"name": bad})
+    with pytest.raises(ValueError, match="未知资源"):
+        call("tag_create", {"name": "新标签", "asset_ids": ["skill/missing"]})
+
+    # Create an empty tag (persisted in library/tags.toml without confusing inventory)
+    empty_res = call("tag_create", {"name": "  待整理  "})
+    assert empty_res == {
+        "name": "待整理",
+        "updated": 0,
+        "tags": ["React", "前端", "后端", "审查", "待整理"],
+    }
+    assert tomllib.loads((root / "library/tags.toml").read_text(encoding="utf-8")) == {
+        "tags": ["待整理"]
+    }
+    ws = info(call)
+    assert ws["issues"] == []
+    assert ws["tags"] == ["React", "前端", "后端", "审查", "待整理"]
+
+    # Idempotent tag_create + attaching to assets
+    attach_res = call("tag_create", {"name": "待整理", "asset_ids": ["skill/s1", "skill/s2"]})
+    assert attach_res["name"] == "待整理"
+    assert attach_res["updated"] == 2
+    assert call("tag_create", {"name": "待整理", "asset_ids": ["skill/s1"]})["updated"] == 0
+
+    # Rename empty/defined tag and merge into an existing tag while preserving order & deduplicating
+    call("tag_create", {"name": "归档"})
+    assert call("tag_rename", {"old_name": "归档", "new_name": "精选"}) == {
+        "name": "精选",
+        "updated": 0,
+        "tags": ["React", "前端", "后端", "审查", "待整理", "精选"],
+    }
+    # Merge "React" into "待整理": s1 had ["前端", "React", "待整理"] -> ["前端", "待整理"]; a1 had ["React", "审查"] -> ["待整理", "审查"]
+    merge_res = call("tag_rename", {"old_name": "React", "new_name": "待整理"})
+    assert merge_res["name"] == "待整理"
+    assert merge_res["updated"] == 2
+    assert "React" not in merge_res["tags"]
+    assets_by_id = {a["id"]: a for a in info(call)["assets"]}
+    assert assets_by_id["skill/s1"]["tags"] == ["前端", "待整理"]
+    assert assets_by_id["subagent/a1"]["tags"] == ["待整理", "审查"]
+
+    # tag_set_assets sets exact membership and keeps tag in tags.toml even when emptied
+    set_res = call("tag_set_assets", {"name": "核心", "asset_ids": ["skill/s2", "subagent/a1"]})
+    assert set_res["name"] == "核心"
+    assert set_res["updated"] == 2
+    assert "核心" in set_res["tags"]
+    clear_res = call("tag_set_assets", {"name": "核心", "asset_ids": []})
+    assert clear_res["updated"] == 2
+    assert "核心" in clear_res["tags"]
+    assert all("核心" not in a["tags"] for a in info(call)["assets"])
+
+    # tag_delete removes from both library/tags.toml and every asset meta.toml
+    del_res = call("tag_delete", {"name": "待整理"})
+    assert del_res == {
+        "deleted": "待整理",
+        "updated": 3,
+        "tags": ["前端", "后端", "审查", "核心", "精选"],
+    }
+    assert "待整理" not in tomllib.loads((root / "library/tags.toml").read_text(encoding="utf-8"))["tags"]
+    assert all("待整理" not in a["tags"] for a in info(call)["assets"])
+
+    # Verify library/tags.toml is recognized as a managed library file by git_status & git_publish
+    import subprocess
+
+    remote_repo = root.parent / "remote.git"
+    subprocess.run(["git", "init", "--bare", "-b", "main", str(remote_repo)], check=True)
+    subprocess.run(["git", "init", "-b", "main"], cwd=root, check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=root, check=True)
+    subprocess.run(["git", "config", "user.name", "Tester"], cwd=root, check=True)
+    subprocess.run(["git", "remote", "add", "origin", str(remote_repo)], cwd=root, check=True)
+    (root / ".gitignore").write_text(".local/\n", encoding="utf-8")
+    subprocess.run(["git", "add", ".gitignore", "targets"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=root, check=True)
+    subprocess.run(["git", "push", "-u", "origin", "main"], cwd=root, check=True)
+    status = call("git_status", {})
+    assert any(c["path"] == "library/tags.toml" for c in status["changes"])
+    assert status["other_changes"] == 0 and status["can_push"]
+    published = call("git_publish", {"message": "chore: sync tags"})
+    assert published["changes"] == [] and published["ahead"] == 0
+
+
+def test_history_diagnostic_source_before_source_and_backup_path(workspace):
+    root, call = workspace
+    check_links(root)
+    repo = root.parent / "diag-proj"
+    repo.mkdir()
+    call("project_create", {"id": "diag", "name": "Diag", "path": str(repo)})
+    saved = call("asset_save", SKILL)
+    expected_source = str((root / saved["source"]).resolve())
+
+    # Pre-populate identical directory at destination to trigger 'adopt' with persistent backup_path
+    dest = repo / ".claude/skills/demo"
+    dest.mkdir(parents=True)
+    (dest / "SKILL.md").write_text(SKILL["content"], encoding="utf-8")
+
+    assign(call, "diag", [], ["skill/demo"])
+    state = info(call)
+    assert state["plan"][0]["action"] == "adopt"
+    assert execute(call, state)["applied"] == 1
+
+    adopt_event = call("history", {"page": 1, "page_size": 10})["items"][0]
+    assert adopt_event["action"] == "adopt"
+    assert adopt_event["source"] == expected_source
+    assert adopt_event["before_source"] == ""
+    assert adopt_event["backup_path"] != "" and Path(adopt_event["backup_path"]).exists()
+
+    # Simulate a source path move (e.g. upstream relocation) to trigger 'relink' and populate before_source
+    old_payload = root / saved["source"]
+    relocated = root / "library/github/acme/repo/default/demo"
+    relocated.parent.mkdir(parents=True)
+    old_payload.rename(relocated)
+    meta_path = root / "library/skill/demo/meta.toml"
+    meta_data = tomllib.loads(meta_path.read_text(encoding="utf-8"))
+    meta_data["upstream"] = {
+        "provider": "github",
+        "repo": "acme/repo",
+        "channel": "default",
+        "path": "demo",
+        "revision": "",
+        "ref": "",
+        "digest": "",
+        "modified": False,
+    }
+    import tomli_w
+
+    meta_path.write_bytes(tomli_w.dumps(meta_data).encode("utf-8"))
+
+    relink_state = info(call)
+    assert relink_state["plan"][0]["action"] == "relink"
+    assert call(
+        "apply",
+        {"revision": relink_state["revision"], "keys": [relink_state["plan"][0]["key"]]},
+    )["applied"] == 1
+
+    events = call("history", {})
+    relink_event = events[0]
+    assert relink_event["action"] == "relink"
+    assert relink_event["source"] == str(relocated.resolve())
+    assert relink_event["before_source"] == expected_source
+    assert relink_event["backup_path"] == ""
+
+    # Unassign & remove still populates source from before_record with empty before_source
+    assign(call, "diag", [], [])
+    assert execute(call, info(call))["applied"] == 1
+    remove_event = call("history", {})[0]
+    assert remove_event["action"] == "remove"
+    assert remove_event["source"] == str(relocated.resolve())
+    assert remove_event["before_source"] == ""
+    assert remove_event["backup_path"] == ""
+
+
+

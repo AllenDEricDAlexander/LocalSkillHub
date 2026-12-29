@@ -146,11 +146,24 @@ export function scopeDetails(asset: Asset, refs: Project[]) {
     return previous ? [previous + '（导入时，未分配）'] : ['未分配']
   }
   return refs.map((ref) => {
-    const names = tools
-      .filter((tool) => assignedIds(ref.assignments, tool).includes(asset.id))
-      .map((tool) => toolNames[tool])
-    if (ref.id !== 'global') return ref.name + ' · ' + names.join('、')
-    return names.length === 1 ? names[0] + ' 全局' : '全局 · ' + names.join('、')
+    const matched = tools.filter((tool) => assignedIds(ref.assignments, tool).includes(asset.id))
+    const names = matched.map((tool) => toolNames[tool])
+    if (ref.id !== 'global') {
+      if (names.length > 4) {
+        const preview = [
+          matched.includes('codex') ? toolNames.codex : '',
+          matched.includes('agy') ? toolNames.agy : '',
+          ...names,
+        ].filter((v, idx, arr) => v && arr.indexOf(v) === idx)
+        return `${ref.name} · 通用（含 ${preview.slice(0, 2).join('、')} 等 ${names.length} 款）`
+      }
+      return ref.name + ' · ' + names.join('、')
+    }
+    return names.length === 1
+      ? names[0] + ' 全局'
+      : names.length > 4
+        ? `全局 · ${names.slice(0, 2).join('、')} 等 ${names.length} 款`
+        : '全局 · ' + names.join('、')
   })
 }
 
@@ -231,6 +244,11 @@ export function textMatch(a: Asset, query: string, refs: Project[] = []) {
     a.upstream?.repo,
     a.upstream?.path,
     ...scopeDetails(a, refs),
+    ...refs.flatMap((ref) =>
+      tools
+        .filter((tool) => assignedIds(ref.assignments, tool).includes(a.id))
+        .map((tool) => toolNames[tool]),
+    ),
     ...(matchesScope(a, refs, '-projects', []) ? ['项目'] : []),
   ]
     .join(' ')

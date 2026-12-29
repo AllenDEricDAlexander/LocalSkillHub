@@ -87,6 +87,10 @@
 .mgmt-topbar-metrics .metric-active strong {
   color: var(--primary);
 }
+:root[data-theme='dark'] .mgmt-topbar-metrics .metric-active,
+:root[data-theme='dark'] .mgmt-topbar-metrics .metric-active strong {
+  color: var(--blue);
+}
 .mgmt-topbar-metrics > i {
   width: 1px;
   height: 12px;
@@ -104,6 +108,14 @@ button.mgmt-compact-btn {
   border-radius: 7px;
   font-size: 12.5px;
   gap: 6px;
+}
+button.mgmt-compact-btn.is-copied {
+  border-color: color-mix(in srgb, var(--primary) 42%, transparent);
+  background: var(--blueTint);
+  color: var(--primaryHover);
+}
+:root[data-theme='dark'] button.mgmt-compact-btn.is-copied {
+  color: var(--blue);
 }
 
 /* Semantic Status Dots (No Rainbow Pill Spam) */
@@ -215,7 +227,7 @@ button.mgmt-compact-btn {
 }
 .history-table {
   width: 100%;
-  min-width: 780px;
+  min-width: 820px;
   border-collapse: collapse;
   text-align: left;
   font-size: 13px;
@@ -223,8 +235,8 @@ button.mgmt-compact-btn {
 }
 .history-table th,
 .history-table td {
-  height: 40px;
-  padding: 0 14px;
+  min-height: 44px;
+  padding: 6px 14px;
   vertical-align: middle;
   border-bottom: 1px solid var(--line);
   white-space: nowrap;
@@ -234,6 +246,7 @@ button.mgmt-compact-btn {
   top: 0;
   z-index: 2;
   height: 34px;
+  padding: 0 14px;
   background: var(--canvas);
   box-shadow: inset 0 -1px 0 var(--line);
   border-bottom: 0;
@@ -242,15 +255,16 @@ button.mgmt-compact-btn {
   font-weight: 540;
 }
 .history-table .col-time {
-  width: 148px;
+  width: 162px;
   padding-left: 20px;
 }
 .history-table .col-time code {
   font-size: 12px;
   color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 .history-table .col-action {
-  width: 126px;
+  width: 128px;
 }
 .audit-action-cell {
   display: inline-flex;
@@ -266,42 +280,81 @@ button.mgmt-compact-btn {
   font-weight: 550;
 }
 .history-table .col-asset {
-  width: 180px;
-  max-width: 210px;
+  width: 196px;
+  max-width: 226px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.audit-asset-name {
+.audit-cell-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.audit-asset-id {
+  font-size: 12px;
   font-weight: 500;
   color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.audit-cell-sub {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.audit-cell-sub.is-mono {
+  font-family: var(--mono);
 }
 .history-table .col-scope {
-  width: 170px;
-  max-width: 200px;
+  width: 192px;
+  max-width: 226px;
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 12.5px;
   color: var(--text);
 }
-.history-table .col-path {
-  max-width: 340px;
+.audit-scope-primary {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.history-table .col-path {
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.audit-path-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
 .audit-path-code {
   font-size: 12px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.audit-path-sub {
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.35;
   color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.audit-path-sub.is-error {
+  font-family: inherit;
+  color: var(--red);
 }
 .audit-note-text {
   font-size: 12px;
   color: var(--muted);
 }
-.audit-err-inline {
-  font-size: 12px;
-  color: var(--red);
-}
 .history-table .col-op {
-  width: 86px;
+  width: 84px;
   text-align: right;
   padding-right: 20px;
 }
@@ -312,8 +365,15 @@ button.mgmt-compact-btn {
 .history-row:hover td {
   background: var(--side);
 }
-.history-row:hover .audit-asset-name {
+.history-row:hover .audit-asset-id {
   color: var(--primary);
+}
+:root[data-theme='dark'] .history-row:hover .audit-asset-id {
+  color: var(--blue);
+}
+.history-row:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
 }
 .history-row.is-error td {
   background: color-mix(in srgb, var(--redTint) 28%, var(--canvas));
@@ -326,40 +386,81 @@ button.audit-op-btn {
   min-height: 25px;
   padding: 0 8px;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: 11.5px;
   gap: 4px;
   box-shadow: none;
 }
-button.audit-op-btn.rollback {
-  border-color: var(--border);
+button.audit-op-btn.copy {
+  border-color: var(--line);
   background: var(--canvas);
-  color: var(--ink);
+  color: var(--text);
 }
-button.audit-op-btn.rollback:hover:not(:disabled) {
+button.audit-op-btn.copy:hover:not(:disabled) {
   border-color: var(--primary);
-  color: var(--primary);
+  color: var(--primaryHover);
   background: var(--blueTint);
 }
-button.audit-op-btn.quiet {
-  border-color: transparent;
-  background: transparent;
-  color: var(--muted);
+:root[data-theme='dark'] button.audit-op-btn.copy:hover:not(:disabled) {
+  color: var(--blue);
 }
-button.audit-op-btn.quiet:hover:not(:disabled) {
-  background: var(--hover);
-  color: var(--ink);
+button.audit-op-btn.copy.is-copied {
+  border-color: color-mix(in srgb, var(--primary) 42%, transparent);
+  background: var(--blueTint);
+  color: var(--primaryHover);
+}
+:root[data-theme='dark'] button.audit-op-btn.copy.is-copied {
+  color: var(--blue);
 }
 
 /* History Detail Modal */
 .audit-detail-modal {
-  gap: 14px;
+  gap: 13px;
+}
+.audit-modal-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--side);
+  border: 1px solid var(--line);
+}
+.audit-modal-summary {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.audit-modal-summary strong {
+  font-size: 13px;
+  font-weight: 620;
+  color: var(--ink);
+}
+.audit-status-err {
+  color: var(--red);
+  font-weight: 560;
+}
+button.mgmt-compact-btn.is-copied-solid {
+  background: var(--green);
+  border-color: var(--green);
+  color: #ffffff;
+}
+:root[data-theme='dark'] button.mgmt-compact-btn.is-copied-solid {
+  background: var(--greenTint);
+  border-color: color-mix(in srgb, var(--green) 48%, transparent);
+  color: var(--green);
 }
 .audit-detail-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px 20px;
   margin: 0;
-  padding-bottom: 14px;
+  padding-bottom: 13px;
   border-bottom: 1px solid var(--line);
 }
 .audit-detail-grid dt {
@@ -372,14 +473,47 @@ button.audit-op-btn.quiet:hover:not(:disabled) {
   font-weight: 500;
   color: var(--ink);
 }
+.audit-friendly-name {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 12px;
+}
 .muted-code {
   color: var(--muted);
   font-weight: 400;
+  font-size: 12px;
 }
 .audit-detail-block {
   display: flex;
   flex-direction: column;
   gap: 5px;
+}
+.audit-detail-block > small,
+.audit-ai-head > small {
+  font-size: 11.5px;
+  font-weight: 520;
+  color: var(--muted);
+}
+.audit-ai-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.audit-ai-pre {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 196px;
+  overflow: auto;
+  border-radius: 7px;
+  background: var(--side);
+  border: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .audit-msg-box {
   padding: 9px 12px;
@@ -395,11 +529,6 @@ button.audit-op-btn.quiet:hover:not(:disabled) {
   background: var(--redTint);
   border-color: color-mix(in srgb, var(--red) 25%, var(--line));
   color: var(--red);
-}
-.audit-rollback-hint {
-  font-size: 12.5px;
-  color: var(--muted);
-  line-height: 1.55;
 }
 
 /* ==========================================================================
@@ -583,6 +712,9 @@ button.audit-op-btn.quiet:hover:not(:disabled) {
   color: var(--primary);
   font-weight: 600;
 }
+:root[data-theme='dark'] .settings-rail .tool-settings-list button[aria-pressed='true'] {
+  color: var(--blue);
+}
 .settings-rail .tool-settings-list small {
   display: inline-flex;
   align-items: center;
@@ -593,6 +725,10 @@ button.audit-op-btn.quiet:hover:not(:disabled) {
 .settings-rail .tool-settings-list small.tool-path-changed {
   color: var(--primary);
   font-weight: 550;
+}
+:root[data-theme='dark'] .settings-rail .tool-settings-list small.tool-path-changed,
+:root[data-theme='dark'] .swiss-shared-line {
+  color: var(--blue);
 }
 
 .swiss-form-rows {

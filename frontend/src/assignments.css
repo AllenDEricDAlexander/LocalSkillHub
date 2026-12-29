@@ -420,26 +420,34 @@ button.wb-status-badge.is-clickable:hover:not(:disabled) {
 }
 
 /* --------------------------------------------------------------------------
-   Row 2: Active Tool Switcher Strip
+   Row 2: Flat Tool Bar (Global) & Shared Project Directory Tabs (Project)
    -------------------------------------------------------------------------- */
 .wb-tool-strip {
   flex: none;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px 16px;
+  flex-direction: column;
+  gap: 5px;
   min-height: 41px;
-  padding: 5px var(--wb-inset);
+  padding: 6px var(--wb-inset);
   background: var(--side);
   border-bottom: 1px solid var(--line);
 }
 
-.wb-tool-strip-left {
+.wb-tool-strip-main {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  min-width: 0;
+}
+
+.wb-tool-strip-left {
+  display: flex;
+  align-items: flex-start;
   gap: 10px;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 560px;
 }
 
 .wb-strip-label {
@@ -447,34 +455,36 @@ button.wb-status-badge.is-clickable:hover:not(:disabled) {
   font-weight: 560;
   color: var(--muted);
   white-space: nowrap;
+  line-height: 27px;
+  flex: none;
 }
 
-.wb-tool-switcher {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-}
-
-.wb-tool-chips {
+.wb-flat-tool-bar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 5px;
+  min-width: 0;
 }
 
 button.wb-tool-chip {
-  min-height: 28px;
-  padding: 2px 9px;
+  min-height: 27px;
+  padding: 2px 8.5px;
   border-radius: 6px;
   border: 1px solid var(--line);
   background: var(--bg);
   box-shadow: none;
-  color: var(--text);
+  color: var(--ink);
   font-size: 12px;
-  font-weight: 500;
-  gap: 6px;
+  font-weight: 520;
+  gap: 5px;
+}
+
+button.wb-tool-chip.is-empty {
+  background: color-mix(in srgb, var(--bg) 55%, var(--side));
+  border-color: var(--line);
+  color: var(--muted);
+  font-weight: 450;
 }
 
 button.wb-tool-chip:hover:not(:disabled) {
@@ -485,9 +495,27 @@ button.wb-tool-chip:hover:not(:disabled) {
 
 button.wb-tool-chip[aria-pressed='true'] {
   background: var(--blueTint);
-  border-color: color-mix(in srgb, var(--primary) 46%, transparent);
-  color: var(--blue);
+  border-color: color-mix(in srgb, var(--primary) 48%, transparent);
+  color: var(--primaryHover);
   font-weight: 600;
+}
+
+:root[data-theme='dark'] button.wb-tool-chip[aria-pressed='true'] {
+  color: var(--blue);
+}
+
+.wb-dir-chip-code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: inherit;
+}
+
+.wb-dir-chip-sep {
+  color: var(--muted);
+}
+
+button.wb-tool-chip[aria-pressed='true'] .wb-dir-chip-sep {
+  color: currentColor;
 }
 
 .wb-tool-chip-count {
@@ -495,14 +523,20 @@ button.wb-tool-chip[aria-pressed='true'] {
   padding: 0 4.5px;
   border-radius: 4px;
   background: var(--side);
-  color: var(--muted);
+  color: var(--text);
   font-variant-numeric: tabular-nums;
   line-height: 16px;
+  font-weight: 600;
 }
 
 button.wb-tool-chip[aria-pressed='true'] .wb-tool-chip-count {
-  background: color-mix(in srgb, var(--blue) 12%, transparent);
+  background: color-mix(in srgb, var(--primary) 13%, transparent);
   color: var(--primaryHover);
+}
+
+:root[data-theme='dark'] button.wb-tool-chip[aria-pressed='true'] .wb-tool-chip-count {
+  background: color-mix(in srgb, var(--blue) 20%, transparent);
+  color: var(--ink);
 }
 
 .wb-dirty-dot {
@@ -513,37 +547,49 @@ button.wb-tool-chip[aria-pressed='true'] .wb-tool-chip-count {
   flex: none;
 }
 
-.wb-tool-select-wrap {
-  flex: 0 0 auto;
-  width: 172px;
-}
-
-.wb-tool-select-wrap .select {
-  max-width: none;
-}
-
-.wb-tool-select-wrap .select select {
-  height: 28px;
-  padding: 0 25px 0 9px;
-  font-size: 12px;
-  border-radius: 6px;
-  background: var(--bg);
-  border-color: var(--line);
-}
-
-.wb-tool-select-wrap .select svg {
-  width: 13px;
-  height: 13px;
-  top: 7.5px;
-  right: 7px;
-}
-
 .wb-tool-strip-right {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   min-width: 0;
+  margin-left: auto;
+}
+
+.wb-dir-compat-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding-top: 4px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.wb-dir-compat-text {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.wb-dir-compat-text code {
+  font-size: 11.5px;
+  color: var(--text);
+  background: var(--bg);
+  padding: 0.5px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+}
+
+button.wb-align-peers-btn {
+  font-size: 11.5px;
+  white-space: nowrap;
 }
 
 .wb-subscribed-inline {
@@ -813,11 +859,11 @@ button.wb-collapse-btn:hover:not(:disabled) {
 .wb-proj-row {
   display: grid;
   grid-template-columns:
-    minmax(180px, 1.15fr)
-    minmax(200px, 1.4fr)
+    minmax(160px, 1.05fr)
     minmax(180px, 1.25fr)
-    76px
-    126px
+    minmax(240px, 1.7fr)
+    74px
+    124px
     72px;
   align-items: center;
   gap: 14px;
@@ -923,21 +969,59 @@ button.wb-collapse-btn:hover:not(:disabled) {
   min-width: 0;
 }
 
-.wb-proj-tool-tags {
+.wb-proj-dir-list {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px 8px;
   min-width: 0;
 }
 
-.wb-proj-tool-summary {
-  font-size: 12.5px;
+.wb-proj-dir-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12px;
   color: var(--text);
   font-variant-numeric: tabular-nums;
+}
+
+.wb-proj-dir-code {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: var(--side);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 550;
+}
+
+.wb-proj-row:hover .wb-proj-dir-code {
+  background: var(--bg);
+}
+
+.wb-proj-dir-meta {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.picker-targets .row-wrap small.picker-shared-dir-note,
+.picker-shared-dir-note {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.assignment-picker .tool-switch {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--side);
+  border: 1px solid var(--line);
 }
 
 .wb-proj-cell-count {

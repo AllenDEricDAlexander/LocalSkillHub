@@ -125,6 +125,17 @@ def _check_tags(tags: list[str]) -> list[str]:
     return list(dict.fromkeys(tag.strip() for tag in tags))
 
 
+def _clean_tag(value: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError("标签名称必须为字符串")  # noqa: TRY004 - user input error
+    if any(ord(ch) < 32 for ch in value):
+        raise ValueError("标签名称不能含有控制字符")
+    cleaned = value.strip()
+    if not (1 <= len(cleaned) <= 64):
+        raise ValueError("标签名称长度需为 1–64 个字符")
+    return cleaned
+
+
 def _check_meta(category: str, tags: list[str]) -> tuple[str, list[str]]:
     if not isinstance(category, str) or not category.strip():
         raise ValueError("分类不能为空")
@@ -730,6 +741,166 @@ def update_metadata(
     if meta is not None:
         _atomic_write(path, meta, newer_than=updated_at)
     return _entry(root, kind, slug)[0]
+
+
+def _read_defined_tags(root: Path) -> list[str]:
+    path = _repo_path(root, "library", "tags.toml")
+    if not path.exists():
+        return []
+    _require_file(path)
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    raw = data.get("tags", [])
+    if not isinstance(raw, list):
+        raise ValueError("library/tags.toml 中的 tags 必须为列表")  # noqa: TRY004 - invalid file metadata
+    return list(dict.fromkeys(_clean_tag(tag) for tag in raw))
+
+
+@_user_errors
+def list_tags(root: Path, assets: list[dict] | None = None) -> list[str]:
+    root = _root(root)
+    defined = _read_defined_tags(root)
+    if assets is None:
+        assets, _ = inventory(root)
+    combined = set(defined)
+    for asset in assets:
+        for tag in asset.get("tags", ()):
+            if isinstance(tag, str) and tag.strip():
+                combined.add(tag.strip())
+    return sorted(combined, key=lambda tag: (tag.casefold(), tag))
+
+
+def _apply_tag_mutations(
+    root: Path,
+    asset_updates: list[tuple[dict, list[str]]],
+    defined_tags: list[str] | None,
+) -> int:
+    planned: list[tuple[Path, bytes, bytes, str]] = []
+    for asset, new_tags in asset_updates:
+        meta_path = _repo_path(root, "library", asset["kind"], asset["slug"], "meta.toml")
+        _require_file(meta_path)
+        original = meta_path.read_bytes()
+        replacement = _updated_meta(meta_path, asset["kind"], asset["category"], new_tags, None)
+        if replacement is not None:
+            planned.append((meta_path, original, replacement, asset["updated_at"]))
+
+    tags_path = _repo_path(root, "library", "tags.toml")
+    had_tags_file = tags_path.exists()
+    old_tags_bytes = b""
+    if had_tags_file:
+        _require_file(tags_path)
+        old_tags_bytes = tags_path.read_bytes()
+
+    written: list[tuple[Path, bytes]] = []
+    try:
+        for meta_path, original, replacement, updated_at in planned:
+            _atomic_write(meta_path, replacement, newer_than=updated_at)
+            written.append((meta_path, original))
+        if defined_tags is not None:
+            cleaned = list(dict.fromkeys(_clean_tag(tag) for tag in defined_tags))
+            new_tags_bytes = tomli_w.dumps({"tags": cleaned}).encode("utf-8")
+            if not had_tags_file or old_tags_bytes != new_tags_bytes:
+                tags_path.parent.mkdir(parents=True, exist_ok=True)
+                _atomic_write(tags_path, new_tags_bytes)
+    except BaseException:
+        for meta_path, original in reversed(written):
+            try:
+                _atomic_write(meta_path, original)
+            except OSError:
+                pass
+        raise
+    return len(planned)
+
+
+@_user_errors
+def tag_create(root: Path, name: str, asset_ids: list[str] | None = None) -> dict:
+    root = _root(root)
+    clean_name = _clean_tag(name)
+    targets = list(dict.fromkeys(asset_ids or []))
+    for aid in targets:
+        _asset_key(aid)
+    defined = _read_defined_tags(root)
+    assets, _ = inventory(root)
+    by_id = {asset["id"]: asset for asset in assets}
+    unknown = [aid for aid in targets if aid not in by_id]
+    if unknown:
+        raise ValueError("未知资源：" + "、".join(unknown))
+    updates = [
+        (by_id[aid], [*by_id[aid]["tags"], clean_name])
+        for aid in targets
+        if clean_name not in by_id[aid]["tags"]
+    ]
+    next_defined = defined if clean_name in defined else [*defined, clean_name]
+    updated = _apply_tag_mutations(root, updates, next_defined)
+    return {"name": clean_name, "updated": updated, "tags": list_tags(root)}
+
+
+@_user_errors
+def tag_rename(root: Path, old_name: str, new_name: str) -> dict:
+    root = _root(root)
+    clean_old = _clean_tag(old_name)
+    clean_new = _clean_tag(new_name)
+    defined = _read_defined_tags(root)
+    assets, _ = inventory(root)
+    updates: list[tuple[dict, list[str]]] = []
+    if clean_old != clean_new:
+        for asset in assets:
+            if clean_old in asset["tags"]:
+                replaced = list(
+                    dict.fromkeys(clean_new if tag == clean_old else tag for tag in asset["tags"])
+                )
+                updates.append((asset, replaced))
+    next_defined = (
+        list(dict.fromkeys(clean_new if tag == clean_old else tag for tag in defined))
+        if clean_old in defined
+        else None
+    )
+    updated = _apply_tag_mutations(root, updates, next_defined)
+    return {"name": clean_new, "updated": updated, "tags": list_tags(root)}
+
+
+@_user_errors
+def tag_delete(root: Path, name: str) -> dict:
+    root = _root(root)
+    clean_name = _clean_tag(name)
+    defined = _read_defined_tags(root)
+    assets, _ = inventory(root)
+    updates = [
+        (asset, [tag for tag in asset["tags"] if tag != clean_name])
+        for asset in assets
+        if clean_name in asset["tags"]
+    ]
+    next_defined = [tag for tag in defined if tag != clean_name] if clean_name in defined else None
+    updated = _apply_tag_mutations(root, updates, next_defined)
+    return {"deleted": clean_name, "updated": updated, "tags": list_tags(root)}
+
+
+@_user_errors
+def tag_set_assets(root: Path, name: str, asset_ids: list[str]) -> dict:
+    root = _root(root)
+    clean_name = _clean_tag(name)
+    if not isinstance(asset_ids, list):
+        raise ValueError("资源列表格式无效")  # noqa: TRY004 - user input error
+    targets = list(dict.fromkeys(asset_ids))
+    for aid in targets:
+        _asset_key(aid)
+    wanted = set(targets)
+    defined = _read_defined_tags(root)
+    assets, _ = inventory(root)
+    by_id = {asset["id"]: asset for asset in assets}
+    unknown = [aid for aid in targets if aid not in by_id]
+    if unknown:
+        raise ValueError("未知资源：" + "、".join(unknown))
+    updates: list[tuple[dict, list[str]]] = []
+    for asset in assets:
+        has_tag = clean_name in asset["tags"]
+        should_have = asset["id"] in wanted
+        if should_have and not has_tag:
+            updates.append((asset, [*asset["tags"], clean_name]))
+        elif not should_have and has_tag:
+            updates.append((asset, [tag for tag in asset["tags"] if tag != clean_name]))
+    next_defined = defined if clean_name in defined else [*defined, clean_name]
+    updated = _apply_tag_mutations(root, updates, next_defined)
+    return {"name": clean_name, "updated": updated, "tags": list_tags(root)}
 
 
 @_user_errors

@@ -45,7 +45,13 @@ type Props = {
   filter: (filters: Partial<Filters>) => void
 }
 
-function Overview({ asset, assigned, manager }: Pick<Props, 'asset' | 'assigned' | 'manager'>) {
+function Overview({
+  asset,
+  assigned,
+  manager,
+  editLabels,
+  filter,
+}: Pick<Props, 'asset' | 'assigned' | 'manager' | 'editLabels' | 'filter'>) {
   const refs = assigned.get(asset.id) || []
   const from = importedScope(asset)
   const upstream = asset.upstream
@@ -128,6 +134,31 @@ function Overview({ asset, assigned, manager }: Pick<Props, 'asset' | 'assigned'
               </dd>
             </div>
           )}
+          <div>
+            <dt>场景标签</dt>
+            <dd>
+              {asset.tags.length > 0 ? (
+                <div className="sheet-fact-tags">
+                  {asset.tags.map((tag) => (
+                    <button
+                      type="button"
+                      key={tag}
+                      className="sheet-tag-pill"
+                      onClick={() => filter({ tag })}
+                      title={'在资源库筛选标签「' + tag + '」'}
+                    >
+                      {tag}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <span className="sheet-tag-empty">未设置标签</span>
+              )}
+              <button type="button" className="link" onClick={editLabels}>
+                {asset.tags.length > 0 ? '编辑标签' : '添加标签'}
+              </button>
+            </dd>
+          </div>
           <div>
             <dt>资源 ID</dt>
             <dd>

@@ -30,6 +30,14 @@ class Hub:
     def workspace(self):
         with self.lock:
             assets, issues = catalog.inventory(self.root)
+            try:
+                tags = catalog.list_tags(self.root, assets)
+            except ValueError as exc:
+                issues.append(f"tags.toml: {exc}")
+                tags = sorted(
+                    {tag for asset in assets for tag in asset.get("tags", ())},
+                    key=lambda tag: (tag.casefold(), tag),
+                )
             targets = self.config.targets(assets=assets)
             homes = self.config.homes()
             project_dirs = self.config.project_dirs()
@@ -46,6 +54,7 @@ class Hub:
                 "default_project_dirs": {tool: PROJECT_DIRS.get(tool, "") for tool in TOOLS},
                 "targets": targets,
                 "assets": assets,
+                "tags": tags,
                 "issues": issues,
                 "plan": rows,
                 "revision": links.revision(rows),

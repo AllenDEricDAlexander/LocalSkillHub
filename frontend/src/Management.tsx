@@ -1,15 +1,16 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
   Check,
+  Copy,
   FileClock,
   GitBranch,
   RefreshCw,
-  RotateCcw,
   Save,
 } from 'lucide-react'
 import {
+  copyText,
   hub,
   actionLabels,
   errorText,
@@ -19,11 +20,11 @@ import {
   toolNames,
   tools,
   type Tool,
-  type ActionResult,
   type HistoryFacets,
   type HistoryPageResponse,
   type HistoryRow,
   type LinkRow,
+  type Project,
 } from './api'
 import { allToolPaths, effectivePath, globalResourcePath, sharedDirectory } from './toolPaths'
 import { storageGet, storageSet, useHub } from './state'
@@ -43,15 +44,16 @@ import {
 } from './ui'
 
 const actionText = (key: string) =>
-  ({ rollback: '回滚', merge: '合并资源' })[key as 'rollback' | 'merge'] ||
+  ({ rollback: '历史回滚', merge: '合并资源' })[key as 'rollback' | 'merge'] ||
   actionLabels[key as LinkRow['action']] ||
   key
 
-function auditTime(iso: string) {
+function auditTime(iso: string, includeSeconds = false) {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
   const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  const base = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return includeSeconds ? `${base}:${pad(d.getSeconds())}` : base
 }
 
 function truncateMiddlePath(path: string, maxLen = 56) {
@@ -74,6 +76,110 @@ function gitStatusInfo(raw: string) {
   if (code === 'D') return { label: '移除', tone: 'error' }
   if (code === 'R') return { label: '重命名', tone: 'info' }
   return { label: '修改', tone: 'info' }
+}
+
+function isAbsoluteFilePath(value: string) {
+  return value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value)
+}
+
+type EventAIExtra = {
+  resolvedSource?: string
+  resolvedBackup?: string
+  targetPath?: string | null
+  effectiveDir?: string
+}
+
+function buildEventAIRecord(
+  row: HistoryRow,
+  targetNames: ReadonlyMap<string, string>,
+  root: string,
+  extra?: EventAIExtra,
+) {
+  const friendlyTarget = targetNames.get(row.target_id) || row.target_id
+  const targetLabel =
+    friendlyTarget && friendlyTarget !== row.target_id
+      ? `${row.target_id} (${friendlyTarget})`
+      : row.target_id
+  const primaryToolName = row.tool ? toolNames[row.tool] || row.tool : ''
+  const sharedToolsSuffix =
+    row.tools && row.tools.length > 1
+      ? ` [共用目录: ${row.tools.map((t) => `${t} (${toolNames[t] || t})`).join(', ')}]`
+      : ''
+  const toolLabel = row.tool ? `${row.tool} (${primaryToolName})${sharedToolsSuffix}` : ''
+
+  const source = (extra?.resolvedSource ?? row.source ?? '').trim()
+  const beforeSource = (row.before_source ?? '').trim()
+  const backupPath = (
+    extra?.resolvedBackup ??
+    row.backup_path ??
+    (row.action === 'adopt' && row.status === 'success' && isAbsoluteFilePath(row.message)
+      ? row.message
+      : '')
+  ).trim()
+
+  const record: Record<string, unknown> = {
+    workspace_root: root,
+    event_id: row.id,
+    time: row.created_at,
+    action: `${row.action} (${actionText(row.action)})`,
+    status: row.status,
+    asset_id: row.asset_id,
+    target: targetLabel,
+  }
+  if (extra?.targetPath) record.target_path = extra.targetPath
+  record.tool = toolLabel
+  if (extra?.effectiveDir) record.effective_dir = extra.effectiveDir
+  if (source) record.source = source
+  if (beforeSource) record.before_source = beforeSource
+  record.destination = row.destination
+  if (backupPath) record.backup_path = backupPath
+  record.message = row.message && row.message !== backupPath ? row.message : ''
+  return record
+}
+
+function reverseOperationHint(
+  row: HistoryRow,
+  hasBeforeSource: boolean,
+  hasBackup: boolean,
+): string {
+  if (row.status === 'error') {
+    return '该操作执行失败，请结合 message、source 与 destination 排查目标路径是否存在非软连接冲突、权限限制或源目录缺失。'
+  }
+  if (row.action === 'create') {
+    return '如需撤销此次创建链接：先确认 destination 当前是指向 source 的软连接，再仅移除软连接 destination（切勿删除 source 资源库原目录）。'
+  }
+  if (row.action === 'remove') {
+    return '如需恢复此次移除的链接：确认 source 存在且 destination 未被占用后，重新创建从 destination 指向 source 的软连接。'
+  }
+  if (row.action === 'relink') {
+    return hasBeforeSource
+      ? '如需撤销此次重建链接：确认 before_source 存在后，将 destination 软连接重新切回指向 before_source。'
+      : '如需撤销此次重建链接：请先核对变更前源路径，再调整 destination 软连接指向。'
+  }
+  if (row.action === 'adopt') {
+    return hasBackup
+      ? '如需撤销此次接管原件：确认 backup_path 备份完整后，移除 destination 软连接并将 backup_path 还原回 destination。'
+      : '如需撤销此次接管原件：请先确认原件备份路径，移除 destination 软连接后再还原原件。'
+  }
+  return '请先核对磁盘上 source 与 destination 的当前实际状态，再执行对应反向软连接操作。'
+}
+
+export function formatEventForAI(
+  row: HistoryRow,
+  targetNames: ReadonlyMap<string, string>,
+  root: string,
+  extra?: EventAIExtra,
+): string {
+  const record = buildEventAIRecord(row, targetNames, root, extra)
+  const hint = reverseOperationHint(row, Boolean(record.before_source), Boolean(record.backup_path))
+  return [
+    `# LocalSkillHub 操作诊断记录 #${row.id}`,
+    `- AI 分析与反向操作提示: ${hint}`,
+    '',
+    '```json',
+    JSON.stringify(record, null, 2),
+    '```',
+  ].join('\n')
 }
 
 function buildClientPage(
@@ -106,11 +212,14 @@ function buildClientPage(
     if (params.target_id && r.target_id !== params.target_id) return false
     if (params.tool && !linkTools(r).includes(params.tool as Tool)) return false
     if (params.action && r.action !== params.action) return false
-    if (params.status === 'rollbackable' && !r.can_rollback) return false
-    if ((params.status === 'success' || params.status === 'error') && r.status !== params.status) return false
+    if ((params.status === 'success' || params.status === 'error') && r.status !== params.status) {
+      return false
+    }
     if (
       q &&
-      !`${r.asset_id} ${r.destination} ${r.message} ${r.target_id}`.toLowerCase().includes(q)
+      !`${r.asset_id} ${r.destination} ${r.source || ''} ${r.before_source || ''} ${r.backup_path || ''} ${r.message} ${r.target_id}`
+        .toLowerCase()
+        .includes(q)
     ) {
       return false
     }
@@ -130,10 +239,9 @@ function buildClientPage(
 }
 
 export function HistoryPage() {
-  const { refresh, data } = useHub()
-  const { busy, error, run, setError } = useTask()
+  const { data, notify } = useHub()
+  const { error, setError } = useTask()
   const [response, setResponse] = useState<HistoryPageResponse>()
-  const [rollbackableCount, setRollbackableCount] = useState<number>(0)
   const [loading, setLoading] = useState(true)
   const [reloadTick, setReloadTick] = useState(0)
   const [page, setPage] = useState(1)
@@ -144,10 +252,18 @@ export function HistoryPage() {
   const [targetId, setTargetId] = useState('')
   const [tool, setTool] = useState('')
   const [action, setAction] = useState('')
-  const [status, setStatus] = useState<'' | 'success' | 'error' | 'rollbackable'>('')
+  const [status, setStatus] = useState<'' | 'success' | 'error'>('')
   const [query, setQuery] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
   const [selected, setSelected] = useState<HistoryRow>()
+  const [copiedToken, setCopiedToken] = useState<string>()
+  const copyTimerRef = useRef<number | undefined>(undefined)
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
+    }
+  }, [])
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQuery(query), 160)
@@ -166,29 +282,12 @@ export function HistoryPage() {
       status,
       query: debouncedQuery,
     }
-    const pagePromise = hub<HistoryPageResponse | HistoryRow[]>('history', params)
-    const rbPromise =
-      status === 'rollbackable' && !targetId && !tool && !action && !debouncedQuery
-        ? null
-        : hub<HistoryPageResponse | HistoryRow[]>('history', {
-            page: 1,
-            page_size: 1,
-            status: 'rollbackable',
-          }).catch(() => null)
-
-    Promise.all([pagePromise, rbPromise])
-      .then(([res, rbRes]) => {
+    hub<HistoryPageResponse | HistoryRow[]>('history', params)
+      .then((res) => {
         if (!active) return
         const normalized = Array.isArray(res) ? buildClientPage(res, params) : res
         setResponse(normalized)
         if (normalized.page !== page) setPage(normalized.page)
-        if (status === 'rollbackable' && !targetId && !tool && !action && !debouncedQuery) {
-          setRollbackableCount(normalized.total)
-        } else if (rbRes) {
-          setRollbackableCount(
-            Array.isArray(rbRes) ? rbRes.filter((r) => r.can_rollback).length : rbRes.total,
-          )
-        }
       })
       .catch((e) => {
         if (active) setError(errorText(e))
@@ -201,6 +300,10 @@ export function HistoryPage() {
     }
   }, [data, reloadTick, page, pageSize, targetId, tool, action, status, debouncedQuery])
 
+  const targetById = useMemo(
+    () => new Map<string, Project>(data.targets.map((t) => [t.id, t])),
+    [data.targets],
+  )
   const targetNames = useMemo(
     () =>
       new Map<string, string>([
@@ -209,10 +312,125 @@ export function HistoryPage() {
       ]),
     [data.targets],
   )
-  const assetNames = useMemo(
-    () => new Map<string, string>(data.assets.map((a) => [a.id, a.name])),
+  const assetById = useMemo(
+    () => new Map(data.assets.map((a) => [a.id, a])),
     [data.assets],
   )
+
+  function resolveRowSource(r: HistoryRow): string {
+    if (r.source) return r.source
+    const asset = assetById.get(r.asset_id)
+    if (!asset?.source) return ''
+    if (isAbsoluteFilePath(asset.source)) return asset.source
+    if (!data.root) return asset.source
+    const sep = data.platform === 'Windows' ? '\\' : '/'
+    const rel = data.platform === 'Windows' ? asset.source.replace(/\//g, '\\') : asset.source
+    return data.root.replace(/[/\\]+$/, '') + sep + rel
+  }
+
+  function resolveRowBackup(r: HistoryRow): string {
+    if (r.backup_path) return r.backup_path
+    if (r.action === 'adopt' && r.status === 'success' && isAbsoluteFilePath(r.message)) {
+      return r.message
+    }
+    return ''
+  }
+
+  function formatHistoryScope(r: HistoryRow): {
+    primary: string
+    directory: string
+    tooltip: string
+    effectiveDir: string
+    toolLabel: string
+  } {
+    const friendlyTarget = targetNames.get(r.target_id) || r.target_id
+    const toolLabel = r.tool ? linkedToolNames(r) : ''
+    const primary = toolLabel ? `${friendlyTarget} · ${toolLabel}` : friendlyTarget
+
+    if (r.target_id === 'global') {
+      const home = r.tool ? data.homes[r.tool] : ''
+      const effectiveDir = home
+        ? globalResourcePath(
+            home,
+            r.asset_id.startsWith('subagent/') ? 'subagent' : 'skill',
+            data.platform,
+          )
+        : ''
+      return {
+        primary,
+        directory: effectiveDir ? truncateMiddlePath(effectiveDir, 30) : '',
+        tooltip: effectiveDir ? `${primary} (${effectiveDir})` : primary,
+        effectiveDir,
+        toolLabel,
+      }
+    }
+
+    if (r.asset_id.startsWith('subagent/') && r.tool === 'codex') {
+      return {
+        primary: `${friendlyTarget} · Codex`,
+        directory: '.codex/agents',
+        tooltip: `${friendlyTarget} · Codex (.codex/agents)`,
+        effectiveDir: '.codex/agents',
+        toolLabel: 'Codex',
+      }
+    }
+
+    const projDir = r.tool
+      ? (data.project_dirs?.[r.tool] || data.default_project_dirs?.[r.tool] || '')
+          .trim()
+          .replace(/[/\\]+$/, '')
+          .replace(/\\/g, '/')
+      : ''
+    return {
+      primary,
+      directory: projDir,
+      tooltip: projDir ? `${primary} (${projDir})` : primary,
+      effectiveDir: projDir,
+      toolLabel,
+    }
+  }
+
+  function rowAIExtra(r: HistoryRow): EventAIExtra {
+    const scope = formatHistoryScope(r)
+    return {
+      resolvedSource: resolveRowSource(r),
+      resolvedBackup: resolveRowBackup(r),
+      targetPath: targetById.get(r.target_id)?.path ?? null,
+      effectiveDir: scope.effectiveDir,
+    }
+  }
+
+  function formatSingleRowForAI(r: HistoryRow): string {
+    return formatEventForAI(r, targetNames, data.root, rowAIExtra(r))
+  }
+
+  function formatPageRowsForAI(rows: HistoryRow[]): string {
+    const records = rows.map((r) => buildEventAIRecord(r, targetNames, data.root, rowAIExtra(r)))
+    return [
+      `# LocalSkillHub 操作记录 AI 诊断上下文（当前页 ${rows.length} 条）`,
+      `- workspace_root: \`${data.root}\``,
+      `- platform: \`${data.platform}\``,
+      `- 导出范围: 当前页 ${rows.length} 条记录（第 ${currentPage} 页 / 当前共 ${total} 条）`,
+      '- AI 反向操作参考: `create` → 确认后仅移除 `destination` 软连接（勿删 `source`）；`remove` → 将 `destination` 重新软连接到 `source`；`relink` → 将 `destination` 软连接切回 `before_source`；`adopt` → 移除 `destination` 软连接并将 `backup_path` 还原回 `destination`。执行前请先核对当前磁盘状态。',
+      '',
+      '```json',
+      JSON.stringify(records, null, 2),
+      '```',
+    ].join('\n')
+  }
+
+  async function handleCopyForAi(text: string, token: string, toastMessage?: string) {
+    if (!text) return
+    try {
+      await copyText(text)
+      setCopiedToken(token)
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = window.setTimeout(() => setCopiedToken(undefined), 2000)
+      if (toastMessage) notify(toastMessage)
+    } catch (e) {
+      setError(errorText(e))
+    }
+  }
 
   const facets = response?.facets
   const targetOptions = useMemo(() => {
@@ -247,6 +465,7 @@ export function HistoryPage() {
   const successCount = facets?.statuses.success ?? 0
   const errorCount = facets?.statuses.error ?? 0
   const currentPage = response?.page ?? 1
+  const pageItems = response?.items ?? []
 
   function resetFilters() {
     setTargetId('')
@@ -258,6 +477,11 @@ export function HistoryPage() {
     setPage(1)
   }
 
+  const selectedSource = selected ? resolveRowSource(selected) : ''
+  const selectedBackup = selected ? resolveRowBackup(selected) : ''
+  const selectedScope = selected ? formatHistoryScope(selected) : undefined
+  const selectedAiBlock = selected ? formatSingleRowForAI(selected) : ''
+
   return (
     <div className="history-workbench">
       {/* 1-Row Compact Topbar */}
@@ -266,17 +490,21 @@ export function HistoryPage() {
           <h1>操作记录</h1>
           <div className="mgmt-topbar-metrics" aria-label="记录统计">
             <span>
-              共 <strong>{(hasFilters ? total : allTotal).toLocaleString()}</strong> 条
+              共 <strong>{allTotal.toLocaleString()}</strong> 条
             </span>
             <i aria-hidden="true" />
             <span>
-              可回滚 <strong>{rollbackableCount.toLocaleString()}</strong> 条
+              成功 <strong>{successCount.toLocaleString()}</strong> 条
             </span>
-            {errorCount > 0 && (
+            <i aria-hidden="true" />
+            <span className={errorCount > 0 ? 'metric-err' : undefined}>
+              失败 <strong>{errorCount.toLocaleString()}</strong> 条
+            </span>
+            {hasFilters && (
               <>
                 <i aria-hidden="true" />
-                <span className="metric-err">
-                  失败 <strong>{errorCount.toLocaleString()}</strong> 条
+                <span className="metric-active">
+                  筛选 <strong>{total.toLocaleString()}</strong> 条
                 </span>
               </>
             )}
@@ -284,6 +512,26 @@ export function HistoryPage() {
         </div>
 
         <div className="mgmt-topbar-right">
+          <button
+            type="button"
+            className={'mgmt-compact-btn' + (copiedToken === 'page' ? ' is-copied' : '')}
+            disabled={loading || pageItems.length === 0}
+            title="复制当前页记录的结构化路径与上下文，直接粘贴给 AI 分析或执行反向恢复"
+            onClick={() =>
+              void handleCopyForAi(
+                formatPageRowsForAI(pageItems),
+                'page',
+                `已复制 ${pageItems.length} 条记录`,
+              )
+            }
+          >
+            {copiedToken === 'page' ? <Check size={14} /> : <Copy size={14} />}
+            <span>
+              {copiedToken === 'page'
+                ? `已复制 ${pageItems.length} 条记录`
+                : '复制当前页给 AI 分析'}
+            </span>
+          </button>
           <button
             type="button"
             className="mgmt-compact-btn"
@@ -307,7 +555,7 @@ export function HistoryPage() {
             setQuery(v)
             setPage(1)
           }}
-          placeholder="搜索资源、路径、备注…"
+          placeholder="搜索资源 ID、源/目标路径、说明…"
         />
 
         <div className="segments compact-seg" role="group" aria-label="记录状态筛选">
@@ -323,13 +571,13 @@ export function HistoryPage() {
           </button>
           <button
             type="button"
-            aria-pressed={status === 'rollbackable'}
+            aria-pressed={status === 'success'}
             onClick={() => {
-              setStatus('rollbackable')
+              setStatus('success')
               setPage(1)
             }}
           >
-            可回滚{facets ? ` (${rollbackableCount})` : ''}
+            成功{facets ? ` (${successCount})` : ''}
           </button>
           <button
             type="button"
@@ -340,16 +588,6 @@ export function HistoryPage() {
             }}
           >
             失败{facets ? ` (${errorCount})` : ''}
-          </button>
-          <button
-            type="button"
-            aria-pressed={status === 'success'}
-            onClick={() => {
-              setStatus('success')
-              setPage(1)
-            }}
-          >
-            成功{facets ? ` (${successCount})` : ''}
           </button>
         </div>
 
@@ -414,7 +652,7 @@ export function HistoryPage() {
         </div>
       )}
 
-      {/* Inner-Scrolling Audit Table */}
+      {/* Inner-Scrolling AI Diagnostic Audit Table */}
       <div className="history-table-viewport">
         {!response && loading && !error ? (
           <Loading />
@@ -425,7 +663,7 @@ export function HistoryPage() {
             description={
               hasFilters
                 ? '可调整状态、目标、工具或搜索关键词查看其他审计记录。'
-                : '在全局分配或项目管理中执行链接同步后，本机创建、接管与回滚记录会显示在此处。'
+                : '在全局分配或项目管理中执行链接同步后，本机软连接创建、重建、接管与移除记录会显示在此处，可一键复制给 AI 分析或反向恢复。'
             }
           >
             {hasFilters && (
@@ -443,42 +681,88 @@ export function HistoryPage() {
                     时间
                   </th>
                   <th scope="col" className="col-action">
-                    动作
+                    动作与状态
                   </th>
                   <th scope="col" className="col-asset">
-                    资源
+                    资源 ID
                   </th>
                   <th scope="col" className="col-scope">
-                    目标与工具
+                    作用域
                   </th>
                   <th scope="col" className="col-path">
-                    目标路径 / 说明
+                    路径变更（源 → 目标软连接）
                   </th>
                   <th scope="col" className="col-op">
-                    操作
+                    复制
                   </th>
                 </tr>
               </thead>
               <tbody>
                 {response.items.map((r) => {
-                  const friendlyAsset = assetNames.get(r.asset_id)
-                  const friendlyTarget = targetNames.get(r.target_id) || r.target_id
-                  const toolLabel = r.tool ? linkedToolNames(r) : ''
+                  const assetName = assetById.get(r.asset_id)?.name
+                  const scope = formatHistoryScope(r)
+                  const rowSource = resolveRowSource(r)
+                  const rowBackup = resolveRowBackup(r)
                   const dotTone = actionDotTone(r.action, r.status)
-                  const pathDisplay = r.destination
+                  const destDisplay = r.destination
                     ? truncateMiddlePath(r.destination, 58)
                     : r.message || '—'
+                  const rowToken = 'row:' + r.id
+                  const rowCopied = copiedToken === rowToken
+
+                  let subInfo = ''
+                  if (r.status === 'error' && r.message) {
+                    subInfo = `错误: ${r.message}`
+                  } else if (r.before_source) {
+                    const shortRepoSource = (p: string) => {
+                      const idx = p.lastIndexOf('/library/')
+                      if (idx > 0) {
+                        const prefix = p.slice(0, idx)
+                        const repoFolder = prefix.slice(prefix.lastIndexOf('/') + 1)
+                        return `${repoFolder}${p.slice(idx)}`
+                      }
+                      return truncateMiddlePath(p, 32)
+                    }
+                    subInfo = `变更源: ${truncateMiddlePath(shortRepoSource(r.before_source), 34)} → ${truncateMiddlePath(shortRepoSource(rowSource || '当前源'), 34)}`
+                  } else if (rowBackup) {
+                    subInfo = rowSource
+                      ? `源: ${truncateMiddlePath(rowSource, 28)} · 备份: ${truncateMiddlePath(rowBackup, 24)}`
+                      : `原件备份: ${truncateMiddlePath(rowBackup, 48)}`
+                  } else if (rowSource) {
+                    subInfo = `源: ${truncateMiddlePath(rowSource, 52)}`
+                  } else if (r.message) {
+                    subInfo = r.message
+                  }
+
+                  const pathTooltip = [
+                    r.destination ? `目标软连接: ${r.destination}` : '',
+                    rowSource ? `源路径: ${rowSource}` : '',
+                    r.before_source ? `变更前源路径: ${r.before_source}` : '',
+                    rowBackup ? `备份路径: ${rowBackup}` : '',
+                    r.message && r.message !== rowBackup ? `说明: ${r.message}` : '',
+                  ]
+                    .filter(Boolean)
+                    .join('\n')
+
                   return (
                     <tr
                       key={r.id}
                       className={'history-row' + (r.status === 'error' ? ' is-error' : '')}
+                      tabIndex={0}
                       onClick={() => {
                         setError('')
                         setSelected(r)
                       }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          setError('')
+                          setSelected(r)
+                        }
+                      }}
                     >
-                      <td className="col-time" title={time(r.created_at)}>
-                        <code>{auditTime(r.created_at)}</code>
+                      <td className="col-time" title={`#${r.id} · ${time(r.created_at)}`}>
+                        <code>{auditTime(r.created_at, true)}</code>
                       </td>
                       <td className="col-action">
                         <span className="audit-action-cell">
@@ -487,53 +771,55 @@ export function HistoryPage() {
                           {r.status === 'error' && <em className="audit-err-tag">失败</em>}
                         </span>
                       </td>
-                      <td className="col-asset" title={r.asset_id}>
-                        <span className="audit-asset-name">{friendlyAsset || r.asset_id}</span>
-                      </td>
                       <td
-                        className="col-scope"
-                        title={toolLabel ? `${friendlyTarget} · ${toolLabel}` : friendlyTarget}
+                        className="col-asset"
+                        title={assetName ? `${r.asset_id} · ${assetName}` : r.asset_id}
                       >
-                        <span>
-                          {friendlyTarget}
-                          {toolLabel ? ` · ${toolLabel}` : ''}
-                        </span>
+                        <div className="audit-cell-stack">
+                          <code className="audit-asset-id">{r.asset_id}</code>
+                          {assetName && <small className="audit-cell-sub">{assetName}</small>}
+                        </div>
                       </td>
-                      <td className="col-path" title={r.destination || r.message}>
-                        {r.destination ? (
-                          <code className="audit-path-code">{pathDisplay}</code>
-                        ) : (
-                          <span className="audit-note-text">{r.message || '—'}</span>
-                        )}
-                        {r.status === 'error' && r.destination && r.message && (
-                          <span className="audit-err-inline"> · {r.message}</span>
-                        )}
+                      <td className="col-scope" title={scope.tooltip}>
+                        <div className="audit-cell-stack">
+                          <span className="audit-scope-primary">{scope.primary}</span>
+                          {scope.directory && (
+                            <small className="audit-cell-sub is-mono">{scope.directory}</small>
+                          )}
+                        </div>
+                      </td>
+                      <td className="col-path" title={pathTooltip}>
+                        <div className="audit-path-stack">
+                          {r.destination ? (
+                            <code className="audit-path-code">{destDisplay}</code>
+                          ) : (
+                            <span className="audit-note-text">{r.message || '—'}</span>
+                          )}
+                          {subInfo && (
+                            <small
+                              className={
+                                'audit-path-sub' + (r.status === 'error' ? ' is-error' : '')
+                              }
+                            >
+                              {subInfo}
+                            </small>
+                          )}
+                        </div>
                       </td>
                       <td className="col-op" onClick={(e) => e.stopPropagation()}>
-                        {r.can_rollback ? (
-                          <button
-                            type="button"
-                            className="audit-op-btn rollback"
-                            onClick={() => {
-                              setError('')
-                              setSelected(r)
-                            }}
-                          >
-                            <RotateCcw size={12} />
-                            回滚
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className="audit-op-btn quiet"
-                            onClick={() => {
-                              setError('')
-                              setSelected(r)
-                            }}
-                          >
-                            详情
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          className={'audit-op-btn copy' + (rowCopied ? ' is-copied' : '')}
+                          aria-label={`复制记录 #${r.id} 给 AI 分析`}
+                          title="复制此条操作的完整路径与上下文给 AI 分析"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            void handleCopyForAi(formatSingleRowForAI(r), rowToken)
+                          }}
+                        >
+                          {rowCopied ? <Check size={12} /> : <Copy size={12} />}
+                          <span>{rowCopied ? '已复制' : '复制'}</span>
+                        </button>
                       </td>
                     </tr>
                   )
@@ -563,105 +849,131 @@ export function HistoryPage() {
       )}
 
       {selected && (
-        <Modal
-          title={`操作详情 · ${actionText(selected.action)}`}
-          locked={busy}
-          close={() => setSelected(undefined)}
-          wide
-        >
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              if (!selected.can_rollback) {
-                setSelected(undefined)
-                return
-              }
-              void run(async () => {
-                const res = await hub<ActionResult>('rollback', { event_id: selected.id })
-                if (res.errors.length) throw new Error(res.errors.join('\n'))
-                setSelected(undefined)
-                setReloadTick((n) => n + 1)
-                await refresh('已回滚此链接操作')
-              })
-            }}
-          >
-            <div className="modal-body audit-detail-modal">
-              <dl className="audit-detail-grid">
-                <div>
-                  <dt>执行时间</dt>
-                  <dd>{time(selected.created_at)}</dd>
-                </div>
-                <div>
-                  <dt>动作与状态</dt>
-                  <dd>
-                    <span className="audit-action-cell">
-                      <i
-                        className={`status-dot ${actionDotTone(selected.action, selected.status)}`}
-                        aria-hidden="true"
-                      />
-                      {actionText(selected.action)} · {selected.status === 'success' ? '执行成功' : '执行失败'}
-                    </span>
-                  </dd>
-                </div>
-                <div>
-                  <dt>涉及资源</dt>
-                  <dd>
-                    {assetNames.get(selected.asset_id) || selected.asset_id}{' '}
-                    <code className="muted-code">({selected.asset_id})</code>
-                  </dd>
-                </div>
-                <div>
-                  <dt>目标与工具</dt>
-                  <dd>
-                    {targetNames.get(selected.target_id) || selected.target_id}
-                    {selected.tool ? ` · ${linkedToolNames(selected)}` : ''}
-                  </dd>
-                </div>
-              </dl>
-
-              {selected.destination && (
-                <div className="audit-detail-block">
-                  <small>本机目标路径</small>
-                  <CopyPath text={selected.destination} />
-                </div>
-              )}
-
-              {selected.message && (
-                <div className="audit-detail-block">
-                  <small>{selected.status === 'error' ? '错误信息' : '备份路径 / 执行说明'}</small>
-                  {selected.message.startsWith('/') || selected.message.includes('\\') ? (
-                    <CopyPath text={selected.message} />
-                  ) : (
-                    <div className={'audit-msg-box' + (selected.status === 'error' ? ' is-error' : '')}>
-                      {selected.message}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {selected.can_rollback && (
-                <p className="audit-rollback-hint">
-                  回滚将还原上述本机路径在此次操作前的软链接或备份文件，不会修改共享分配清单。
-                </p>
-              )}
-
-              <Alert>{error}</Alert>
+        <Modal title="操作诊断详情（供 AI 分析）" close={() => setSelected(undefined)} wide>
+          <div className="modal-body audit-detail-modal">
+            <div className="audit-modal-toolbar">
+              <div className="audit-modal-summary">
+                <i
+                  className={`status-dot ${actionDotTone(selected.action, selected.status)}`}
+                  aria-hidden="true"
+                />
+                <strong>{actionText(selected.action)}</strong>
+                <code className="muted-code">#{selected.id}</code>
+                <span className="kv-sep">·</span>
+                <span>{auditTime(selected.created_at, true)}</span>
+                <span className="kv-sep">·</span>
+                <span className={selected.status === 'error' ? 'audit-status-err' : undefined}>
+                  {selected.status === 'success' ? '执行成功' : '执行失败'}
+                </span>
+              </div>
+              <button
+                type="button"
+                className={
+                  'primary mgmt-compact-btn' + (copiedToken === 'modal' ? ' is-copied-solid' : '')
+                }
+                onClick={() =>
+                  void handleCopyForAi(
+                    selectedAiBlock,
+                    'modal',
+                    `已复制事件 #${selected.id} 完整 AI 诊断信息`,
+                  )
+                }
+              >
+                {copiedToken === 'modal' ? <Check size={14} /> : <Copy size={14} />}
+                <span>
+                  {copiedToken === 'modal' ? '已复制完整 AI 诊断信息' : '复制完整 AI 诊断信息'}
+                </span>
+              </button>
             </div>
-            {selected.can_rollback ? (
-              <DialogButtons
-                close={() => setSelected(undefined)}
-                busy={busy}
-                action="回滚此操作"
-                danger
-              />
-            ) : (
-              <footer className="actions">
-                <button type="button" className="primary" onClick={() => setSelected(undefined)}>
-                  关闭
-                </button>
-              </footer>
+
+            <dl className="audit-detail-grid">
+              <div>
+                <dt>资源 ID</dt>
+                <dd>
+                  <code>{selected.asset_id}</code>
+                  {assetById.get(selected.asset_id)?.name &&
+                    assetById.get(selected.asset_id)?.name !== selected.asset_id && (
+                      <span className="audit-friendly-name">
+                        （{assetById.get(selected.asset_id)!.name}）
+                      </span>
+                    )}
+                </dd>
+              </div>
+              <div>
+                <dt>作用域与工具</dt>
+                <dd>
+                  {selectedScope?.primary}
+                  {selected.tool && (
+                    <code className="muted-code">
+                      {' '}
+                      ({selected.target_id} / {selected.tool})
+                    </code>
+                  )}
+                </dd>
+              </div>
+            </dl>
+
+            {selected.destination && (
+              <div className="audit-detail-block">
+                <small>目标软连接路径</small>
+                <CopyPath text={selected.destination} />
+              </div>
             )}
-          </form>
+
+            {selectedSource && (
+              <div className="audit-detail-block">
+                <small>资源源路径</small>
+                <CopyPath text={selectedSource} />
+              </div>
+            )}
+
+            {selected.before_source && (
+              <div className="audit-detail-block">
+                <small>变更前源路径</small>
+                <CopyPath text={selected.before_source} />
+              </div>
+            )}
+
+            {selectedBackup && (
+              <div className="audit-detail-block">
+                <small>原件备份路径</small>
+                <CopyPath text={selectedBackup} />
+              </div>
+            )}
+
+            {selected.message && selected.message !== selectedBackup && (
+              <div className="audit-detail-block">
+                <small>{selected.status === 'error' ? '错误诊断信息' : '执行说明'}</small>
+                {isAbsoluteFilePath(selected.message) ? (
+                  <CopyPath text={selected.message} />
+                ) : (
+                  <div
+                    className={
+                      'audit-msg-box' + (selected.status === 'error' ? ' is-error' : '')
+                    }
+                  >
+                    {selected.message}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="audit-detail-block">
+              <div className="audit-ai-head">
+                <small>AI 诊断与反向恢复上下文预览（Markdown / JSON）</small>
+              </div>
+              <pre className="audit-ai-pre">
+                <code>{selectedAiBlock}</code>
+              </pre>
+            </div>
+
+            <Alert>{error}</Alert>
+          </div>
+          <footer className="actions">
+            <button type="button" onClick={() => setSelected(undefined)}>
+              关闭
+            </button>
+          </footer>
         </Modal>
       )}
     </div>

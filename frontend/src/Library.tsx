@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import {
   ArrowUpRight,
   Bot,
+  Check,
   CodeXml,
   FilePlus2,
   FileText,
@@ -31,6 +32,7 @@ import { Alert, DialogButtons, Modal, PathField, ResourceIcon, Select, useTask }
 import { globalResourcePath } from './toolPaths'
 import { CatalogView, readFilters } from './CatalogView'
 import { AssignPicker } from './Assignments'
+import { allWorkspaceTags } from './TagManagerModal'
 import './local-editor.css'
 
 const starters = {
@@ -60,6 +62,19 @@ function MetaFields({
 }) {
   const { data } = useHub()
   const categories = useId()
+  const allTags = allWorkspaceTags(data)
+  const currentTags = [...new Set(metadata(tags))]
+  const activeSet = new Set(currentTags)
+  const pillTags = [...new Set([...allTags, ...currentTags])]
+
+  function toggleTag(target: string) {
+    if (disabled) return
+    const next = activeSet.has(target)
+      ? currentTags.filter((item) => item !== target)
+      : [...currentTags, target]
+    setTags(next.join('，'))
+  }
+
   return (
     <div className="fields">
       <label>
@@ -81,12 +96,35 @@ function MetaFields({
       <label>
         场景标签
         <input
-          placeholder="例如 React，必要时用逗号分隔"
+          placeholder="输入新标签（逗号分隔）或点击下方标签"
           disabled={disabled}
           value={tags}
           onChange={(e) => setTags(e.target.value)}
         />
       </label>
+      {pillTags.length > 0 && (
+        <div className="tag-picker-group" role="group" aria-label="点击切换已有标签">
+          <span className="tag-picker-hint">已有标签（点击切换）：</span>
+          <div className="tag-picker-pills">
+            {pillTags.map((t) => {
+              const active = activeSet.has(t)
+              return (
+                <button
+                  type="button"
+                  key={t}
+                  disabled={disabled}
+                  aria-pressed={active}
+                  className={'tag-pill-toggle' + (active ? ' is-active' : '')}
+                  onClick={() => toggleTag(t)}
+                >
+                  {active ? <Check /> : <Plus />}
+                  <span>{t}</span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -499,25 +537,17 @@ function LabelEditor({ asset, close }: { asset: Asset; close: () => void }) {
               </small>
             </div>
           </div>
-          <MetaFields {...{ category, setCategory, tags, setTags }} />
+          <MetaFields {...{ category, setCategory, tags, setTags, disabled: busy }} />
           <label>
             用途简述
             <input
               maxLength={160}
+              disabled={busy}
               placeholder="用一句话说明它适合处理什么任务"
               value={summary}
               onChange={(e) => setSummary(e.target.value)}
             />
           </label>
-          {metadata(tags).length > 0 && (
-            <div className="chips">
-              {[...new Set(metadata(tags))].map((t) => (
-                <span className="chip" key={t}>
-                  {t}
-                </span>
-              ))}
-            </div>
-          )}
           <small>仅更新 meta.toml，保留原文和来源信息。</small>
           <Alert>{error}</Alert>
         </div>

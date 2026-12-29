@@ -13,11 +13,13 @@ import {
   RotateCcw,
   SearchX,
   Settings2,
+  Tags,
 } from 'lucide-react'
 import { toolNames, type Asset, type Detail } from './api'
 import { ResourceSheet } from './ResourceSheet'
 import { hasDifference, LibraryBar, UpdateBadge, type LibraryUpstream } from './Sources'
 import { ResourceGroupDialog } from './ResourceGroupDialog'
+import { TagManagerModal, allWorkspaceTags } from './TagManagerModal'
 import {
   assignments,
   categoryOptions,
@@ -35,7 +37,6 @@ import {
   scopeNames,
   scopeOptions,
   sourceLabels,
-  tagOptions,
   toggleVisible,
   toolFilterOptions,
   upstreamOptions,
@@ -54,6 +55,43 @@ const validSortModes: SortBy[] = ['name', 'updated', 'assigned']
 function readStoredMode<T extends string>(key: string, allowed: T[], fallback: T): T {
   const value = storageGet(key) as T | null
   return value && allowed.includes(value) ? value : fallback
+}
+
+function readNullableStoredSet(key: string): Set<string> | null {
+  const raw = storageGet(key)
+  if (raw === null) return null
+  try {
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed)
+      ? new Set(parsed.filter((item): item is string => typeof item === 'string'))
+      : null
+  } catch {
+    return null
+  }
+}
+
+function useGridCollapsedSet(
+  groupBy: GroupBy,
+  allGroupKeys: string[],
+): [Set<string>, (updater: Set<string> | ((previous: Set<string>) => Set<string>)) => void] {
+  const storageKey = 'lsh-collapsed:catalog-grid:' + groupBy
+  const [byKey, setByKey] = useState<Record<string, Set<string> | null>>(() => ({
+    [storageKey]: readNullableStoredSet(storageKey),
+  }))
+  const stored = Object.hasOwn(byKey, storageKey) ? byKey[storageKey] : readNullableStoredSet(storageKey)
+  const effective = useMemo(() => stored ?? new Set(allGroupKeys), [stored, allGroupKeys])
+  function update(updater: Set<string> | ((previous: Set<string>) => Set<string>)) {
+    setByKey((prevMap) => {
+      const prevStored = Object.hasOwn(prevMap, storageKey)
+        ? prevMap[storageKey]
+        : readNullableStoredSet(storageKey)
+      const base = prevStored ?? new Set(allGroupKeys)
+      const next = typeof updater === 'function' ? updater(base) : updater
+      storageSet(storageKey, JSON.stringify([...next]))
+      return { ...prevMap, [storageKey]: next }
+    })
+  }
+  return [effective, update]
 }
 
 export function readFilters(): Filters {
@@ -101,7 +139,7 @@ export function CatalogView({
   assign,
 }: Props) {
   const {
-    data: { assets, targets, platform },
+    data: { assets, targets, platform, tags: workspaceTags },
     checked,
     setChecked,
   } = useHub()
@@ -114,9 +152,10 @@ export function CatalogView({
   const [changedOnly, setChangedOnly] = useState(false)
   const groupBy: GroupBy = current.groupBy || 'source'
   const sort: SortBy = current.sort || 'name'
-  const [persistedCollapsed, setPersistedCollapsed] = usePersistedSet('lsh-collapsed:catalog:' + groupBy)
+  const [persistedListCollapsed, setPersistedListCollapsed] = usePersistedSet('lsh-collapsed:catalog:' + groupBy)
   const [tempCollapsed, setTempCollapsed] = useState<Set<string>>(new Set())
   const [managing, setManaging] = useState<Asset[]>()
+  const [tagManagerOpen, setTagManagerOpen] = useState(false)
 
   const { kind, category, query, tag, scope, origin, upstream, tool = '' } = current
   const assigned = useMemo(() => assignments(assets, targets), [assets, targets])
@@ -124,7 +163,6 @@ export function CatalogView({
   const selected = useMemo(() => assets.filter((a) => checked.has(a.id)), [assets, checked])
   const reviewing = review && !!selected.length
   const useTemporaryCollapse = reviewing || changedOnly || query.trim() !== ''
-  const collapsed = useTemporaryCollapse ? tempCollapsed : persistedCollapsed
 
   useEffect(() => {
     setTempCollapsed(new Set())
@@ -157,11 +195,23 @@ export function CatalogView({
     () => typed.filter((a) => matchesTool(a, targets, '-none')).length,
     [typed, targets],
   )
+  const allTags = useMemo(
+    () => allWorkspaceTags({ assets, tags: workspaceTags }),
+    [assets, workspaceTags],
+  )
   const scopedForTags = useMemo(
     () => typed.filter((a) => !category || (a.category || '未分类') === category),
     [typed, category],
   )
-  const choices = useMemo(() => tagOptions(scopedForTags), [scopedForTags])
+  const choices = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const name of allTags) counts.set(name, 0)
+    for (const asset of scopedForTags) {
+      for (const item of asset.tags) counts.set(item, 1 + (counts.get(item) || 0))
+    }
+    if (tag && !counts.has(tag)) counts.set(tag, 0)
+    return [...counts].sort(([a, ac], [b, bc]) => bc - ac || a.localeCompare(b, 'zh'))
+  }, [allTags, scopedForTags, tag])
   const filtered = useMemo(
     () => results(assets, current, assigned, targets),
     [assets, current, assigned, targets],
@@ -177,6 +227,13 @@ export function CatalogView({
     () => groupResourcesBy(visible, groupBy, assigned, targets),
     [visible, groupBy, assigned, targets],
   )
+  const allGroupKeys = useMemo(() => grouped.map((group) => group.key), [grouped])
+  const [persistedGridCollapsed, setPersistedGridCollapsed] = useGridCollapsedSet(groupBy, allGroupKeys)
+  const collapsed = useTemporaryCollapse
+    ? tempCollapsed
+    : list
+      ? persistedListCollapsed
+      : persistedGridCollapsed
   const flatMode = groupBy === 'none'
   const allCollapsed = !flatMode && grouped.length > 0 && grouped.every((group) => collapsed.has(group.key))
   const browsable = useMemo(() => {
@@ -219,11 +276,13 @@ export function CatalogView({
       targets,
     )
     if (targetGroups.length) {
-      setPersistedCollapsed((prev) => {
+      const uncollapse = (prev: Set<string>) => {
         const next = new Set(prev)
         for (const g of targetGroups) next.delete(g.key)
         return next
-      })
+      }
+      setPersistedListCollapsed(uncollapse)
+      setPersistedGridCollapsed(uncollapse)
     }
     const frame = requestAnimationFrame(() => {
       index.current
@@ -248,7 +307,8 @@ export function CatalogView({
 
   function setCollapsedState(updater: Set<string> | ((previous: Set<string>) => Set<string>)) {
     if (useTemporaryCollapse) setTempCollapsed(updater)
-    else setPersistedCollapsed(updater)
+    else if (list) setPersistedListCollapsed(updater)
+    else setPersistedGridCollapsed(updater)
   }
 
   function chooseTopic(name: string) {
@@ -526,7 +586,7 @@ export function CatalogView({
                 ))}
                 <option value="-none">未分配 ({unassignedToolCount})</option>
               </Select>
-              {(choices.length > 0 || tag) && (
+              {(allTags.length > 0 || tag) && (
                 <Select label="按标签筛选" value={tag} onChange={(v) => update({ tag: v })}>
                   <option value="">全部标签 ({choices.length})</option>
                   {choices.map(([name, count]) => (
@@ -536,6 +596,15 @@ export function CatalogView({
                   ))}
                 </Select>
               )}
+              <button
+                type="button"
+                className="tag-manage-btn"
+                title="管理标签（新建、重命名、删除与批量关联资源）"
+                onClick={() => setTagManagerOpen(true)}
+              >
+                <Tags />
+                <span>标签管理</span>
+              </button>
               {(active || changedOnly) && (
                 <button
                   type="button"
@@ -735,6 +804,9 @@ export function CatalogView({
                       `${s.target.name}（${s.tools.map((t) => toolNames[t]).join('、')}）`,
                   )
                   .join('；')
+                const compactTile = !list && closed
+                const previewAssets =
+                  group.assets.length > 4 ? group.assets.slice(0, 3) : group.assets.slice(0, 4)
                 return (
                   <section
                     key={group.key}
@@ -781,7 +853,8 @@ export function CatalogView({
                             className="resource-group-auto"
                             title={'已自动纳入：' + subHint}
                           >
-                            已自动纳入{groupSubs.length > 1 ? ` · ${groupSubs.length}` : ''}
+                            {compactTile ? '自动' : '已自动纳入'}
+                            {groupSubs.length > 1 ? ` · ${groupSubs.length}` : ''}
                           </small>
                         )}
                         <code className="resource-group-count">
@@ -789,76 +862,105 @@ export function CatalogView({
                           {ids.length}
                         </code>
                       </button>
-                      {!choosing && grouped.length > 1 && (
-                        <button
-                          type="button"
-                          className="icon-btn small resource-group-solo"
-                          title={'仅展开「' + group.title + '」并折叠其余分组'}
-                          aria-label={'仅展开 ' + group.title}
-                          onClick={() => toggleGroup(group, true)}
-                        >
-                          <Focus />
-                        </button>
-                      )}
-                      {!choosing && isSourceGroup && group.assets[0]?.upstream && (
-                        <button
-                          type="button"
-                          className="icon-btn small resource-group-action"
-                          disabled={manager.locked}
-                          aria-label={'预览更新 ' + group.title}
-                          title={'预览本组更新 · ' + group.title}
-                          onClick={() => manager.previewGroup(group.assets)}
-                        >
-                          <CloudDownload />
-                        </button>
-                      )}
-                      {!choosing && isSourceGroup && group.custom && (
-                        <button
-                          type="button"
-                          className="icon-btn small resource-group-action"
-                          title={'在「' + group.title + '」中新建资源'}
-                          aria-label={'在分组中新建 ' + group.title}
-                          onClick={() => create(group.title)}
-                        >
-                          <Plus />
-                        </button>
-                      )}
-                      {!choosing && (
-                        <button
-                          type="button"
-                          className="resource-group-assign resource-group-assign-pill"
-                          aria-label={`分配 ${groupLabel}，${managementScope} ${ids.length} 项`}
-                          title={
-                            subscribable
-                              ? `整组分配或开启自动纳入（${group.title}）`
-                              : `分配${managementScope} ${ids.length} 项`
-                          }
-                          onClick={() => assign(group.assets.map((a) => a.id), subscribable ? group : undefined)}
-                        >
-                          <Link2 />
-                          <span>
-                            {subscribable
-                              ? '分配 / 自动纳入'
-                              : managementScope === '本组'
-                                ? '整组分配'
-                                : '分配'}
-                          </span>
-                        </button>
-                      )}
-                      {isSourceGroup && (
-                        <button
-                          type="button"
-                          className="icon-btn small resource-group-manage"
-                          aria-label={
-                            '管理本组资源 ' + groupLabel + '，' + managementScope + ' ' + ids.length + ' 项'
-                          }
-                          title={'管理本组资源（' + managementScope + ' ' + ids.length + ' 项）'}
-                          onClick={() => setManaging(group.assets)}
-                        >
-                          <Settings2 />
-                        </button>
-                      )}
+                      <div className="resource-group-actions">
+                        {!choosing && !compactTile && grouped.length > 1 && (
+                          <button
+                            type="button"
+                            className="icon-btn small resource-group-solo"
+                            title={'仅展开「' + group.title + '」并折叠其余分组'}
+                            aria-label={'仅展开 ' + group.title}
+                            onClick={() => toggleGroup(group, true)}
+                          >
+                            <Focus />
+                          </button>
+                        )}
+                        {!choosing && !compactTile && isSourceGroup && group.assets[0]?.upstream && (
+                          <button
+                            type="button"
+                            className="icon-btn small resource-group-action"
+                            disabled={manager.locked}
+                            aria-label={'预览更新 ' + group.title}
+                            title={'预览本组更新 · ' + group.title}
+                            onClick={() => manager.previewGroup(group.assets)}
+                          >
+                            <CloudDownload />
+                          </button>
+                        )}
+                        {!choosing && !compactTile && isSourceGroup && group.custom && (
+                          <button
+                            type="button"
+                            className="icon-btn small resource-group-action"
+                            title={'在「' + group.title + '」中新建资源'}
+                            aria-label={'在分组中新建 ' + group.title}
+                            onClick={() => create(group.title)}
+                          >
+                            <Plus />
+                          </button>
+                        )}
+                        {!choosing && (
+                          <button
+                            type="button"
+                            className="resource-group-assign resource-group-assign-pill"
+                            aria-label={`分配 ${groupLabel}，${managementScope} ${ids.length} 项`}
+                            title={
+                              subscribable
+                                ? `整组分配或开启自动纳入（${group.title}）`
+                                : `分配${managementScope} ${ids.length} 项`
+                            }
+                            onClick={() =>
+                              assign(
+                                group.assets.map((a) => a.id),
+                                subscribable ? group : undefined,
+                              )
+                            }
+                          >
+                            <Link2 />
+                            <span>
+                              {compactTile
+                                ? '分配'
+                                : subscribable
+                                  ? '分配 / 自动纳入'
+                                  : managementScope === '本组'
+                                    ? '整组分配'
+                                    : '分配'}
+                            </span>
+                          </button>
+                        )}
+                        {isSourceGroup && (
+                          <button
+                            type="button"
+                            className="icon-btn small resource-group-manage"
+                            aria-label={
+                              '管理本组资源 ' + groupLabel + '，' + managementScope + ' ' + ids.length + ' 项'
+                            }
+                            title={'管理本组资源（' + managementScope + ' ' + ids.length + ' 项）'}
+                            onClick={() => setManaging(group.assets)}
+                          >
+                            <Settings2 />
+                          </button>
+                        )}
+                      </div>
                     </div>
+                    {compactTile && (
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        className="collection-preview"
+                        aria-label={'展开 ' + groupLabel + '，包含 ' + ids.length + ' 项资源'}
+                        title={'点击展开「' + group.title + '」（共 ' + ids.length + ' 项）'}
+                        onClick={(event) => toggleGroup(group, event.altKey)}
+                      >
+                        {previewAssets.map((item) => (
+                          <span key={item.id} className="collection-preview-chip">
+                            <ResourceIcon kind={item.kind} category={item.category} />
+                            <span className="collection-preview-name">{item.name}</span>
+                          </span>
+                        ))}
+                        {group.assets.length > 4 && (
+                          <span className="collection-preview-more">+{group.assets.length - 3} 项</span>
+                        )}
+                      </button>
+                    )}
                     <div id={groupId} className="resource-group-items" hidden={closed}>
                       {!closed && group.assets.map((a) => renderResourceItem(a, group.title))}
                     </div>
@@ -897,6 +999,17 @@ export function CatalogView({
           </Modal>
         )}
         {managing && <ResourceGroupDialog assets={managing} close={() => setManaging(undefined)} />}
+        {tagManagerOpen && (
+          <TagManagerModal
+            initialTag={tag}
+            activeFilterTag={tag}
+            onFilterTag={(nextTag, shouldClose) => {
+              update({ tag: nextTag })
+              if (shouldClose) setTagManagerOpen(false)
+            }}
+            close={() => setTagManagerOpen(false)}
+          />
+        )}
       </div>
     </>
   )

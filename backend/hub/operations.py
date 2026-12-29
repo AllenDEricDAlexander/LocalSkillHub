@@ -66,6 +66,25 @@ class AssetRef(Body):
     asset_id: str
 
 
+class TagCreate(Body):
+    name: str
+    asset_ids: list[str] = Field(default_factory=list)
+
+
+class TagRename(Body):
+    old_name: str
+    new_name: str
+
+
+class TagDelete(Body):
+    name: str
+
+
+class TagSetAssets(Body):
+    name: str
+    asset_ids: list[str]
+
+
 class Metadata(AssetRef):
     category: Text
     tags: list[Text]
@@ -189,6 +208,10 @@ class Operations:
             "asset_create_batch": (AssetCreateBatch, self.asset_create_batch),
             "asset_labels": (Metadata, self.asset_labels),
             "asset_remove": (AssetRef, self.asset_remove),
+            "tag_create": (TagCreate, self.tag_create),
+            "tag_rename": (TagRename, self.tag_rename),
+            "tag_delete": (TagDelete, self.tag_delete),
+            "tag_set_assets": (TagSetAssets, self.tag_set_assets),
             "resource_group": (ResourceGroup, self.resource_group),
             "project_create": (Project, self.project_create),
             "project_edit": (Project, self.project_edit),
@@ -269,6 +292,22 @@ class Operations:
             return catalog.update_metadata(
                 self.root, item.asset_id, item.category, item.tags, item.summary, item.updated_at
             )
+
+    def tag_create(self, item: TagCreate):
+        with self.hub.lock:
+            return catalog.tag_create(self.root, item.name, item.asset_ids)
+
+    def tag_rename(self, item: TagRename):
+        with self.hub.lock:
+            return catalog.tag_rename(self.root, item.old_name, item.new_name)
+
+    def tag_delete(self, item: TagDelete):
+        with self.hub.lock:
+            return catalog.tag_delete(self.root, item.name)
+
+    def tag_set_assets(self, item: TagSetAssets):
+        with self.hub.lock:
+            return catalog.tag_set_assets(self.root, item.name, item.asset_ids)
 
     def asset_create_batch(self, item: AssetCreateBatch):
         with self.hub.lock:
@@ -399,6 +438,10 @@ class Operations:
     def git_publish(self, item: Publish):
         with self.hub.lock:
             assets, issues = catalog.inventory(self.root)
+            try:
+                catalog.list_tags(self.root, assets)
+            except ValueError as exc:
+                issues.append(f"tags.toml: {exc}")
             known = {a["id"] for a in assets}
             missing = {
                 key for t in self.cfg.targets() for ids in t["assignments"].values() for key in ids

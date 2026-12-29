@@ -1057,7 +1057,19 @@ def _rollback_eligible(db: sqlite3.Connection, event: sqlite3.Row) -> bool:
         return False
 
 
+def _parse_record(raw: str | None) -> dict | None:
+    if not raw:
+        return None
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
 def _event_row(db: sqlite3.Connection, event: sqlite3.Row, can_rollback: bool | None = None) -> dict:
+    before_rec = _parse_record(event["before_record"])
+    after_rec = _parse_record(event["after_record"])
     row = {
         field: event[field]
         for field in (
@@ -1072,6 +1084,13 @@ def _event_row(db: sqlite3.Connection, event: sqlite3.Row, can_rollback: bool | 
             "message",
         )
     }
+    row["source"] = (after_rec or before_rec or {}).get("source", "")
+    row["before_source"] = (
+        (before_rec or {}).get("source", "")
+        if before_rec and after_rec and before_rec.get("source") != after_rec.get("source")
+        else ""
+    )
+    row["backup_path"] = event["backup_path"] or ""
     row["can_rollback"] = _rollback_eligible(db, event) if can_rollback is None else can_rollback
     return row
 

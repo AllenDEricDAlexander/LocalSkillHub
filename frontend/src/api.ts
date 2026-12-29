@@ -96,6 +96,7 @@ export interface Workspace {
   default_project_dirs: Record<Tool, string>
   targets: Project[]
   assets: Asset[]
+  tags?: string[]
   issues: string[]
   plan: LinkRow[]
   revision: string
@@ -109,6 +110,9 @@ export type HistoryRow = {
   target_id: string
   tool: Tool
   tools?: Tool[]
+  source?: string
+  before_source?: string
+  backup_path?: string
   destination: string
   status: 'success' | 'error'
   message: string
@@ -233,6 +237,10 @@ type HubOperation =
   | 'upstream_apply'
   | 'upstream_bind'
   | 'upstream_discard'
+  | 'tag_create'
+  | 'tag_rename'
+  | 'tag_delete'
+  | 'tag_set_assets'
 
 export function hub<T>(operation: HubOperation, data: Record<string, unknown> = {}): Promise<T> {
   return invoke<T>('hub', { operation, data })
