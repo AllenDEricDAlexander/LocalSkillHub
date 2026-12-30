@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Folder, Globe2, Sparkles } from 'lucide-react'
-import { actionable, actionLabels, assignedIds, hub, linkedToolNames, toolNames, tools, type ActionResult, type Asset, type Assignment, type LinkRow, type Tool, type Workspace } from '../platform/api'
+import { actionable, actionLabels, assignedIds, hub, linkedToolNames, toolNames, visibleTools, type ActionResult, type Asset, type Assignment, type LinkRow, type Tool, type Workspace } from '../platform/api'
 import { assignments, scopeDetails, sourceLabel, type ResourceGroup } from '../library/catalog'
 import { FlatToolBar, groupAssignedIds, prioritizeDisplayTools } from '../components/ToolSelect'
 import { changedDraftTools, initialDraft, isGroupSubscribed, resolveDraft, sameDraft, type AssignmentDraft } from './assignmentModel'
@@ -19,9 +19,22 @@ export function AssignPicker({
   close: () => void
 }) {
   const { data, refresh, setChecked } = useHub()
+  const toolOrder = useMemo(() => {
+    const vis = visibleTools(data.order)
+    // If assigning a Codex Subagent when Codex happens to be hidden, still include Codex so it can be assigned.
+    if (ids.some((id) => id.startsWith('subagent/')) && !vis.includes('codex')) {
+      return [...vis, 'codex' as Tool]
+    }
+    return vis
+  }, [data.order, ids])
   const { busy, run, error } = useTask()
   const [targets, setTargets] = useState(data.targets)
-  const [activeTool, setActiveTool] = useState<Tool>('codex')
+  const [activeTool, setActiveTool] = useState<Tool>(() => {
+    const firstCompat = toolOrder.find((t) =>
+      t === 'codex' ? ids.length > 0 : ids.some((id) => id.startsWith('skill/')),
+    )
+    return firstCompat ?? 'codex'
+  })
   const [draft, setDraft] = useState<Record<string, AssignmentDraft>>(() =>
     Object.fromEntries(targets.map((t) => [t.id, initialDraft(t)])),
   )
@@ -85,8 +98,8 @@ export function AssignPicker({
   const compatible = (tool: Tool) => (tool === 'codex' ? ids : ids.filter((id) => id.startsWith('skill/')))
   const allowed = compatible(activeTool)
   const availableTools = useMemo(
-    () => tools.filter((tool) => compatible(tool).length > 0),
-    [ids],
+    () => toolOrder.filter((tool) => compatible(tool).length > 0),
+    [ids, toolOrder],
   )
   const installName = (a: Asset) => a.kind + '/' + a.name.toLowerCase()
   const compatibleAssets = selectedAssets.filter((a) => allowed.includes(a.id))

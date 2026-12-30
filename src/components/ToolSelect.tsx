@@ -1,9 +1,18 @@
-import { assignedIds, toolNames, tools, type Assignment, type Tool } from '../platform/api'
+import { useState } from 'react'
+import { ArrowUpDown } from 'lucide-react'
+import { assignedIds, moveArrayItem, toolNames, tools, type Assignment, type Tool } from '../platform/api'
 import { Select } from './ui'
 
 const PRIORITY_TOOLS: readonly Tool[] = ['codex', 'agy', 'gemini', 'opencode', 'copilot', 'claude']
 
-export function prioritizeDisplayTools(toolList: readonly Tool[]): Tool[] {
+export function prioritizeDisplayTools(
+  toolList: readonly Tool[],
+  customToolOrder?: readonly Tool[],
+): Tool[] {
+  if (customToolOrder?.length) {
+    const rank = new Map(customToolOrder.map((t, i) => [t, i]))
+    return [...toolList].sort((a, b) => (rank.get(a) ?? 999) - (rank.get(b) ?? 999))
+  }
   const set = new Set(toolList)
   const head = PRIORITY_TOOLS.filter((t) => set.has(t))
   const rest = toolList.filter((t) => !head.includes(t))
@@ -53,11 +62,13 @@ function displayProjectDir(raw: string) {
 export function projectDirectoryGroups(
   projectDirs: Partial<Record<Tool, string>> | undefined,
   platform: string,
+  customToolOrder?: readonly Tool[],
 ): ProjectDirectoryGroup[] {
   const map = new Map<string, { dir: string; tools: Tool[] }>()
   const unconfigured: Tool[] = []
+  const iterTools = customToolOrder?.length ? customToolOrder : tools
 
-  for (const tool of tools) {
+  for (const tool of iterTools) {
     const raw = projectDirs?.[tool] ?? ''
     const norm = normalizeProjectDirKey(raw, platform)
     if (!norm) {
@@ -75,8 +86,12 @@ export function projectDirectoryGroups(
   const groups: ProjectDirectoryGroup[] = []
 
   for (const [norm, entry] of map.entries()) {
-    const ordered = prioritizeDisplayTools(entry.tools)
-    const primary = entry.tools.includes('codex') ? 'codex' : entry.tools[0]
+    const ordered = prioritizeDisplayTools(entry.tools, customToolOrder)
+    const primary = customToolOrder?.length
+      ? entry.tools[0]
+      : entry.tools.includes('codex')
+        ? 'codex'
+        : entry.tools[0]
     const isShared = entry.tools.length > 1
     const fullToolsList = ordered.map((t) => toolNames[t]).join('、')
 
@@ -214,6 +229,9 @@ export function FlatToolBar({
   dirtyTools,
   disabled = false,
   ariaLabel = '分配工具',
+  hiddenCount = 0,
+  onReorderTools,
+  onOpenOrderModal,
 }: {
   value: Tool
   change: (tool: Tool) => void
@@ -222,10 +240,17 @@ export function FlatToolBar({
   dirtyTools?: ReadonlySet<Tool>
   disabled?: boolean
   ariaLabel?: string
+  hiddenCount?: number
+  onReorderTools?: (next: Tool[]) => void
+  onOpenOrderModal?: () => void
 }) {
+  const [dragIdx, setDragIdx] = useState<number | null>(null)
+  const [overIdx, setOverIdx] = useState<number | null>(null)
+  const canDrag = Boolean(onReorderTools) && !disabled && available.length > 1
+
   return (
     <div className="wb-flat-tool-bar" role="group" aria-label={ariaLabel}>
-      {available.map((tool) => {
+      {available.map((tool, idx) => {
         const count = countOf(tool)
         const isDirty = dirtyTools?.has(tool) ?? false
         const active = value === tool
@@ -235,10 +260,42 @@ export function FlatToolBar({
             key={tool}
             type="button"
             value={tool}
+            draggable={canDrag}
+            onDragStart={canDrag ? () => setDragIdx(idx) : undefined}
+            onDragOver={
+              canDrag
+                ? (e) => {
+                    e.preventDefault()
+                    if (overIdx !== idx) setOverIdx(idx)
+                  }
+                : undefined
+            }
+            onDragEnd={
+              canDrag
+                ? () => {
+                    setDragIdx(null)
+                    setOverIdx(null)
+                  }
+                : undefined
+            }
+            onDrop={
+              canDrag
+                ? (e) => {
+                    e.preventDefault()
+                    if (dragIdx !== null && dragIdx !== idx) {
+                      onReorderTools?.(moveArrayItem(available, dragIdx, idx))
+                    }
+                    setDragIdx(null)
+                    setOverIdx(null)
+                  }
+                : undefined
+            }
             className={
               'wb-tool-chip' +
               (hasItems ? ' has-items' : ' is-empty') +
-              (isDirty ? ' is-dirty' : '')
+              (isDirty ? ' is-dirty' : '') +
+              (dragIdx === idx ? ' is-dragging' : '') +
+              (overIdx === idx && dragIdx !== idx ? ' is-drag-over' : '')
             }
             data-dirty={isDirty || undefined}
             aria-pressed={active}
@@ -248,6 +305,7 @@ export function FlatToolBar({
               toolNames[tool] +
               `（已选 ${count} 项` +
               (isDirty ? '，有未保存修改' : '') +
+              (canDrag ? ' · 可直接拖拽排序' : '') +
               '）'
             }
           >
@@ -257,6 +315,19 @@ export function FlatToolBar({
           </button>
         )
       })}
+      {onOpenOrderModal && (
+        <button
+          type="button"
+          className="wb-tool-chip wb-tool-sort-trigger"
+          disabled={disabled}
+          onClick={onOpenOrderModal}
+          title="管理全局工具排序与显示/隐藏（全站同步生效）"
+          aria-label="全局工具排序与显示"
+        >
+          <ArrowUpDown size={12.5} />
+          <span>{hiddenCount > 0 ? `工具管理 (已藏 ${hiddenCount})` : '工具排序 / 隐藏'}</span>
+        </button>
+      )}
     </div>
   )
 }

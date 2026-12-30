@@ -35,6 +35,7 @@ function gitChangeFileLabel(rawPath: string) {
   if (normalized === 'targets/global.toml') return '全局 Skill 分配清单'
   if (normalized === 'targets/mcp.toml') return 'MCP 工具分配清单'
   if (normalized === 'targets/plugins.toml') return 'Plugin 工具分配清单'
+  if (normalized === 'targets/order.toml') return '全局自定义排序配置'
   if (normalized.startsWith('targets/') && normalized.endsWith('.toml')) return '项目分配清单'
   if (normalized.startsWith('library/mcp/')) return 'MCP 服务配置'
   if (normalized.startsWith('library/plugin/')) return 'Plugin 扩展包'

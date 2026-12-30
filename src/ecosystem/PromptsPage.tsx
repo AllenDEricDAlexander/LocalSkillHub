@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowDownToLine,
+  ArrowUpDown,
   ArrowUpFromLine,
   FileText,
   FolderInput,
+  GripVertical,
   LoaderCircle,
   RefreshCw,
   Save,
@@ -11,14 +13,19 @@ import {
 } from 'lucide-react'
 import {
   errorText,
+  hiddenToolsSet,
   hub,
+  moveArrayItem,
+  orderedTools,
   toolNames,
+  visibleTools,
   type PromptToolItem,
   type PromptToolState,
   type PromptsStatus,
   type Tool,
 } from '../platform/api'
 import { useHub } from '../app/state'
+import { ToolOrderModal } from '../components/OrderModals'
 import { Alert, CopyPath, Loading, Modal, Select } from '../components/ui'
 
 const stateLabels: Record<PromptToolState, string> = {
@@ -55,10 +62,15 @@ function parentDir(filePath: string) {
 }
 
 export function PromptsPage() {
-  const { notify, refresh: refreshWorkspace } = useHub()
+  const { data, notify, refresh: refreshWorkspace } = useHub()
+  const hiddenSet = useMemo(() => hiddenToolsSet(data.order), [data.order])
+  const allOrderedTools = useMemo(() => orderedTools(data.order), [data.order])
   const [targetId, setTargetId] = useState('global')
   const [status, setStatus] = useState<PromptsStatus>()
-  const [activeTool, setActiveTool] = useState<Tool>('claude')
+  const [activeTool, setActiveTool] = useState<Tool>(() => visibleTools(data.order)[0] ?? 'claude')
+  const [toolOrderOpen, setToolOrderOpen] = useState(false)
+  const [dragToolIdx, setDragToolIdx] = useState<number | null>(null)
+  const [overToolIdx, setOverToolIdx] = useState<number | null>(null)
   const [drafts, setDrafts] = useState<Partial<Record<Tool, string>>>({})
   const [busy, setBusy] = useState(true)
   const [acting, setActing] = useState(false)
@@ -86,9 +98,18 @@ export function PromptsPage() {
     void load(targetId)
   }, [targetId])
 
+  const visiblePromptTools = useMemo(() => {
+    if (!status) return []
+    const filtered = status.tools.filter((t) => !hiddenSet.has(t.tool))
+    return filtered.length ? filtered : status.tools
+  }, [status, hiddenSet])
+
   const current: PromptToolItem | undefined = useMemo(
-    () => status?.tools.find((t) => t.tool === activeTool) ?? status?.tools[0],
-    [status, activeTool],
+    () =>
+      visiblePromptTools.find((t) => t.tool === activeTool) ??
+      visiblePromptTools[0] ??
+      status?.tools[0],
+    [visiblePromptTools, status, activeTool],
   )
 
   const baseContent = current
@@ -244,7 +265,10 @@ export function PromptsPage() {
           {status && (
             <div className="mgmt-topbar-metrics" aria-label="默认提示词概览">
               <span>
-                已托管 <strong>{status.managed_count}/15</strong>
+                已托管{' '}
+                <strong>
+                  {visiblePromptTools.filter((t) => t.hub_exists).length}/{visiblePromptTools.length}
+                </strong>
               </span>
               <i aria-hidden="true" />
               <span>
@@ -339,10 +363,19 @@ export function PromptsPage() {
           <aside className="eco-rail" aria-label="15 工具默认提示词列表">
             <div className="eco-rail-group" role="group" aria-label="按工具独立编辑">
               <div className="eco-rail-heading">
-                <span>各工具独立提示词</span>
-                <span>{status.tools.length}</span>
+                <span>各工具提示词 ({visiblePromptTools.length})</span>
+                <button
+                  type="button"
+                  className="link"
+                  style={{ fontSize: 11.5, minHeight: 0, padding: 0 }}
+                  onClick={() => setToolOrderOpen(true)}
+                  title="管理全局工具排序与显示/隐藏"
+                >
+                  <ArrowUpDown size={11.5} />{' '}
+                  {hiddenSet.size > 0 ? `管理 (已藏 ${hiddenSet.size})` : '排序/隐藏'}
+                </button>
               </div>
-              {status.tools.map((item) => {
+              {visiblePromptTools.map((item, idx) => {
                 const dirty =
                   drafts[item.tool] !== undefined &&
                   drafts[item.tool] !== (item.hub_exists ? item.hub_content : item.disk_content)
@@ -350,12 +383,52 @@ export function PromptsPage() {
                   <button
                     key={item.tool}
                     type="button"
-                    className="eco-rail-btn"
+                    draggable={!disabledAll}
+                    onDragStart={() => setDragToolIdx(idx)}
+                    onDragOver={(e) => {
+                      e.preventDefault()
+                      if (overToolIdx !== idx) setOverToolIdx(idx)
+                    }}
+                    onDragEnd={() => {
+                      setDragToolIdx(null)
+                      setOverToolIdx(null)
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault()
+                      if (dragToolIdx !== null && dragToolIdx !== idx) {
+                        const reorderedVisible = moveArrayItem(
+                          visiblePromptTools.map((t) => t.tool),
+                          dragToolIdx,
+                          idx,
+                        )
+                        const hiddenRest = allOrderedTools.filter(
+                          (t) => !reorderedVisible.includes(t),
+                        )
+                        const nextTools = [...reorderedVisible, ...hiddenRest]
+                        void (async () => {
+                          await hub('order_save', { tools: nextTools })
+                          await refreshWorkspace()
+                          await load(targetId)
+                          notify('已更新全局工具顺序')
+                        })()
+                      }
+                      setDragToolIdx(null)
+                      setOverToolIdx(null)
+                    }}
+                    className={
+                      'eco-rail-btn' +
+                      (dragToolIdx === idx ? ' is-dragging' : '') +
+                      (overToolIdx === idx && dragToolIdx !== idx ? ' is-drag-over' : '')
+                    }
                     aria-pressed={current?.tool === item.tool}
+                    title="点击编辑提示词，或上下拖拽调整全局工具顺序"
                     onClick={() => setActiveTool(item.tool)}
                   >
                     <span className="eco-rail-title">
-                      <span>{item.name}</span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <GripVertical size={11.5} style={{ opacity: 0.4, flexShrink: 0 }} />
+                        {item.name}
+                      </span>
                       <code>{item.file_name}</code>
                     </span>
                     <small className="eco-rail-meta">
@@ -564,6 +637,12 @@ export function PromptsPage() {
             </button>
           </footer>
         </Modal>
+      )}
+      {toolOrderOpen && (
+        <ToolOrderModal
+          close={() => setToolOrderOpen(false)}
+          onSaved={() => load(targetId)}
+        />
       )}
     </div>
   )

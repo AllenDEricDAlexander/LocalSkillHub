@@ -1,21 +1,30 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   ArrowUpFromLine,
+  ArrowUpToLine,
   FolderSearch,
+  GripVertical,
   KeyRound,
   Layers,
   LoaderCircle,
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Server,
   Trash2,
 } from 'lucide-react'
 import {
   errorText,
+  hiddenToolsSet,
   hub,
+  moveArrayItem,
+  orderedTools,
   toolNames,
-  tools,
+  visibleTools,
   type McpDiscoveredItem,
   type McpServerView,
   type McpStatus,
@@ -23,6 +32,7 @@ import {
   type Tool,
 } from '../platform/api'
 import { useHub } from '../app/state'
+import { ToolOrderModal } from '../components/OrderModals'
 import { Alert, CopyPath, DialogButtons, Empty, Loading, Modal, SearchBox, Select } from '../components/ui'
 
 type KvPair = { key: string; value: string }
@@ -65,17 +75,28 @@ function toolStateMeta(state: string) {
 }
 
 export function McpPage() {
-  const { notify, refresh: refreshWorkspace } = useHub()
+  const { data, notify, refresh: refreshWorkspace } = useHub()
+  const toolOrder = useMemo(() => visibleTools(data.order), [data.order])
+  const hiddenSet = useMemo(() => hiddenToolsSet(data.order), [data.order])
   const [targetId, setTargetId] = useState('global')
   const [status, setStatus] = useState<McpStatus>()
   const [view, setView] = useState<'catalog' | Tool>('catalog')
+  useEffect(() => {
+    if (view !== 'catalog' && hiddenSet.has(view)) {
+      setView('catalog')
+    }
+  }, [view, hiddenSet])
+  void orderedTools
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(true)
   const [acting, setActing] = useState(false)
   const [error, setError] = useState('')
   const [editor, setEditor] = useState<{ open: boolean; existing?: McpServerView }>({ open: false })
   const [scanOpen, setScanOpen] = useState(false)
+  const [toolOrderOpen, setToolOrderOpen] = useState(false)
   const [removing, setRemoving] = useState<McpServerView>()
+  const [dragIdx, setDragIdx] = useState<number | null>(null)
+  const [overIdx, setOverIdx] = useState<number | null>(null)
 
   async function load(tid = targetId) {
     setBusy(true)
@@ -165,6 +186,39 @@ export function McpPage() {
       await load(targetId)
       notify(`已移除 MCP 服务 ${removing.name}`)
       void refreshWorkspace()
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setActing(false)
+    }
+  }
+
+  async function reorderMcp(fromIdx: number, toIdx: number) {
+    if (!status) return
+    const slugs = status.servers.map((s) => s.slug)
+    const nextSlugs = moveArrayItem(slugs, fromIdx, toIdx)
+    setActing(true)
+    setError('')
+    try {
+      await hub('order_save', { mcp: nextSlugs })
+      await refreshWorkspace()
+      await load(targetId)
+      notify('已更新全局 MCP 排序')
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setActing(false)
+    }
+  }
+
+  async function resetMcpOrder() {
+    setActing(true)
+    setError('')
+    try {
+      await hub('order_save', { reset: 'mcp' })
+      await refreshWorkspace()
+      await load(targetId)
+      notify('已恢复默认 MCP 顺序')
     } catch (err) {
       setError(errorText(err))
     } finally {
@@ -293,10 +347,21 @@ export function McpPage() {
 
             <div className="eco-rail-group" role="group" aria-label="15 工具 MCP 配置分配">
               <div className="eco-rail-heading">
-                <span>按工具分配与同步</span>
-                <span>{status.tools.length}</span>
+                <span>按工具分配 ({status.tools.filter((r) => !hiddenSet.has(r.tool)).length})</span>
+                <button
+                  type="button"
+                  className="link"
+                  style={{ fontSize: 11.5, minHeight: 0, padding: 0 }}
+                  onClick={() => setToolOrderOpen(true)}
+                  title="管理全局工具排序与显示/隐藏"
+                >
+                  <ArrowUpDown size={11.5} />{' '}
+                  {hiddenSet.size > 0 ? `管理 (已藏 ${hiddenSet.size})` : '排序/隐藏'}
+                </button>
               </div>
-              {status.tools.map((row) => {
+              {status.tools
+                .filter((row) => !hiddenSet.has(row.tool))
+                .map((row) => {
                 const meta = toolStateMeta(row.state)
                 return (
                   <button
@@ -331,19 +396,33 @@ export function McpPage() {
                       <div>
                         <h2>全部托管 MCP 服务 ({status.servers.length})</h2>
                         <small>
-                          定义保存在 <code>library/mcp/</code>，私密 Token 隔离保存在本机{' '}
-                          <code>.local/mcp-secrets.toml</code>，增量合并写入各工具配置且绝不覆盖你的非托管项。
+                          支持直接拖拽或置顶排序（全站及各工具配置同步顺序统一生效）；私密 Token 隔离保存在本机{' '}
+                          <code>.local/mcp-secrets.toml</code>。
                         </small>
                       </div>
-                      {status.servers.length > 0 && (
-                        <div style={{ minWidth: 220 }}>
-                          <SearchBox
-                            value={query}
-                            set={setQuery}
-                            placeholder="搜索 MCP 名称、命令或 URL"
-                          />
-                        </div>
-                      )}
+                      <div className="buttons">
+                        {(data.order?.mcp?.length ?? 0) > 0 && (
+                          <button
+                            type="button"
+                            className="mgmt-compact-btn"
+                            disabled={disabledAll}
+                            onClick={() => void resetMcpOrder()}
+                            title="恢复默认按字母顺序排列"
+                          >
+                            <RotateCcw size={13} />
+                            <span>默认排序</span>
+                          </button>
+                        )}
+                        {status.servers.length > 0 && (
+                          <div style={{ minWidth: 210 }}>
+                            <SearchBox
+                              value={query}
+                              set={setQuery}
+                              placeholder="搜索 MCP 名称、命令或 URL"
+                            />
+                          </div>
+                        )}
+                      </div>
                     </div>
 
                     {status.servers.length === 0 ? (
@@ -369,15 +448,63 @@ export function McpPage() {
                       </Empty>
                     ) : (
                       <div className="eco-grid">
-                        {filteredServers.map((srv) => {
+                        {filteredServers.map((srv, idx) => {
+                          const canDrag = !query.trim() && !disabledAll && filteredServers.length > 1
+                          const fullIdx = status.servers.findIndex((x) => x.slug === srv.slug)
                           const cmdPreview =
                             srv.transport === 'stdio'
                               ? [srv.command, ...srv.args].join(' ')
                               : srv.url
                           return (
-                            <article key={srv.slug} className="eco-card">
+                            <article
+                              key={srv.slug}
+                              draggable={canDrag}
+                              onDragStart={canDrag ? () => setDragIdx(idx) : undefined}
+                              onDragOver={
+                                canDrag
+                                  ? (e) => {
+                                      e.preventDefault()
+                                      if (overIdx !== idx) setOverIdx(idx)
+                                    }
+                                  : undefined
+                              }
+                              onDragEnd={
+                                canDrag
+                                  ? () => {
+                                      setDragIdx(null)
+                                      setOverIdx(null)
+                                    }
+                                  : undefined
+                              }
+                              onDrop={
+                                canDrag
+                                  ? (e) => {
+                                      e.preventDefault()
+                                      if (dragIdx !== null && dragIdx !== idx) {
+                                        void reorderMcp(dragIdx, idx)
+                                      }
+                                      setDragIdx(null)
+                                      setOverIdx(null)
+                                    }
+                                  : undefined
+                              }
+                              className={
+                                'eco-card' +
+                                (dragIdx === idx ? ' is-dragging' : '') +
+                                (overIdx === idx && dragIdx !== idx ? ' is-drag-over' : '')
+                              }
+                            >
                               <div className="eco-card-head">
                                 <div className="eco-card-title">
+                                  {canDrag && (
+                                    <span
+                                      className="sortable-grip"
+                                      title="拖拽调整全局 MCP 顺序"
+                                      aria-hidden="true"
+                                    >
+                                      <GripVertical size={14} />
+                                    </span>
+                                  )}
                                   <strong>{srv.name}</strong>
                                   <span className="chip">{srv.transport.toUpperCase()}</span>
                                   <code>mcp/{srv.slug}</code>
@@ -396,6 +523,41 @@ export function McpPage() {
                                 </div>
 
                                 <div className="buttons">
+                                  {status.servers.length > 1 && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        className="icon-btn small"
+                                        title="置顶"
+                                        disabled={disabledAll || fullIdx <= 0}
+                                        onClick={() => void reorderMcp(fullIdx, 0)}
+                                      >
+                                        <ArrowUpToLine size={13} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="icon-btn small"
+                                        title="上移"
+                                        disabled={disabledAll || fullIdx <= 0}
+                                        onClick={() => void reorderMcp(fullIdx, fullIdx - 1)}
+                                      >
+                                        <ArrowUp size={13} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="icon-btn small"
+                                        title="下移"
+                                        disabled={
+                                          disabledAll ||
+                                          fullIdx < 0 ||
+                                          fullIdx >= status.servers.length - 1
+                                        }
+                                        onClick={() => void reorderMcp(fullIdx, fullIdx + 1)}
+                                      >
+                                        <ArrowDown size={13} />
+                                      </button>
+                                    </>
+                                  )}
                                   <button
                                     type="button"
                                     className="mgmt-compact-btn"
@@ -427,7 +589,7 @@ export function McpPage() {
                                   快速开关分配（{status.target_id === 'global' ? '全局' : status.target_name} · 修改后点击顶部「同步全部工具」生效）：
                                 </small>
                                 <div className="eco-tool-pills">
-                                  {tools.map((t) => {
+                                  {toolOrder.map((t) => {
                                     const active = (status.assignments[t] ?? []).includes(srv.slug)
                                     return (
                                       <button
@@ -619,6 +781,12 @@ export function McpPage() {
             </button>
           </footer>
         </Modal>
+      )}
+      {toolOrderOpen && (
+        <ToolOrderModal
+          close={() => setToolOrderOpen(false)}
+          onSaved={() => load(targetId)}
+        />
       )}
     </div>
   )

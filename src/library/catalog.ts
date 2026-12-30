@@ -11,7 +11,7 @@ import {
 } from '../platform/api'
 
 export type GroupBy = 'source' | 'category' | 'scope' | 'none'
-export type SortBy = 'name' | 'updated' | 'assigned'
+export type SortBy = 'custom' | 'name' | 'updated' | 'assigned'
 
 export type Filters = {
   kind: Kind | 'all'
@@ -214,9 +214,13 @@ export function matchesTool(asset: Asset, targets: Project[], tool = '') {
   return targets.some((t) => assignedIds(t.assignments, tool as Tool).includes(asset.id))
 }
 
-export function toolFilterOptions(assets: Asset[], targets: Project[]) {
+export function toolFilterOptions(
+  assets: Asset[],
+  targets: Project[],
+  customToolOrder: readonly Tool[] = tools,
+) {
   const assetIds = new Set(assets.map((asset) => asset.id))
-  return tools
+  return customToolOrder
     .map((tool) => {
       const matched = new Set<string>()
       for (const target of targets) {
@@ -227,7 +231,7 @@ export function toolFilterOptions(assets: Asset[], targets: Project[]) {
       return { tool, label: toolNames[tool], count: matched.size }
     })
     .filter((item) => item.count > 0)
-    .sort((a, b) => b.count - a.count || tools.indexOf(a.tool) - tools.indexOf(b.tool))
+    .sort((a, b) => b.count - a.count || customToolOrder.indexOf(a.tool) - customToolOrder.indexOf(b.tool))
 }
 
 export function textMatch(a: Asset, query: string, refs: Project[] = []) {
@@ -273,34 +277,48 @@ export function results(
   filters: Filters,
   assigned: Map<string, Project[]>,
   targets: Project[],
+  customAssetOrder?: readonly string[],
 ) {
   const { kind, category, query, tag, origin, scope, tool = '', sort = 'name' } = filters
-  return assets
-    .filter((a) => {
-      if (kind !== 'all' && a.kind !== kind) return false
-      if (category && category !== (a.category || '未分类')) return false
-      if (tag && !a.tags.includes(tag)) return false
-      if (!matchesOrigin(a, origin)) return false
-      if (!matchesUpstream(a, filters.upstream)) return false
-      if (!matchesTool(a, targets, tool)) return false
-      const refs = assigned.get(a.id) ?? []
-      if (!matchesScope(a, refs, scope, targets)) return false
-      return textMatch(a, query, refs)
-    })
-    .sort((a, b) => {
-      if (sort === 'updated') {
-        const diff = (b.updated_at || '').localeCompare(a.updated_at || '')
-        if (diff) return diff
-      } else if (sort === 'assigned') {
-        const diff = (assigned.get(b.id)?.length || 0) - (assigned.get(a.id)?.length || 0)
-        if (diff) return diff
-      }
+  const filtered = assets.filter((a) => {
+    if (kind !== 'all' && a.kind !== kind) return false
+    if (category && category !== (a.category || '未分类')) return false
+    if (tag && !a.tags.includes(tag)) return false
+    if (!matchesOrigin(a, origin)) return false
+    if (!matchesUpstream(a, filters.upstream)) return false
+    if (!matchesTool(a, targets, tool)) return false
+    const refs = assigned.get(a.id) ?? []
+    if (!matchesScope(a, refs, scope, targets)) return false
+    return textMatch(a, query, refs)
+  })
+  if (sort === 'custom') {
+    if (!customAssetOrder?.length) return filtered
+    const rank = new Map(customAssetOrder.map((id, idx) => [id, idx]))
+    return [...filtered].sort((a, b) => {
+      const ra = rank.get(a.id) ?? Number.MAX_SAFE_INTEGER
+      const rb = rank.get(b.id) ?? Number.MAX_SAFE_INTEGER
+      if (ra !== rb) return ra - rb
       return (
         a.kind.localeCompare(b.kind) ||
         a.name.localeCompare(b.name, 'en') ||
         a.slug.localeCompare(b.slug, 'en')
       )
     })
+  }
+  return filtered.sort((a, b) => {
+    if (sort === 'updated') {
+      const diff = (b.updated_at || '').localeCompare(a.updated_at || '')
+      if (diff) return diff
+    } else if (sort === 'assigned') {
+      const diff = (assigned.get(b.id)?.length || 0) - (assigned.get(a.id)?.length || 0)
+      if (diff) return diff
+    }
+    return (
+      a.kind.localeCompare(b.kind) ||
+      a.name.localeCompare(b.name, 'en') ||
+      a.slug.localeCompare(b.slug, 'en')
+    )
+  })
 }
 
 export type ResourceGroup = {
@@ -375,7 +393,7 @@ export function groupSubscriptions(targets: Project[]) {
   return map
 }
 
-export function groupResources(assets: Asset[]) {
+export function groupResources(assets: Asset[], customGroupOrder?: readonly string[]) {
   const bySource = new Map<string, ResourceGroup>()
   for (const asset of assets) {
     const category = asset.category || '未分类'
@@ -396,9 +414,20 @@ export function groupResources(assets: Asset[]) {
     bySource.set(key, group)
   }
   const sourceOrder = [...Object.values(providerLabels), '本地']
-  return [...bySource.values()].sort(
-    (a, b) => sourceOrder.indexOf(a.source) - sourceOrder.indexOf(b.source) || a.title.localeCompare(b.title, 'zh'),
-  )
+  const rank = customGroupOrder?.length
+    ? new Map(customGroupOrder.map((k, idx) => [k, idx]))
+    : null
+  return [...bySource.values()].sort((a, b) => {
+    if (rank) {
+      const ra = rank.get(a.key) ?? Number.MAX_SAFE_INTEGER
+      const rb = rank.get(b.key) ?? Number.MAX_SAFE_INTEGER
+      if (ra !== rb) return ra - rb
+    }
+    return (
+      sourceOrder.indexOf(a.source) - sourceOrder.indexOf(b.source) ||
+      a.title.localeCompare(b.title, 'zh')
+    )
+  })
 }
 
 export function groupResourcesBy(
@@ -406,6 +435,7 @@ export function groupResourcesBy(
   mode: GroupBy = 'source',
   assigned?: Map<string, Project[]>,
   targets: Project[] = [],
+  customGroupOrder?: readonly string[],
 ): ResourceGroup[] {
   if (!assets.length) return []
   if (mode === 'none') {
@@ -427,7 +457,16 @@ export function groupResourcesBy(
       byCat.set(key, group)
     }
     const orderedCats = categories(assets)
-    return orderedCats.map((cat) => byCat.get('category:' + cat)!).filter(Boolean)
+    const base = orderedCats.map((cat) => byCat.get('category:' + cat)!).filter(Boolean)
+    if (customGroupOrder?.length) {
+      const rank = new Map(customGroupOrder.map((k, idx) => [k, idx]))
+      base.sort(
+        (a, b) =>
+          (rank.get(a.key) ?? Number.MAX_SAFE_INTEGER) -
+          (rank.get(b.key) ?? Number.MAX_SAFE_INTEGER),
+      )
+    }
+    return base
   }
   if (mode === 'scope') {
     const scopeMap = assigned ?? assignments(assets, targets)
@@ -464,5 +503,5 @@ export function groupResourcesBy(
       return a.title.localeCompare(b.title, 'zh')
     })
   }
-  return groupResources(assets)
+  return groupResources(assets, customGroupOrder)
 }

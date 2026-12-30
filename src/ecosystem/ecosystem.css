@@ -374,6 +374,105 @@
   gap: 6px;
 }
 
+/* Global Drag-and-Drop & Sortable Controls */
+.sortable-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 410px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.sortable-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 38px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+  transition:
+    background-color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+
+.sortable-row:last-child {
+  border-bottom: 0;
+}
+
+.sortable-row:hover {
+  background: var(--side);
+}
+
+.sortable-row-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.sortable-row-left strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sortable-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.sortable-grip {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+  cursor: grab;
+  opacity: 0.65;
+}
+
+.sortable-grip:active {
+  cursor: grabbing;
+}
+
+.sortable-rank {
+  min-width: 28px;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.sortable-row.is-hidden-tool {
+  opacity: 0.56;
+  background: var(--side);
+}
+
+.is-dragging {
+  opacity: 0.45 !important;
+}
+
+.is-drag-over {
+  outline: 2px solid var(--primary) !important;
+  outline-offset: -2px;
+  background: var(--blueTint) !important;
+}
+
+.wb-tool-sort-trigger {
+  border-style: dashed !important;
+  color: var(--muted) !important;
+  gap: 4px !important;
+}
+
+.wb-tool-sort-trigger:hover:not(:disabled) {
+  color: var(--primary) !important;
+  border-color: var(--primary) !important;
+}
+
 @media (max-width: 860px) {
   .eco-body {
     grid-template-columns: minmax(0, 1fr);

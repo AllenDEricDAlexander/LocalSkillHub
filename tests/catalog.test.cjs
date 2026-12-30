@@ -76,6 +76,10 @@ const {
   trendBuckets,
   tools,
   toolNames,
+  orderedTools,
+  hiddenToolsSet,
+  visibleTools,
+  moveArrayItem,
   usageTools,
   normalizeAssignment,
   assignedIds,
@@ -895,4 +899,91 @@ test('ecosystem workbenches and offline ZIP migration views render cleanly with 
     React.createElement(HubContext.Provider, { value: noGitCtx }, React.createElement(PluginsPage)),
   )
   assert.ok(pluginsHtml.includes('Plugin 管理'))
+})
+
+test('global custom ordering reorders tools, skills, resource groups, and SSR workbenches consistently', () => {
+  const React = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const noop = () => {}
+
+  // 1. orderedTools, hiddenToolsSet, visibleTools & moveArrayItem
+  const customOrder = {
+    tools: ['agy', 'claude', 'gemini'],
+    hidden_tools: ['workbuddy', 'omp', 'grok'],
+    groups: ['local-group:核心组', 'github:earthtojake/text-to-cad'],
+    assets: ['skill/z-last', 'skill/a-first'],
+    mcp: ['context7', 'github'],
+    plugins: ['team-kit'],
+    customized: true,
+  }
+  const resolvedTools = orderedTools(customOrder)
+  assert.equal(resolvedTools.length, 15)
+  assert.deepEqual(resolvedTools.slice(0, 4), ['agy', 'claude', 'gemini', 'codex'])
+  assert.equal(hiddenToolsSet(customOrder).size, 3)
+  const visTools = visibleTools(customOrder)
+  assert.equal(visTools.length, 12)
+  assert.ok(!visTools.includes('workbuddy') && !visTools.includes('grok'))
+  assert.deepEqual(moveArrayItem(['a', 'b', 'c', 'd'], 3, 0), ['d', 'a', 'b', 'c'])
+
+  // 2. Custom asset sorting in results() & custom group sorting in groupResourcesBy()
+  const s1 = skill('a-first', 'a-first', null, { group: '次要组' })
+  const s2 = skill('z-last', 'z-last', null, { group: '核心组' })
+  const orderedRes = results(
+    [s1, s2],
+    { ...defaults, sort: 'custom' },
+    new Map(),
+    [],
+    customOrder.assets,
+  )
+  assert.deepEqual(
+    orderedRes.map((x) => x.id),
+    ['skill/z-last', 'skill/a-first'],
+  )
+  const orderedGroups = groupResourcesBy([s1, s2], 'source', new Map(), [], customOrder.groups)
+  assert.deepEqual(
+    orderedGroups.map((g) => g.key),
+    ['local-group:核心组', 'local-group:次要组'],
+  )
+
+  // 3. SSR verification: Settings & Assignments render tools in global custom order (`Antigravity` before `Codex`)
+  const ws = {
+    root: '/tmp/ordered-hub',
+    platform: 'macOS',
+    homes: Object.fromEntries(tools.map((t) => [t, `/Users/demo/.${t}`])),
+    defaults: Object.fromEntries(tools.map((t) => [t, `/Users/demo/.${t}`])),
+    project_dirs: Object.fromEntries(tools.map((t) => [t, '.agents/skills'])),
+    default_project_dirs: Object.fromEntries(tools.map((t) => [t, '.agents/skills'])),
+    order: customOrder,
+    targets: [{ id: 'global', name: '全局', path: null, assignments: {} }],
+    assets: [s2, s1],
+    issues: [],
+    plan: [],
+    revision: 'rev-order',
+  }
+  const ctx = {
+    data: ws,
+    checked: new Set(),
+    setChecked: noop,
+    git: undefined,
+    gitError: '',
+    go: noop,
+    target: '',
+    refresh: async () => ws,
+    notify: noop,
+  }
+  const settingsHtml = renderToStaticMarkup(
+    React.createElement(HubContext.Provider, { value: ctx }, React.createElement(Settings)),
+  )
+  assert.ok(settingsHtml.indexOf('Antigravity') < settingsHtml.indexOf('WorkBuddy'))
+
+  const assignHtml = renderToStaticMarkup(
+    React.createElement(
+      HubContext.Provider,
+      { value: ctx },
+      React.createElement(Assignments, { project: ws.targets[0] }),
+    ),
+  )
+  assert.ok(assignHtml.indexOf('value="agy"') < assignHtml.indexOf('value="codex"'))
+  assert.ok(!assignHtml.includes('value="workbuddy"'))
+  assert.ok(assignHtml.includes('工具管理 (已藏 3)'))
 })

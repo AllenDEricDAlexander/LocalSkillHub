@@ -99,6 +99,15 @@ export type DeviceProfile = {
   updated_at?: string
   is_current?: boolean
 }
+export type GlobalOrder = {
+  tools: Tool[]
+  hidden_tools?: Tool[]
+  groups: string[]
+  assets: string[]
+  mcp: string[]
+  plugins: string[]
+  customized: boolean
+}
 export interface Workspace {
   root: string
   platform: string
@@ -108,6 +117,7 @@ export interface Workspace {
   defaults: Record<Tool, string>
   project_dirs: Record<Tool, string>
   default_project_dirs: Record<Tool, string>
+  order?: GlobalOrder
   targets: Project[]
   assets: Asset[]
   tags?: string[]
@@ -441,6 +451,61 @@ export function assignedIds(assignment: Assignment, tool: Tool) {
   return assignment[tool] ?? []
 }
 
+export function orderedTools(order?: GlobalOrder | null): Tool[] {
+  if (!order?.tools?.length) return [...tools]
+  const seen = new Set<Tool>()
+  const out: Tool[] = []
+  for (const t of order.tools) {
+    if (Object.hasOwn(toolNames, t) && !seen.has(t)) {
+      seen.add(t)
+      out.push(t)
+    }
+  }
+  for (const t of tools) {
+    if (!seen.has(t)) {
+      seen.add(t)
+      out.push(t)
+    }
+  }
+  return out
+}
+
+export function hiddenToolsSet(order?: GlobalOrder | null): Set<Tool> {
+  const out = new Set<Tool>()
+  for (const t of order?.hidden_tools ?? []) {
+    if (Object.hasOwn(toolNames, t)) out.add(t)
+  }
+  if (out.size >= tools.length) {
+    const first = orderedTools(order)[0]
+    if (first) out.delete(first)
+  }
+  return out
+}
+
+export function visibleTools(order?: GlobalOrder | null): Tool[] {
+  const all = orderedTools(order)
+  const hidden = hiddenToolsSet(order)
+  if (!hidden.size) return all
+  const visible = all.filter((t) => !hidden.has(t))
+  return visible.length ? visible : [all[0]]
+}
+
+export function moveArrayItem<T>(list: readonly T[], fromIndex: number, toIndex: number): T[] {
+  if (
+    fromIndex < 0 ||
+    fromIndex >= list.length ||
+    toIndex < 0 ||
+    toIndex >= list.length ||
+    fromIndex === toIndex
+  ) {
+    return [...list]
+  }
+  const next = [...list]
+  const [moved] = next.splice(fromIndex, 1)
+  next.splice(toIndex, 0, moved)
+  return next
+}
+
 export function normalizeAssignment(assignment: Assignment): Record<Tool, string[]> {
   return Object.fromEntries(tools.map((tool) => [tool, assignedIds(assignment, tool)])) as Record<
     Tool,
@@ -515,6 +580,8 @@ type HubOperation =
   | 'mcp_remove'
   | 'mcp_assign'
   | 'mcp_sync'
+  | 'order_status'
+  | 'order_save'
   | 'plugins_status'
   | 'plugin_scan'
   | 'plugin_import'

@@ -1,21 +1,29 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  ArrowUpToLine,
   Blocks,
   FolderOpen,
   FolderSearch,
+  GripVertical,
   Link2,
   LoaderCircle,
   Plus,
   RefreshCw,
+  RotateCcw,
   Trash2,
 } from 'lucide-react'
 import {
   errorText,
+  hiddenToolsSet,
   hub,
+  moveArrayItem,
   pickPath,
   showFolder,
   toolNames,
-  tools,
+  visibleTools,
   type PluginCandidate,
   type PluginFormat,
   type PluginItem,
@@ -23,6 +31,7 @@ import {
   type Tool,
 } from '../platform/api'
 import { useHub } from '../app/state'
+import { ToolOrderModal } from '../components/OrderModals'
 import { Alert, CopyPath, DialogButtons, Empty, Loading, Modal, SearchBox, Select } from '../components/ui'
 
 const formatLabels: Record<PluginFormat, string> = {
@@ -52,10 +61,17 @@ function toolStateMeta(state: string) {
 }
 
 export function PluginsPage() {
-  const { notify, refresh: refreshWorkspace } = useHub()
+  const { data, notify, refresh: refreshWorkspace } = useHub()
+  const toolOrder = useMemo(() => visibleTools(data.order), [data.order])
+  const hiddenSet = useMemo(() => hiddenToolsSet(data.order), [data.order])
   const [targetId, setTargetId] = useState('global')
   const [status, setStatus] = useState<PluginsStatus>()
   const [view, setView] = useState<'catalog' | Tool>('catalog')
+  useEffect(() => {
+    if (view !== 'catalog' && hiddenSet.has(view)) {
+      setView('catalog')
+    }
+  }, [view, hiddenSet])
   const [query, setQuery] = useState('')
   const [allowAdopt, setAllowAdopt] = useState(false)
   const [busy, setBusy] = useState(true)
@@ -63,7 +79,10 @@ export function PluginsPage() {
   const [error, setError] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
   const [scanOpen, setScanOpen] = useState(false)
+  const [toolOrderOpen, setToolOrderOpen] = useState(false)
   const [removing, setRemoving] = useState<PluginItem>()
+  const [dragIdx, setDragIdx] = useState<number | null>(null)
+  const [overIdx, setOverIdx] = useState<number | null>(null)
 
   async function load(tid = targetId) {
     setBusy(true)
@@ -153,6 +172,39 @@ export function PluginsPage() {
       await load(targetId)
       notify(`已移除 Plugin ${removing.name}`)
       void refreshWorkspace()
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setActing(false)
+    }
+  }
+
+  async function reorderPlugins(fromIdx: number, toIdx: number) {
+    if (!status) return
+    const slugs = status.plugins.map((p) => p.slug)
+    const nextSlugs = moveArrayItem(slugs, fromIdx, toIdx)
+    setActing(true)
+    setError('')
+    try {
+      await hub('order_save', { plugins: nextSlugs })
+      await refreshWorkspace()
+      await load(targetId)
+      notify('已更新全局 Plugin 排序')
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setActing(false)
+    }
+  }
+
+  async function resetPluginsOrder() {
+    setActing(true)
+    setError('')
+    try {
+      await hub('order_save', { reset: 'plugins' })
+      await refreshWorkspace()
+      await load(targetId)
+      notify('已恢复默认 Plugin 顺序')
     } catch (err) {
       setError(errorText(err))
     } finally {
@@ -285,10 +337,21 @@ export function PluginsPage() {
 
             <div className="eco-rail-group" role="group" aria-label="15 工具插件目录">
               <div className="eco-rail-heading">
-                <span>按工具软链分发</span>
-                <span>{status.tools.length}</span>
+                <span>按工具分发 ({status.tools.filter((r) => !hiddenSet.has(r.tool)).length})</span>
+                <button
+                  type="button"
+                  className="link"
+                  style={{ fontSize: 11.5, minHeight: 0, padding: 0 }}
+                  onClick={() => setToolOrderOpen(true)}
+                  title="管理全局工具排序与显示/隐藏"
+                >
+                  <ArrowUpDown size={11.5} />{' '}
+                  {hiddenSet.size > 0 ? `管理 (已藏 ${hiddenSet.size})` : '排序/隐藏'}
+                </button>
               </div>
-              {status.tools.map((row) => {
+              {status.tools
+                .filter((row) => !hiddenSet.has(row.tool))
+                .map((row) => {
                 const meta = toolStateMeta(row.state)
                 return (
                   <button
@@ -339,19 +402,33 @@ export function PluginsPage() {
                     <div>
                       <h2>全部托管 Plugin ({status.plugins.length})</h2>
                       <small>
-                        插件实体集中保存在 <code>library/plugin/</code>（支持插件目录包与单文件 JS/TS 扩展），通过符号链接分发到各工具的{' '}
+                        支持直接拖拽或置顶排序（全站及各工具分配列表同步生效）；通过符号链接分发到各工具的{' '}
                         <code>plugins/</code> 或 <code>extensions/</code> 目录。
                       </small>
                     </div>
-                    {status.plugins.length > 0 && (
-                      <div style={{ minWidth: 220 }}>
-                        <SearchBox
-                          value={query}
-                          set={setQuery}
-                          placeholder="搜索插件名称或描述"
-                        />
-                      </div>
-                    )}
+                    <div className="buttons">
+                      {(data.order?.plugins?.length ?? 0) > 0 && (
+                        <button
+                          type="button"
+                          className="mgmt-compact-btn"
+                          disabled={disabledAll}
+                          onClick={() => void resetPluginsOrder()}
+                          title="恢复默认按字母顺序排列"
+                        >
+                          <RotateCcw size={13} />
+                          <span>默认排序</span>
+                        </button>
+                      )}
+                      {status.plugins.length > 0 && (
+                        <div style={{ minWidth: 210 }}>
+                          <SearchBox
+                            value={query}
+                            set={setQuery}
+                            placeholder="搜索插件名称或描述"
+                          />
+                        </div>
+                      )}
+                    </div>
                   </div>
 
                   {status.plugins.length === 0 ? (
@@ -377,10 +454,59 @@ export function PluginsPage() {
                     </Empty>
                   ) : (
                     <div className="eco-grid">
-                      {filteredPlugins.map((plg) => (
-                        <article key={plg.slug} className="eco-card">
+                      {filteredPlugins.map((plg, idx) => {
+                        const canDrag = !query.trim() && !disabledAll && filteredPlugins.length > 1
+                        const fullIdx = status.plugins.findIndex((x) => x.slug === plg.slug)
+                        return (
+                        <article
+                          key={plg.slug}
+                          draggable={canDrag}
+                          onDragStart={canDrag ? () => setDragIdx(idx) : undefined}
+                          onDragOver={
+                            canDrag
+                              ? (e) => {
+                                  e.preventDefault()
+                                  if (overIdx !== idx) setOverIdx(idx)
+                                }
+                              : undefined
+                          }
+                          onDragEnd={
+                            canDrag
+                              ? () => {
+                                  setDragIdx(null)
+                                  setOverIdx(null)
+                                }
+                              : undefined
+                          }
+                          onDrop={
+                            canDrag
+                              ? (e) => {
+                                  e.preventDefault()
+                                  if (dragIdx !== null && dragIdx !== idx) {
+                                    void reorderPlugins(dragIdx, idx)
+                                  }
+                                  setDragIdx(null)
+                                  setOverIdx(null)
+                                }
+                              : undefined
+                          }
+                          className={
+                            'eco-card' +
+                            (dragIdx === idx ? ' is-dragging' : '') +
+                            (overIdx === idx && dragIdx !== idx ? ' is-drag-over' : '')
+                          }
+                        >
                           <div className="eco-card-head">
                             <div className="eco-card-title">
+                              {canDrag && (
+                                <span
+                                  className="sortable-grip"
+                                  title="拖拽调整全局 Plugin 顺序"
+                                  aria-hidden="true"
+                                >
+                                  <GripVertical size={14} />
+                                </span>
+                              )}
                               <strong>{plg.name}</strong>
                               <span className="chip blue">
                                 {formatLabels[plg.format] ?? plg.format}
@@ -392,6 +518,41 @@ export function PluginsPage() {
                             </div>
 
                             <div className="buttons">
+                              {status.plugins.length > 1 && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="icon-btn small"
+                                    title="置顶"
+                                    disabled={disabledAll || fullIdx <= 0}
+                                    onClick={() => void reorderPlugins(fullIdx, 0)}
+                                  >
+                                    <ArrowUpToLine size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="icon-btn small"
+                                    title="上移"
+                                    disabled={disabledAll || fullIdx <= 0}
+                                    onClick={() => void reorderPlugins(fullIdx, fullIdx - 1)}
+                                  >
+                                    <ArrowUp size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="icon-btn small"
+                                    title="下移"
+                                    disabled={
+                                      disabledAll ||
+                                      fullIdx < 0 ||
+                                      fullIdx >= status.plugins.length - 1
+                                    }
+                                    onClick={() => void reorderPlugins(fullIdx, fullIdx + 1)}
+                                  >
+                                    <ArrowDown size={13} />
+                                  </button>
+                                </>
+                              )}
                               {plg.payload_kind === 'dir' && (
                                 <button
                                   type="button"
@@ -431,7 +592,7 @@ export function PluginsPage() {
                               分配到工具（{status.target_id === 'global' ? '全局' : status.target_name}）：
                             </small>
                             <div className="eco-tool-pills">
-                              {tools.map((t) => {
+                              {toolOrder.map((t) => {
                                 const active = (status.assignments[t] ?? []).includes(plg.slug)
                                 return (
                                   <button
@@ -448,7 +609,7 @@ export function PluginsPage() {
                             </div>
                           </div>
                         </article>
-                      ))}
+                      )})}
                     </div>
                   )}
                 </section>
@@ -606,6 +767,12 @@ export function PluginsPage() {
             </button>
           </footer>
         </Modal>
+      )}
+      {toolOrderOpen && (
+        <ToolOrderModal
+          close={() => setToolOrderOpen(false)}
+          onSaved={() => load(targetId)}
+        />
       )}
     </div>
   )

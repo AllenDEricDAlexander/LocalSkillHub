@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
+  ArrowUpDown,
   Check,
   Copy,
   Link2,
@@ -13,13 +14,16 @@ import {
 import {
   copyText,
   errorText,
+  hiddenToolsSet,
   hub,
+  visibleTools,
   type HookToolState,
   type HookToolStatus,
   type HooksStatus,
   type Tool,
 } from '../platform/api'
 import { useHub } from '../app/state'
+import { ToolOrderModal } from '../components/OrderModals'
 import { Alert, CopyPath, Loading, Modal } from '../components/ui'
 
 const stateLabels: Record<HookToolState, string> = {
@@ -56,9 +60,11 @@ function parentDir(filePath: string) {
 }
 
 export function HooksPage() {
-  const { notify, go } = useHub()
+  const { data, notify, go } = useHub()
+  const hiddenSet = useMemo(() => hiddenToolsSet(data.order), [data.order])
   const [status, setStatus] = useState<HooksStatus>()
-  const [activeTool, setActiveTool] = useState<Tool>('claude')
+  const [activeTool, setActiveTool] = useState<Tool>(() => visibleTools(data.order)[0] ?? 'claude')
+  const [toolOrderOpen, setToolOrderOpen] = useState(false)
   const [busy, setBusy] = useState(true)
   const [acting, setActing] = useState(false)
   const [error, setError] = useState('')
@@ -107,9 +113,15 @@ export function HooksPage() {
     }
   }
 
-  const autoTools: HookToolStatus[] = status?.tools.filter((t) => t.auto_supported) ?? []
-  const manualTools: HookToolStatus[] = status?.tools.filter((t) => !t.auto_supported) ?? []
-  const current = status?.tools.find((t) => t.tool === activeTool) ?? autoTools[0] ?? manualTools[0]
+  const visibleHookTools: HookToolStatus[] = useMemo(() => {
+    const all = status?.tools ?? []
+    const filtered = all.filter((t) => !hiddenSet.has(t.tool))
+    return filtered.length ? filtered : all
+  }, [status, hiddenSet])
+  const autoTools: HookToolStatus[] = visibleHookTools.filter((t) => t.auto_supported)
+  const manualTools: HookToolStatus[] = visibleHookTools.filter((t) => !t.auto_supported)
+  const current =
+    visibleHookTools.find((t) => t.tool === activeTool) ?? autoTools[0] ?? manualTools[0]
   const disabledAll = busy || acting
 
   return (
@@ -218,8 +230,17 @@ export function HooksPage() {
           <aside className="hooks-rail" aria-label="Hook 工具列表">
             <div className="hooks-rail-group" role="group" aria-label="支持自动绑定的工具">
               <div className="hooks-rail-heading">
-                <span>自动绑定</span>
-                <span>{autoTools.length}</span>
+                <span>自动绑定 ({autoTools.length})</span>
+                <button
+                  type="button"
+                  className="link"
+                  style={{ fontSize: 11.5, minHeight: 0, padding: 0 }}
+                  onClick={() => setToolOrderOpen(true)}
+                  title="管理全局工具排序与显示/隐藏"
+                >
+                  <ArrowUpDown size={11.5} />{' '}
+                  {hiddenSet.size > 0 ? `管理 (已藏 ${hiddenSet.size})` : '排序/隐藏'}
+                </button>
               </div>
               {autoTools.map((item) => (
                 <button
@@ -432,7 +453,7 @@ export function HooksPage() {
                   </button>
                 </div>
                 <p className="hooks-note">
-                  默认不自动改写任何工具配置。所有 Hook 回调均为 fail-open（恒定返回 {'{}'} 且退出码 0），不会阻塞工具执行，也不保存对话正文或文件内容；修改现有配置前会自动备份到本机 .local/hook-backups/。
+                  无需后台常驻守护进程：即使彻底退出桌面应用，各工具触发的 Hook 仍会通过毫秒级无窗口 CLI 原子追加写入 <code>.local/usage-hooks.jsonl</code>，下次打开或切回应用时自动增量汇总。所有回调均为 fail-open（恒定返回 {'{}'} 且退出码 0），不阻塞工具执行、不保存对话正文；改写配置前自动备份至 <code>.local/hook-backups/</code>。
                 </p>
                 <dl className="swiss-kv-list">
                   <div className="swiss-kv-row">
@@ -541,6 +562,12 @@ export function HooksPage() {
             </button>
           </footer>
         </Modal>
+      )}
+      {toolOrderOpen && (
+        <ToolOrderModal
+          close={() => setToolOrderOpen(false)}
+          onSaved={() => load()}
+        />
       )}
     </div>
   )

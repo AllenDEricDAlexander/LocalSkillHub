@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
+  ArrowUpDown,
   CheckSquare2,
   ChevronRight,
   ChevronsDownUp,
@@ -15,7 +16,7 @@ import {
   Settings2,
   Tags,
 } from 'lucide-react'
-import { toolNames, type Asset, type Detail } from '../platform/api'
+import { hub, moveArrayItem, orderedTools, toolNames, type Asset, type Detail } from '../platform/api'
 import { ResourceSheet } from './ResourceSheet'
 import { hasDifference, LibraryBar, UpdateBadge, type LibraryUpstream } from '../sources/Sources'
 import { ResourceGroupDialog } from './ResourceGroupDialog'
@@ -45,12 +46,13 @@ import {
   type ResourceGroup,
   type SortBy,
 } from './catalog'
+import { AssetOrderModal } from '../components/OrderModals'
 import { Empty, Modal, ResourceIcon, Select } from '../components/ui'
 import { storageGet, storageSet, useHub, usePersistedSet } from '../app/state'
 import { UpstreamFilter } from '../sources/UpstreamFilter'
 
 const validGroupModes: GroupBy[] = ['source', 'category', 'scope', 'none']
-const validSortModes: SortBy[] = ['name', 'updated', 'assigned']
+const validSortModes: SortBy[] = ['custom', 'name', 'updated', 'assigned']
 
 function readStoredMode<T extends string>(key: string, allowed: T[], fallback: T): T {
   const value = storageGet(key) as T | null
@@ -96,7 +98,7 @@ function useGridCollapsedSet(
 
 export function readFilters(): Filters {
   const defaultGroup = readStoredMode('lsh-catalog-groupby', validGroupModes, 'source')
-  const defaultSort = readStoredMode('lsh-catalog-sort', validSortModes, 'name')
+  const defaultSort = readStoredMode('lsh-catalog-sort', validSortModes, 'custom')
   try {
     const raw =
       typeof window !== 'undefined' && window.sessionStorage
@@ -139,9 +141,11 @@ export function CatalogView({
   assign,
 }: Props) {
   const {
-    data: { assets, targets, platform, tags: workspaceTags },
+    data: { assets, targets, platform, tags: workspaceTags, order: workspaceOrder },
     checked,
     setChecked,
+    refresh,
+    notify,
   } = useHub()
   const [list, setList] = useState(() => storageGet('lsh-view') !== 'grid')
   const [multi, setMulti] = useState(false)
@@ -151,11 +155,16 @@ export function CatalogView({
   const [review, setReview] = useState(false)
   const [changedOnly, setChangedOnly] = useState(false)
   const groupBy: GroupBy = current.groupBy || 'source'
-  const sort: SortBy = current.sort || 'name'
+  const sort: SortBy = current.sort || 'custom'
   const [persistedListCollapsed, setPersistedListCollapsed] = usePersistedSet('lsh-collapsed:catalog:' + groupBy)
   const [tempCollapsed, setTempCollapsed] = useState<Set<string>>(new Set())
   const [managing, setManaging] = useState<Asset[]>()
   const [tagManagerOpen, setTagManagerOpen] = useState(false)
+  const [orderModalOpen, setOrderModalOpen] = useState(false)
+  const [dragAssetId, setDragAssetId] = useState<string | null>(null)
+  const [overAssetId, setOverAssetId] = useState<string | null>(null)
+  const [dragGroupKey, setDragGroupKey] = useState<string | null>(null)
+  const [overGroupKey, setOverGroupKey] = useState<string | null>(null)
 
   const { kind, category, query, tag, scope, origin, upstream, tool = '' } = current
   const assigned = useMemo(() => assignments(assets, targets), [assets, targets])
@@ -190,7 +199,11 @@ export function CatalogView({
   const scopes = useMemo(() => scopeOptions(typed, targets), [typed, targets])
   const generalScopeOpts = scopes.filter((item) => item.group === 'general')
   const projectScopeOpts = scopes.filter((item) => item.group === 'project')
-  const toolOpts = useMemo(() => toolFilterOptions(typed, targets), [typed, targets])
+  const toolOrder = useMemo(() => orderedTools(workspaceOrder), [workspaceOrder])
+  const toolOpts = useMemo(
+    () => toolFilterOptions(typed, targets, toolOrder),
+    [typed, targets, toolOrder],
+  )
   const unassignedToolCount = useMemo(
     () => typed.filter((a) => matchesTool(a, targets, '-none')).length,
     [typed, targets],
@@ -213,8 +226,8 @@ export function CatalogView({
     return [...counts].sort(([a, ac], [b, bc]) => bc - ac || a.localeCompare(b, 'zh'))
   }, [allTags, scopedForTags, tag])
   const filtered = useMemo(
-    () => results(assets, current, assigned, targets),
-    [assets, current, assigned, targets],
+    () => results(assets, current, assigned, targets, workspaceOrder?.assets),
+    [assets, current, assigned, targets, workspaceOrder?.assets],
   )
 
   const visible = reviewing
@@ -224,8 +237,8 @@ export function CatalogView({
       : filtered
   const choosing = multi || selected.length > 0
   const grouped = useMemo(
-    () => groupResourcesBy(visible, groupBy, assigned, targets),
-    [visible, groupBy, assigned, targets],
+    () => groupResourcesBy(visible, groupBy, assigned, targets, workspaceOrder?.groups),
+    [visible, groupBy, assigned, targets, workspaceOrder?.groups],
   )
   const allGroupKeys = useMemo(() => grouped.map((group) => group.key), [grouped])
   const [persistedGridCollapsed, setPersistedGridCollapsed] = useGridCollapsedSet(groupBy, allGroupKeys)
@@ -396,6 +409,37 @@ export function CatalogView({
     setMulti(false)
   }
 
+  async function handleDropAsset(targetAssetId: string) {
+    if (!dragAssetId || dragAssetId === targetAssetId) return
+    const allIds = assets.map((a) => a.id)
+    const from = allIds.indexOf(dragAssetId)
+    const to = allIds.indexOf(targetAssetId)
+    setDragAssetId(null)
+    setOverAssetId(null)
+    if (from === -1 || to === -1) return
+    const nextIds = moveArrayItem(allIds, from, to)
+    if (sort !== 'custom') update({ sort: 'custom' })
+    await hub('order_save', { assets: nextIds })
+    await refresh()
+    notify('已更新全局资源顺序')
+  }
+
+  async function handleDropGroup(targetGroupKey: string) {
+    if (!dragGroupKey || dragGroupKey === targetGroupKey) return
+    const allGroups = groupResourcesBy(assets, groupBy, assigned, targets, workspaceOrder?.groups).map(
+      (g) => g.key,
+    )
+    const from = allGroups.indexOf(dragGroupKey)
+    const to = allGroups.indexOf(targetGroupKey)
+    setDragGroupKey(null)
+    setOverGroupKey(null)
+    if (from === -1 || to === -1) return
+    const nextGroups = moveArrayItem(allGroups, from, to)
+    await hub('order_save', { groups: nextGroups })
+    await refresh()
+    notify('已更新全局分组顺序')
+  }
+
   function renderResourceItem(a: Asset, groupTitle: string) {
     const currentItem = a.id === focused?.id
     const refs = assigned.get(a.id) || []
@@ -405,15 +449,55 @@ export function CatalogView({
     const metaTokens: string[] = []
     if (groupBy !== 'category') metaTokens.push(a.category || '未分类')
     for (const t of a.tags.slice(0, list ? 2 : 3)) metaTokens.push(t)
+    const canDragAsset = sort === 'custom' && !choosing
     return (
       <article
         key={groupTitle + ':' + a.id}
         data-asset={a.id}
         aria-label={info}
+        draggable={canDragAsset}
+        onDragStart={
+          canDragAsset
+            ? (e) => {
+                e.stopPropagation()
+                setDragAssetId(a.id)
+              }
+            : undefined
+        }
+        onDragOver={
+          canDragAsset
+            ? (e) => {
+                if (!dragAssetId) return
+                e.preventDefault()
+                e.stopPropagation()
+                if (overAssetId !== a.id) setOverAssetId(a.id)
+              }
+            : undefined
+        }
+        onDragEnd={
+          canDragAsset
+            ? () => {
+                setDragAssetId(null)
+                setOverAssetId(null)
+              }
+            : undefined
+        }
+        onDrop={
+          canDragAsset
+            ? (e) => {
+                if (!dragAssetId) return
+                e.preventDefault()
+                e.stopPropagation()
+                void handleDropAsset(a.id)
+              }
+            : undefined
+        }
         className={
           'resource' +
           (currentItem && list ? ' current' : '') +
-          (checked.has(a.id) ? ' checked' : '')
+          (checked.has(a.id) ? ' checked' : '') +
+          (dragAssetId === a.id ? ' is-dragging' : '') +
+          (overAssetId === a.id && dragAssetId !== a.id ? ' is-drag-over' : '')
         }
       >
         {choosing && (
@@ -659,10 +743,20 @@ export function CatalogView({
                 value={sort}
                 onChange={(v) => update({ sort: v as SortBy })}
               >
+                <option value="custom">自定义排序</option>
                 <option value="name">按名称</option>
                 <option value="updated">最近更新</option>
                 <option value="assigned">分配数</option>
               </Select>
+              <button
+                type="button"
+                className="index-collapse-btn"
+                title="管理全局资源与分组排序（支持置顶、拖拽与搜索提权，全站同步生效）"
+                onClick={() => setOrderModalOpen(true)}
+              >
+                <ArrowUpDown />
+                <span>排序管理</span>
+              </button>
               {!flatMode && grouped.length > 0 && (
                 <button
                   type="button"
@@ -807,13 +901,58 @@ export function CatalogView({
                 const compactTile = !list && closed
                 const previewAssets =
                   group.assets.length > 4 ? group.assets.slice(0, 3) : group.assets.slice(0, 4)
+                const canDragGroup =
+                  !choosing && (groupBy === 'source' || groupBy === 'category') && grouped.length > 1
                 return (
                   <section
                     key={group.key}
-                    className={'resource-group' + (closed ? ' is-collapsed' : '')}
+                    className={
+                      'resource-group' +
+                      (closed ? ' is-collapsed' : '') +
+                      (dragGroupKey === group.key ? ' is-dragging' : '') +
+                      (overGroupKey === group.key && dragGroupKey !== group.key
+                        ? ' is-drag-over'
+                        : '')
+                    }
                     aria-label={groupLabel}
                   >
-                    <div className="resource-group-header">
+                    <div
+                      className="resource-group-header"
+                      draggable={canDragGroup}
+                      onDragStart={
+                        canDragGroup
+                          ? () => {
+                              setDragGroupKey(group.key)
+                            }
+                          : undefined
+                      }
+                      onDragOver={
+                        canDragGroup
+                          ? (e) => {
+                              if (!dragGroupKey) return
+                              e.preventDefault()
+                              if (overGroupKey !== group.key) setOverGroupKey(group.key)
+                            }
+                          : undefined
+                      }
+                      onDragEnd={
+                        canDragGroup
+                          ? () => {
+                              setDragGroupKey(null)
+                              setOverGroupKey(null)
+                            }
+                          : undefined
+                      }
+                      onDrop={
+                        canDragGroup
+                          ? (e) => {
+                              if (!dragGroupKey) return
+                              e.preventDefault()
+                              void handleDropGroup(group.key)
+                            }
+                          : undefined
+                      }
+                    >
                       {choosing && (
                         <input
                           type="checkbox"
@@ -1008,6 +1147,14 @@ export function CatalogView({
               if (shouldClose) setTagManagerOpen(false)
             }}
             close={() => setTagManagerOpen(false)}
+          />
+        )}
+        {orderModalOpen && (
+          <AssetOrderModal
+            close={() => setOrderModalOpen(false)}
+            onSaved={() => {
+              if (sort !== 'custom') update({ sort: 'custom' })
+            }}
           />
         )}
       </div>

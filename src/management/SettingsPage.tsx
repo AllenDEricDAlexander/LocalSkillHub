@@ -1,15 +1,39 @@
-import { useState } from 'react'
-import { Save } from 'lucide-react'
-import { hub, toolNames, tools, type Tool } from '../platform/api'
+import { useEffect, useMemo, useState } from 'react'
+import { ArrowUpDown, GripVertical, Save } from 'lucide-react'
+import {
+  hiddenToolsSet,
+  hub,
+  moveArrayItem,
+  orderedTools,
+  toolNames,
+  tools,
+  visibleTools,
+  type Tool,
+} from '../platform/api'
 import { allToolPaths, effectivePath, globalResourcePath, sharedDirectory } from '../platform/toolPaths'
 import { useHub } from '../app/state'
+import { ToolOrderModal } from '../components/OrderModals'
 import { Alert, CopyPath, PathField, WorkspaceChooser, useTask } from '../components/ui'
 
 export function Settings() {
-  const { data, refresh, go } = useHub()
+  const { data, refresh, go, notify } = useHub()
+  const allOrderedTools = useMemo(() => orderedTools(data.order), [data.order])
+  const toolOrder = useMemo(() => visibleTools(data.order), [data.order])
+  const hiddenToolsList = useMemo(() => {
+    const h = hiddenToolsSet(data.order)
+    return allOrderedTools.filter((t) => h.has(t))
+  }, [allOrderedTools, data.order])
   const [homes, setHomes] = useState(() => allToolPaths(data.homes))
   const [projectDirs, setProjectDirs] = useState(() => allToolPaths(data.project_dirs))
-  const [activeTool, setActiveTool] = useState<Tool>('codex')
+  const [activeTool, setActiveTool] = useState<Tool>(() => toolOrder[0] ?? 'codex')
+  useEffect(() => {
+    if (!toolOrder.includes(activeTool) && !hiddenToolsList.includes(activeTool) && toolOrder[0]) {
+      setActiveTool(toolOrder[0])
+    }
+  }, [toolOrder, hiddenToolsList, activeTool])
+  const [orderModalOpen, setOrderModalOpen] = useState(false)
+  const [dragIdx, setDragIdx] = useState<number | null>(null)
+  const [overIdx, setOverIdx] = useState<number | null>(null)
   const { run, error, busy } = useTask()
 
   const defaultHomes = allToolPaths(data.defaults)
@@ -46,7 +70,11 @@ export function Settings() {
         <div className="mgmt-topbar-left">
           <h1>本机设置</h1>
           <div className="mgmt-topbar-metrics">
-            <span>{tools.length} 个工具</span>
+            <span>
+              {hiddenToolsList.length > 0
+                ? `显示 ${toolOrder.length} / ${tools.length} 个工具`
+                : `${tools.length} 个工具`}
+            </span>
             <i aria-hidden="true" />
             <span>
               已配置 <strong>{configuredCount}</strong>
@@ -63,6 +91,19 @@ export function Settings() {
         </div>
 
         <div className="mgmt-topbar-right">
+          <button
+            type="button"
+            className="mgmt-compact-btn"
+            disabled={busy}
+            onClick={() => setOrderModalOpen(true)}
+          >
+            <ArrowUpDown size={14} />
+            <span>
+              {hiddenToolsList.length > 0
+                ? `工具排序与显隐 (已藏 ${hiddenToolsList.length})`
+                : '工具排序与显隐'}
+            </span>
+          </button>
           <button
             type="button"
             className="mgmt-compact-btn"
@@ -90,7 +131,7 @@ export function Settings() {
       <div className="settings-body">
         <aside className="settings-rail" aria-label="工具配置列表">
           <div className="tool-settings-list" role="group" aria-label="选择配置工具">
-            {tools.map((tool) => {
+            {toolOrder.map((tool, idx) => {
               const complete = !!resolvedHomes[tool] && !!resolvedProjects[tool]
               const isChanged = changed(tool)
               const dotClass = isChanged ? 'info' : complete ? 'ok' : 'neutral'
@@ -98,11 +139,43 @@ export function Settings() {
                 <button
                   type="button"
                   key={tool}
+                  draggable={!busy}
+                  onDragStart={() => setDragIdx(idx)}
+                  onDragOver={(e) => {
+                    e.preventDefault()
+                    if (overIdx !== idx) setOverIdx(idx)
+                  }}
+                  onDragEnd={() => {
+                    setDragIdx(null)
+                    setOverIdx(null)
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault()
+                    if (dragIdx !== null && dragIdx !== idx) {
+                      const nextVisible = moveArrayItem(toolOrder, dragIdx, idx)
+                      const nextOrder = [...nextVisible, ...hiddenToolsList]
+                      void run(async () => {
+                        await hub('order_save', { tools: nextOrder })
+                        await refresh()
+                        notify('已更新全局工具顺序')
+                      })
+                    }
+                    setDragIdx(null)
+                    setOverIdx(null)
+                  }}
+                  className={
+                    (dragIdx === idx ? 'is-dragging ' : '') +
+                    (overIdx === idx && dragIdx !== idx ? 'is-drag-over' : '')
+                  }
                   aria-pressed={tool === activeTool}
                   disabled={busy}
+                  title="点击配置路径，或直接上下拖拽调整全局工具顺序"
                   onClick={() => setActiveTool(tool)}
                 >
-                  <span className="settings-tool-name">{toolNames[tool]}</span>
+                  <span className="settings-tool-name" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <GripVertical size={12} style={{ opacity: 0.45, flexShrink: 0 }} />
+                    {toolNames[tool]}
+                  </span>
                   <small className={isChanged ? 'tool-path-changed' : ''}>
                     <i className={`status-dot ${dotClass}`} aria-hidden="true" />
                     {isChanged ? '未保存' : complete ? '已配置' : '待配置'}
@@ -111,6 +184,36 @@ export function Settings() {
               )
             })}
           </div>
+          {hiddenToolsList.length > 0 && (
+            <details style={{ marginTop: 8, padding: '4px 6px' }}>
+              <summary style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                已隐藏工具 ({hiddenToolsList.length})
+              </summary>
+              <div className="tool-settings-list" role="group" aria-label="已隐藏工具配置">
+                {hiddenToolsList.map((tool) => {
+                  const complete = !!resolvedHomes[tool] && !!resolvedProjects[tool]
+                  const isChanged = changed(tool)
+                  const dotClass = isChanged ? 'info' : complete ? 'ok' : 'neutral'
+                  return (
+                    <button
+                      type="button"
+                      key={tool}
+                      style={{ opacity: 0.72 }}
+                      aria-pressed={tool === activeTool}
+                      disabled={busy}
+                      onClick={() => setActiveTool(tool)}
+                    >
+                      <span className="settings-tool-name">{toolNames[tool]}</span>
+                      <small className={isChanged ? 'tool-path-changed' : ''}>
+                        <i className={`status-dot ${dotClass}`} aria-hidden="true" />
+                        {isChanged ? '未保存' : complete ? '已配置' : '待配置'}
+                      </small>
+                    </button>
+                  )
+                })}
+              </div>
+            </details>
+          )}
         </aside>
 
         <div className="settings-main">
@@ -292,6 +395,7 @@ export function Settings() {
           </div>
         </div>
       </div>
+      {orderModalOpen && <ToolOrderModal close={() => setOrderModalOpen(false)} />}
     </div>
   )
 }

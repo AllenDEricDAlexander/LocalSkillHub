@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, ArrowRight, ChevronRight, ChevronsDownUp, ChevronsUpDown, Focus, Link2, Link2Off, LoaderCircle, Pencil, RefreshCw, Save, Sparkles, X } from 'lucide-react'
-import { actionable, actionLabels, assignedIds, hub, kindNames, linkTools, supportsKind, toolNames, tools, type ActionResult, type Asset, type LinkRow, type Project, type Tool } from '../platform/api'
+import { ArrowLeft, ArrowRight, ArrowUpDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Focus, Link2, Link2Off, LoaderCircle, Pencil, RefreshCw, Save, Sparkles, X } from 'lucide-react'
+import { actionable, actionLabels, assignedIds, hiddenToolsSet, hub, kindNames, linkTools, orderedTools, supportsKind, toolNames, tools, visibleTools, type ActionResult, type Asset, type LinkRow, type Project, type Tool } from '../platform/api'
 import { assignments, categories, describeGroupKey, groupResourcesBy, matchesUpstream, resourceGroupLabel, scopeDetails, sourceLabel, textMatch, upstreamOptions, type GroupBy } from '../library/catalog'
 import { UpstreamFilter } from '../sources/UpstreamFilter'
+import { AssetOrderModal, ToolOrderModal } from '../components/OrderModals'
 import { FlatToolBar, ProjectDirBar, groupAssignedIds, projectDirGroups, type ProjectDirGroup } from '../components/ToolSelect'
 import { changedDraftTools, initialDraft, isAssetViaGroup, isGroupSubscribed, resolveDraft, sameDraft, toggleGroupSubscription, updateAssignment, type AssignmentDraft } from './assignmentModel'
 import { globalResourcePath } from '../platform/toolPaths'
@@ -18,19 +19,30 @@ export function Assignments({
   project: Project
   edit?: () => void
 }) {
-  const { data, go, refresh, preferredTool } = useHub()
+  const { data, go, refresh, notify, preferredTool } = useHub()
   const global = project.id === 'global'
+  const allOrderedTools = useMemo(() => orderedTools(data.order), [data.order])
+  const toolOrder = useMemo(() => visibleTools(data.order), [data.order])
+  const hiddenCount = useMemo(() => hiddenToolsSet(data.order).size, [data.order])
   const [pending, setPending] = useState<{ original: Project; draft: AssignmentDraft }>()
+  const [toolOrderOpen, setToolOrderOpen] = useState(false)
+  const [assetOrderOpen, setAssetOrderOpen] = useState(false)
   const [activeTool, setActiveTool] = useState<Tool>(
     () =>
-      tools.find((tool) => tool === preferredTool) ??
-      tools.find(
+      toolOrder.find((tool) => tool === preferredTool) ??
+      toolOrder.find(
         (tool) =>
           assignedIds(project.assignments, tool).length > 0 ||
           assignedIds(project.group_assignments || {}, tool).length > 0,
       ) ??
+      toolOrder[0] ??
       'codex',
   )
+  useEffect(() => {
+    if (!toolOrder.includes(activeTool) && toolOrder[0]) {
+      setActiveTool(toolOrder[0])
+    }
+  }, [toolOrder, activeTool])
   // Opening a project with active skills defaults directly to 'active' ('本项目已用')
   const [viewMode, setViewMode] = useState<'all' | 'active' | 'unassigned'>(() => {
     if (!global) {
@@ -64,8 +76,13 @@ export function Assignments({
   }, [search])
 
   const dirGroups = useMemo(
-    () => projectDirGroups(data.project_dirs, data.platform),
-    [data.project_dirs, data.platform],
+    () =>
+      projectDirGroups(
+        data.project_dirs,
+        data.platform,
+        data.order?.customized ? toolOrder : undefined,
+      ),
+    [data.project_dirs, data.platform, data.order?.customized, toolOrder],
   )
   const currentDirGroup = useMemo<ProjectDirGroup>(
     () => dirGroups.find((g) => g.tools.includes(activeTool)) ?? dirGroups[0],
@@ -216,12 +233,10 @@ export function Assignments({
     return !activeIds.includes(a.id)
   })
 
-  const grouped = useMemo(() => groupResourcesBy(visible, groupBy, draftScopes, data.targets), [
-    visible,
-    groupBy,
-    draftScopes,
-    data.targets,
-  ])
+  const grouped = useMemo(
+    () => groupResourcesBy(visible, groupBy, draftScopes, data.targets, data.order?.groups),
+    [visible, groupBy, draftScopes, data.targets, data.order?.groups],
+  )
   const isFlat = groupBy === 'none'
   const allCollapsed = !isFlat && grouped.length > 0 && grouped.every((group) => collapsed.has(group.key))
   const unselectedGroups = grouped.filter((g) => !g.assets.some((a) => activeIds.includes(a.id)))
@@ -560,6 +575,16 @@ export function Assignments({
         </div>
 
         <div className="wb-topbar-actions">
+          <button
+            type="button"
+            className="compact"
+            disabled={busy}
+            onClick={() => setAssetOrderOpen(true)}
+            title="调整全局资源与分组排序（资源库与分配工作台同步生效）"
+          >
+            <ArrowUpDown />
+            资源排序
+          </button>
           {edit && (
             <button type="button" className="compact" onClick={edit} disabled={busy}>
               <Pencil />
@@ -655,20 +680,44 @@ export function Assignments({
               <FlatToolBar
                 value={activeTool}
                 change={changeTool}
+                available={toolOrder}
+                hiddenCount={hiddenCount}
                 disabled={busy}
                 dirtyTools={changedToolsSet}
                 countOf={(tool) => assignedIds(value, tool).length}
                 ariaLabel="全局分配工具"
+                onOpenOrderModal={() => setToolOrderOpen(true)}
+                onReorderTools={(nextVisible) => {
+                  const hidden = allOrderedTools.filter((t) => !nextVisible.includes(t))
+                  const merged = [...nextVisible, ...hidden]
+                  void run(async () => {
+                    await hub('order_save', { tools: merged })
+                    await refresh()
+                    notify('已更新全局工具顺序')
+                  })
+                }}
               />
             ) : (
-              <ProjectDirBar
-                groups={dirGroups}
-                activeKey={currentDirGroup.key}
-                change={(g) => changeTool(g.primaryTool)}
-                disabled={busy}
-                countOf={(g) => groupAssignedIds(value, g.tools).length}
-                isDirtyGroup={(g) => g.tools.some((t) => changedToolsSet.has(t))}
-              />
+              <div className="row-wrap" style={{ alignItems: 'center' }}>
+                <ProjectDirBar
+                  groups={dirGroups}
+                  activeKey={currentDirGroup.key}
+                  change={(g) => changeTool(g.primaryTool)}
+                  disabled={busy}
+                  countOf={(g) => groupAssignedIds(value, g.tools).length}
+                  isDirtyGroup={(g) => g.tools.some((t) => changedToolsSet.has(t))}
+                />
+                <button
+                  type="button"
+                  className="wb-tool-chip wb-tool-sort-trigger"
+                  disabled={busy}
+                  onClick={() => setToolOrderOpen(true)}
+                  title="管理全局工具排序与显示/隐藏"
+                >
+                  <ArrowUpDown size={12.5} />
+                  <span>{hiddenCount > 0 ? `工具管理 (已藏 ${hiddenCount})` : '工具排序 / 隐藏'}</span>
+                </button>
+              </div>
             )}
           </div>
         </div>
@@ -1123,6 +1172,8 @@ export function Assignments({
           close={() => setLinkModal({ open: false })}
         />
       )}
+      {toolOrderOpen && <ToolOrderModal close={() => setToolOrderOpen(false)} />}
+      {assetOrderOpen && <AssetOrderModal close={() => setAssetOrderOpen(false)} />}
     </section>
   )
 }
