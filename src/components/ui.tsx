@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
   AlertCircle,
+  ArchiveRestore,
   Bot,
   Box,
   Braces,
@@ -17,6 +18,7 @@ import {
   FileText,
   FlaskConical,
   FolderOpen,
+  FolderPlus,
   LoaderCircle,
   Paintbrush,
   Search,
@@ -26,7 +28,16 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react'
-import { copyText, errorText, pickPath, selectWorkspace, showFolder, type Kind } from '../platform/api'
+import {
+  copyText,
+  createLocalWorkspace,
+  errorText,
+  pickPath,
+  restoreWorkspaceFromBundle,
+  selectWorkspace,
+  showFolder,
+  type Kind,
+} from '../platform/api'
 
 const topics: Record<string, LucideIcon> = {
   前端: CodeXml,
@@ -218,15 +229,35 @@ export function WorkspaceChooser({
   const { run, busy, error } = useTask()
   return (
     <div className="workspace-picker">
-      <button
-        type="button"
-        className={switching ? undefined : 'primary'}
-        disabled={disabled || busy}
-        onClick={() => run(selectWorkspace)}
-      >
-        {busy ? <LoaderCircle className="spin" /> : <FolderOpen />}
-        {switching ? '切换资源库' : '选择资源库目录'}
-      </button>
+      <div className="row-wrap">
+        <button
+          type="button"
+          className={switching ? undefined : 'primary'}
+          disabled={disabled || busy}
+          onClick={() => run(selectWorkspace)}
+        >
+          {busy ? <LoaderCircle className="spin" /> : <FolderOpen />}
+          {switching ? '切换已有资源库' : '打开已有资源库'}
+        </button>
+        <button
+          type="button"
+          disabled={disabled || busy}
+          onClick={() => run(createLocalWorkspace)}
+          title="在任意文件夹新建纯本地资源库（无需 GitHub 或 Git 仓库）"
+        >
+          <FolderPlus />
+          新建本地资源库
+        </button>
+        <button
+          type="button"
+          disabled={disabled || busy}
+          onClick={() => run(restoreWorkspaceFromBundle)}
+          title="从导出的 .zip 迁移包一键恢复并初始化本地资源库"
+        >
+          <ArchiveRestore />
+          从迁移包 (.zip) 恢复
+        </button>
+      </div>
       <Alert>{error}</Alert>
     </div>
   )

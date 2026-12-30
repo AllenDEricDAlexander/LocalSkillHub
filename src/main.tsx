@@ -11,5 +11,6 @@ import './assignments/assignments.css'
 import './management/management.css'
 import './usage/usage.css'
 import './hooks/hooks.css'
+import './ecosystem/ecosystem.css'
 
 createRoot(document.getElementById('root')!).render(<App />)

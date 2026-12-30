@@ -1,0 +1,1171 @@
+import { useEffect, useMemo, useState } from 'react'
+import {
+  ArrowUpFromLine,
+  FolderSearch,
+  KeyRound,
+  Layers,
+  LoaderCircle,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Server,
+  Trash2,
+} from 'lucide-react'
+import {
+  errorText,
+  hub,
+  toolNames,
+  tools,
+  type McpDiscoveredItem,
+  type McpServerView,
+  type McpStatus,
+  type McpTransport,
+  type Tool,
+} from '../platform/api'
+import { useHub } from '../app/state'
+import { Alert, CopyPath, DialogButtons, Empty, Loading, Modal, SearchBox, Select } from '../components/ui'
+
+type KvPair = { key: string; value: string }
+
+function recordToPairs(rec: Record<string, string>): KvPair[] {
+  const entries = Object.entries(rec)
+  return entries.length ? entries.map(([key, value]) => ({ key, value })) : []
+}
+
+function pairsToRecord(pairs: KvPair[]): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const p of pairs) {
+    const k = p.key.trim()
+    if (k) out[k] = p.value
+  }
+  return out
+}
+
+function parentDir(filePath: string) {
+  if (filePath.startsWith('<')) return undefined
+  const idx = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\'))
+  return idx > 0 ? filePath.slice(0, idx) : undefined
+}
+
+function toolStateMeta(state: string) {
+  switch (state) {
+    case 'synced':
+      return { label: '已同步', dot: 'ok' }
+    case 'pending':
+      return { label: '待同步', dot: 'info' }
+    case 'missing_secret':
+      return { label: '缺密钥', dot: 'warn' }
+    case 'unbound':
+      return { label: '待绑定', dot: 'warn' }
+    case 'error':
+      return { label: '解析异常', dot: 'error' }
+    default:
+      return { label: '未分配', dot: 'neutral' }
+  }
+}
+
+export function McpPage() {
+  const { notify, refresh: refreshWorkspace } = useHub()
+  const [targetId, setTargetId] = useState('global')
+  const [status, setStatus] = useState<McpStatus>()
+  const [view, setView] = useState<'catalog' | Tool>('catalog')
+  const [query, setQuery] = useState('')
+  const [busy, setBusy] = useState(true)
+  const [acting, setActing] = useState(false)
+  const [error, setError] = useState('')
+  const [editor, setEditor] = useState<{ open: boolean; existing?: McpServerView }>({ open: false })
+  const [scanOpen, setScanOpen] = useState(false)
+  const [removing, setRemoving] = useState<McpServerView>()
+
+  async function load(tid = targetId) {
+    setBusy(true)
+    setError('')
+    try {
+      const next = await hub<McpStatus>('mcp_status', { target_id: tid })
+      setStatus(next)
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  useEffect(() => {
+    void load(targetId)
+  }, [targetId])
+
+  const filteredServers = useMemo(() => {
+    if (!status) return []
+    const q = query.trim().toLowerCase()
+    if (!q) return status.servers
+    return status.servers.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        s.slug.toLowerCase().includes(q) ||
+        s.description.toLowerCase().includes(q) ||
+        s.command.toLowerCase().includes(q) ||
+        s.url.toLowerCase().includes(q),
+    )
+  }, [status, query])
+
+  async function toggleToolServer(tool: Tool, slug: string) {
+    if (!status) return
+    const cur = status.assignments[tool] ?? []
+    const nextSlugs = cur.includes(slug) ? cur.filter((s) => s !== slug) : [...cur, slug]
+    setActing(true)
+    setError('')
+    try {
+      const next = await hub<McpStatus>('mcp_assign', {
+        target_id: status.target_id,
+        tool,
+        slugs: nextSlugs,
+      })
+      setStatus(next)
+      void refreshWorkspace()
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setActing(false)
+    }
+  }
+
+  async function syncMcp(tool?: Tool) {
+    if (!status) return
+    setActing(true)
+    setError('')
+    try {
+      const next = await hub<McpStatus>('mcp_sync', {
+        target_id: status.target_id,
+        tool: tool ?? null,
+      })
+      setStatus(next)
+      if (next.sync_errors?.length) {
+        setError(next.sync_errors.join('；'))
+      } else {
+        notify(
+          tool
+            ? `已增量同步 ${toolNames[tool]} 的 MCP 配置`
+            : `已增量同步 ${next.synced_tools ?? 0} 个工具的 MCP 配置`,
+        )
+      }
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setActing(false)
+    }
+  }
+
+  async function confirmRemove() {
+    if (!removing) return
+    setActing(true)
+    setError('')
+    try {
+      await hub('mcp_remove', { slug: removing.slug })
+      setRemoving(undefined)
+      await load(targetId)
+      notify(`已移除 MCP 服务 ${removing.name}`)
+      void refreshWorkspace()
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setActing(false)
+    }
+  }
+
+  const disabledAll = busy || acting
+  const activeToolRow = view !== 'catalog' ? status?.tools.find((t) => t.tool === view) : undefined
+
+  return (
+    <div className="eco-workbench">
+      <header className="mgmt-topbar">
+        <div className="mgmt-topbar-left">
+          <h1>MCP 管理</h1>
+          {status && (
+            <div className="mgmt-topbar-metrics" aria-label="MCP 管理概览">
+              <span>
+                托管服务 <strong>{status.servers.length}</strong>
+              </span>
+              <i aria-hidden="true" />
+              <span className={status.pending_tools > 0 ? 'metric-active' : undefined}>
+                待同步工具 <strong>{status.pending_tools}</strong>
+              </span>
+            </div>
+          )}
+        </div>
+
+        <div className="mgmt-topbar-right">
+          {status && (
+            <div className="eco-scope-select">
+              <Select
+                label="MCP 作用域"
+                value={targetId}
+                disabled={disabledAll}
+                onChange={(next) => setTargetId(next)}
+              >
+                {status.targets.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.id === 'global'
+                      ? '全局 MCP 配置'
+                      : `项目 · ${t.name}${t.bound ? '' : ' (未绑定)'}`}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          )}
+
+          <button
+            type="button"
+            className="mgmt-compact-btn"
+            disabled={disabledAll}
+            onClick={() => setScanOpen(true)}
+          >
+            <FolderSearch size={14} />
+            <span>扫描本机 MCP</span>
+          </button>
+
+          <button
+            type="button"
+            className="mgmt-compact-btn"
+            disabled={disabledAll}
+            onClick={() => setEditor({ open: true })}
+          >
+            <Plus size={14} />
+            <span>新建 MCP</span>
+          </button>
+
+          {status && status.bound && (
+            <button
+              type="button"
+              className="primary mgmt-compact-btn"
+              disabled={disabledAll || status.pending_tools === 0}
+              onClick={() => void syncMcp()}
+            >
+              {acting ? (
+                <LoaderCircle size={14} className="spin" />
+              ) : (
+                <ArrowUpFromLine size={14} />
+              )}
+              <span>
+                同步全部工具{status.pending_tools > 0 ? ` (${status.pending_tools})` : ''}
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="mgmt-compact-btn"
+            disabled={disabledAll}
+            onClick={() => void load(targetId)}
+          >
+            {busy ? <LoaderCircle size={14} className="spin" /> : <RefreshCw size={14} />}
+            <span>刷新</span>
+          </button>
+        </div>
+      </header>
+
+      {!status && busy ? (
+        <div className="eco-main">
+          <Loading />
+        </div>
+      ) : !status ? (
+        <div className="eco-main">
+          <Alert>{error || '无法读取 MCP 管理状态'}</Alert>
+        </div>
+      ) : (
+        <div className="eco-body">
+          <aside className="eco-rail" aria-label="MCP 视图与工具列表">
+            <div className="eco-rail-group" role="group" aria-label="资源库总览">
+              <div className="eco-rail-heading">
+                <span>MCP 资源库</span>
+              </div>
+              <button
+                type="button"
+                className="eco-rail-btn"
+                aria-pressed={view === 'catalog'}
+                onClick={() => setView('catalog')}
+              >
+                <span className="eco-rail-title">
+                  <span>全部托管 MCP 服务</span>
+                </span>
+                <small className="eco-rail-meta">{status.servers.length} 项</small>
+              </button>
+            </div>
+
+            <div className="eco-rail-group" role="group" aria-label="15 工具 MCP 配置分配">
+              <div className="eco-rail-heading">
+                <span>按工具分配与同步</span>
+                <span>{status.tools.length}</span>
+              </div>
+              {status.tools.map((row) => {
+                const meta = toolStateMeta(row.state)
+                return (
+                  <button
+                    key={row.tool}
+                    type="button"
+                    className="eco-rail-btn"
+                    aria-pressed={view === row.tool}
+                    onClick={() => setView(row.tool)}
+                  >
+                    <span className="eco-rail-title">
+                      <span>{row.name}</span>
+                      {row.assigned.length > 0 && <code>已选 {row.assigned.length} 项</code>}
+                    </span>
+                    <small className="eco-rail-meta">
+                      <i className={`status-dot ${meta.dot}`} aria-hidden="true" />
+                      {meta.label}
+                    </small>
+                  </button>
+                )
+              })}
+            </div>
+          </aside>
+
+          <div className="eco-main">
+            <div className="eco-sections">
+              {error && <Alert>{error}</Alert>}
+
+              {view === 'catalog' ? (
+                <>
+                  <section className="swiss-section" aria-label="托管 MCP 服务列表">
+                    <div className="swiss-section-head">
+                      <div>
+                        <h2>全部托管 MCP 服务 ({status.servers.length})</h2>
+                        <small>
+                          定义保存在 <code>library/mcp/</code>，私密 Token 隔离保存在本机{' '}
+                          <code>.local/mcp-secrets.toml</code>，增量合并写入各工具配置且绝不覆盖你的非托管项。
+                        </small>
+                      </div>
+                      {status.servers.length > 0 && (
+                        <div style={{ minWidth: 220 }}>
+                          <SearchBox
+                            value={query}
+                            set={setQuery}
+                            placeholder="搜索 MCP 名称、命令或 URL"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    {status.servers.length === 0 ? (
+                      <Empty
+                        icon={<Server />}
+                        title="尚未托管任何 MCP 服务"
+                        description="你可以一键扫描导入 Claude Code、Codex、Gemini CLI、Antigravity、OpenCode 等本机工具中已配置的 MCP 服务，或手动新建。"
+                      >
+                        <div className="buttons">
+                          <button
+                            type="button"
+                            className="primary"
+                            onClick={() => setScanOpen(true)}
+                          >
+                            <FolderSearch size={14} />
+                            扫描并导入本机 MCP
+                          </button>
+                          <button type="button" onClick={() => setEditor({ open: true })}>
+                            <Plus size={14} />
+                            手动新建 MCP
+                          </button>
+                        </div>
+                      </Empty>
+                    ) : (
+                      <div className="eco-grid">
+                        {filteredServers.map((srv) => {
+                          const cmdPreview =
+                            srv.transport === 'stdio'
+                              ? [srv.command, ...srv.args].join(' ')
+                              : srv.url
+                          return (
+                            <article key={srv.slug} className="eco-card">
+                              <div className="eco-card-head">
+                                <div className="eco-card-title">
+                                  <strong>{srv.name}</strong>
+                                  <span className="chip">{srv.transport.toUpperCase()}</span>
+                                  <code>mcp/{srv.slug}</code>
+                                  {srv.missing_secrets.length > 0 ? (
+                                    <span className="chip adopt">
+                                      <KeyRound size={12} /> 待填本机密钥 ({srv.missing_secrets.length})
+                                    </span>
+                                  ) : (
+                                    (srv.secret_env.length > 0 ||
+                                      srv.secret_headers.length > 0) && (
+                                      <span className="chip keep">
+                                        <KeyRound size={12} /> 本机密钥已就绪
+                                      </span>
+                                    )
+                                  )}
+                                </div>
+
+                                <div className="buttons">
+                                  <button
+                                    type="button"
+                                    className="mgmt-compact-btn"
+                                    disabled={disabledAll}
+                                    onClick={() => setEditor({ open: true, existing: srv })}
+                                  >
+                                    <Pencil size={13} />
+                                    <span>编辑 / 密钥</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="mgmt-compact-btn hooks-danger-btn"
+                                    disabled={disabledAll}
+                                    onClick={() => setRemoving(srv)}
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                </div>
+                              </div>
+
+                              {srv.description && (
+                                <p className="eco-card-desc">{srv.description}</p>
+                              )}
+
+                              <div className="eco-command-preview">{cmdPreview}</div>
+
+                              <div>
+                                <small style={{ display: 'block', marginBottom: 6 }}>
+                                  快速开关分配（{status.target_id === 'global' ? '全局' : status.target_name} · 修改后点击顶部「同步全部工具」生效）：
+                                </small>
+                                <div className="eco-tool-pills">
+                                  {tools.map((t) => {
+                                    const active = (status.assignments[t] ?? []).includes(srv.slug)
+                                    return (
+                                      <button
+                                        key={t}
+                                        type="button"
+                                        disabled={disabledAll}
+                                        className={'eco-tool-pill ' + (active ? 'active' : '')}
+                                        onClick={() => void toggleToolServer(t, srv.slug)}
+                                      >
+                                        {toolNames[t]}
+                                      </button>
+                                    )
+                                  })}
+                                </div>
+                              </div>
+                            </article>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </section>
+                </>
+              ) : (
+                activeToolRow && (
+                  <section
+                    className="swiss-section"
+                    aria-label={`${activeToolRow.name} MCP 分配配置`}
+                  >
+                    <div className="swiss-section-head">
+                      <div className="hooks-head-title">
+                        <h2>{activeToolRow.name} · MCP 配置</h2>
+                        <span className="hooks-state-badge">
+                          <i
+                            className={`status-dot ${toolStateMeta(activeToolRow.state).dot}`}
+                            aria-hidden="true"
+                          />
+                          {toolStateMeta(activeToolRow.state).label}
+                        </span>
+                      </div>
+
+                      {status.bound && (
+                        <button
+                          type="button"
+                          className="primary mgmt-compact-btn"
+                          disabled={disabledAll}
+                          onClick={() => void syncMcp(activeToolRow.tool)}
+                        >
+                          {acting ? (
+                            <LoaderCircle size={14} className="spin" />
+                          ) : (
+                            <ArrowUpFromLine size={14} />
+                          )}
+                          <span>同步写入 {activeToolRow.name}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {activeToolRow.error && <Alert>{activeToolRow.error}</Alert>}
+
+                    <dl className="swiss-kv-list">
+                      <div className="swiss-kv-row">
+                        <dt>目标配置文件</dt>
+                        <dd>
+                          <CopyPath
+                            text={activeToolRow.config_path}
+                            directory={parentDir(activeToolRow.config_path)}
+                          />
+                        </dd>
+                      </div>
+                      <div className="swiss-kv-row">
+                        <dt>增量合并保护</dt>
+                        <dd>
+                          <span>
+                            当前配置文件内检测到{' '}
+                            <strong>{activeToolRow.unmanaged_count}</strong>{' '}
+                            个非托管 MCP 服务；同步时仅增删由 LocalSkillHub 托管的条目，其余配置与注释表项原样保留，写前自动备份至{' '}
+                            <code>.local/mcp-backups/</code>。
+                          </span>
+                        </dd>
+                      </div>
+                    </dl>
+
+                    {status.servers.length === 0 ? (
+                      <Empty
+                        icon={<Layers />}
+                        title="资源库暂无可分配的 MCP 服务"
+                        description="请先扫描导入本机现有 MCP 服务或手动新建。"
+                      />
+                    ) : (
+                      <div>
+                        {status.servers.map((srv) => {
+                          const checked = activeToolRow.assigned.includes(srv.slug)
+                          return (
+                            <div key={srv.slug} className="eco-assign-row">
+                              <label className="eco-assign-label">
+                                <input
+                                  type="checkbox"
+                                  disabled={disabledAll}
+                                  checked={checked}
+                                  onChange={() =>
+                                    void toggleToolServer(activeToolRow.tool, srv.slug)
+                                  }
+                                />
+                                <span className="eco-assign-info">
+                                  <span className="eco-card-title">
+                                    <strong>{srv.name}</strong>
+                                    <span className="chip">{srv.transport.toUpperCase()}</span>
+                                    {srv.missing_secrets.length > 0 && (
+                                      <span className="chip adopt">待填密钥</span>
+                                    )}
+                                  </span>
+                                  <small>
+                                    {srv.transport === 'stdio'
+                                      ? [srv.command, ...srv.args].join(' ')
+                                      : srv.url}
+                                  </small>
+                                </span>
+                              </label>
+                              <button
+                                type="button"
+                                className="mgmt-compact-btn"
+                                onClick={() => setEditor({ open: true, existing: srv })}
+                              >
+                                <Pencil size={13} />
+                                <span>编辑</span>
+                              </button>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </section>
+                )
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {editor.open && (
+        <McpEditorModal
+          existing={editor.existing}
+          close={() => setEditor({ open: false })}
+          onSaved={async (msg) => {
+            setEditor({ open: false })
+            await load(targetId)
+            notify(msg)
+            void refreshWorkspace()
+          }}
+        />
+      )}
+
+      {scanOpen && status && (
+        <McpScanModal
+          targetId={status.target_id}
+          close={() => setScanOpen(false)}
+          onImported={async (next, count) => {
+            setScanOpen(false)
+            setStatus(next)
+            notify(`已导入 ${count} 个 MCP 服务并关联对应工具`)
+            void refreshWorkspace()
+          }}
+        />
+      )}
+
+      {removing && (
+        <Modal
+          title={`删除 MCP 服务 · ${removing.name}`}
+          close={() => setRemoving(undefined)}
+          locked={acting}
+        >
+          <div className="modal-body">
+            <p>
+              确定从资源库移除 <strong>{removing.name}</strong>（<code>mcp/{removing.slug}</code>
+              ）吗？移除后如需同步从各工具配置文件清理该条目，请点击「同步全部工具」。
+            </p>
+          </div>
+          <footer className="actions">
+            <button type="button" disabled={acting} onClick={() => setRemoving(undefined)}>
+              取消
+            </button>
+            <button
+              type="button"
+              className="danger"
+              disabled={acting}
+              onClick={() => void confirmRemove()}
+            >
+              确认删除
+            </button>
+          </footer>
+        </Modal>
+      )}
+    </div>
+  )
+}
+
+function McpEditorModal({
+  existing,
+  close,
+  onSaved,
+}: {
+  existing?: McpServerView
+  close: () => void
+  onSaved: (msg: string) => Promise<void>
+}) {
+  const [slug, setSlug] = useState(existing?.slug ?? '')
+  const [name, setName] = useState(existing?.name ?? '')
+  const [description, setDescription] = useState(existing?.description ?? '')
+  const [transport, setTransport] = useState<McpTransport>(existing?.transport ?? 'stdio')
+  const [command, setCommand] = useState(existing?.command ?? 'npx')
+  const [argsText, setArgsText] = useState((existing?.args ?? []).join('\n'))
+  const [cwd, setCwd] = useState(existing?.cwd ?? '')
+  const [url, setUrl] = useState(existing?.url ?? '')
+  const [envPairs, setEnvPairs] = useState<KvPair[]>(() => recordToPairs(existing?.env ?? {}))
+  const [headerPairs, setHeaderPairs] = useState<KvPair[]>(() =>
+    recordToPairs(existing?.headers ?? {}),
+  )
+  const [secretEnvPairs, setSecretEnvPairs] = useState<KvPair[]>(() =>
+    (existing?.secret_env ?? []).map((k) => ({ key: k, value: '' })),
+  )
+  const [secretHeaderPairs, setSecretHeaderPairs] = useState<KvPair[]>(() =>
+    (existing?.secret_headers ?? []).map((k) => ({ key: k, value: '' })),
+  )
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const effectiveSlug =
+        slug.trim() ||
+        name
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9._-]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+      const secretEnvKeys = secretEnvPairs.map((p) => p.key.trim()).filter(Boolean)
+      const secretHeaderKeys = secretHeaderPairs.map((p) => p.key.trim()).filter(Boolean)
+      const secretEnvValues: Record<string, string> = {}
+      for (const p of secretEnvPairs) {
+        if (p.key.trim() && p.value.trim()) secretEnvValues[p.key.trim()] = p.value.trim()
+      }
+      const secretHeaderValues: Record<string, string> = {}
+      for (const p of secretHeaderPairs) {
+        if (p.key.trim() && p.value.trim()) secretHeaderValues[p.key.trim()] = p.value.trim()
+      }
+      await hub('mcp_save', {
+        slug: effectiveSlug,
+        name: name.trim(),
+        description: description.trim(),
+        transport,
+        command: command.trim(),
+        args: argsText
+          .split('\n')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        cwd: cwd.trim() || null,
+        url: url.trim(),
+        env: pairsToRecord(envPairs),
+        headers: pairsToRecord(headerPairs),
+        secret_env: secretEnvKeys,
+        secret_headers: secretHeaderKeys,
+        secret_env_values: secretEnvValues,
+        secret_header_values: secretHeaderValues,
+        tags: existing?.tags ?? [],
+      })
+      await onSaved(existing ? `已更新 MCP 服务 ${name}` : `已新建 MCP 服务 ${name}`)
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal
+      wide
+      title={existing ? `编辑 MCP 服务 · ${existing.name}` : '新建 MCP 服务'}
+      close={close}
+      locked={busy}
+    >
+      <form onSubmit={submit}>
+        <div className="modal-body">
+          <div className="bundle-grid">
+            <label>
+              服务名称 (写入工具配置的名称)
+              <input
+                required
+                value={name}
+                disabled={busy}
+                placeholder="例如 context7 或 github"
+                onChange={(e) => {
+                  setName(e.target.value)
+                  if (!existing && !slug) {
+                    setSlug(
+                      e.target.value
+                        .toLowerCase()
+                        .replace(/[^a-z0-9._-]+/g, '-')
+                        .replace(/^-+|-+$/g, ''),
+                    )
+                  }
+                }}
+              />
+            </label>
+            <label>
+              资源库标识 (Slug)
+              <input
+                required
+                value={slug}
+                disabled={busy || Boolean(existing)}
+                placeholder="例如 context7"
+                onChange={(e) => setSlug(e.target.value)}
+              />
+            </label>
+          </div>
+
+          <div className="bundle-grid">
+            <label>
+              传输协议
+              <select
+                value={transport}
+                disabled={busy}
+                onChange={(e) => setTransport(e.target.value as McpTransport)}
+              >
+                <option value="stdio">stdio（本地命令行进程）</option>
+                <option value="http">Streamable HTTP（远程 URL）</option>
+                <option value="sse">SSE（传统远程事件流）</option>
+              </select>
+            </label>
+            <label>
+              用途说明（可选）
+              <input
+                value={description}
+                disabled={busy}
+                placeholder="简述该 MCP 提供的工具能力"
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            </label>
+          </div>
+
+          {transport === 'stdio' ? (
+            <>
+              <div className="bundle-grid">
+                <label>
+                  启动命令 (command)
+                  <input
+                    required
+                    value={command}
+                    disabled={busy}
+                    placeholder="例如 npx、uvx、node"
+                    onChange={(e) => setCommand(e.target.value)}
+                  />
+                </label>
+                <label>
+                  工作目录 (cwd，可选)
+                  <input
+                    value={cwd}
+                    disabled={busy}
+                    placeholder="留空默认当前工作目录"
+                    onChange={(e) => setCwd(e.target.value)}
+                  />
+                </label>
+              </div>
+              <label>
+                启动参数 (args，每行一个参数，避免空格路径歧义)
+                <textarea
+                  rows={3}
+                  className="editor"
+                  value={argsText}
+                  disabled={busy}
+                  placeholder={'-y\n@upstash/context7-mcp'}
+                  onChange={(e) => setArgsText(e.target.value)}
+                />
+              </label>
+
+              <div className="eco-kv-editor">
+                <div className="row">
+                  <strong>普通环境变量 (env，随资源库同步)</strong>
+                  <button
+                    type="button"
+                    className="mgmt-compact-btn"
+                    onClick={() => setEnvPairs([...envPairs, { key: '', value: '' }])}
+                  >
+                    + 添加变量
+                  </button>
+                </div>
+                {envPairs.map((pair, idx) => (
+                  <div key={idx} className="eco-kv-row">
+                    <input
+                      placeholder="变量名"
+                      value={pair.key}
+                      onChange={(e) =>
+                        setEnvPairs(
+                          envPairs.map((p, i) => (i === idx ? { ...p, key: e.target.value } : p)),
+                        )
+                      }
+                    />
+                    <input
+                      placeholder="变量值"
+                      value={pair.value}
+                      onChange={(e) =>
+                        setEnvPairs(
+                          envPairs.map((p, i) => (i === idx ? { ...p, value: e.target.value } : p)),
+                        )
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="icon-btn small"
+                      onClick={() => setEnvPairs(envPairs.filter((_, i) => i !== idx))}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <div className="eco-kv-editor">
+                <div className="row">
+                  <strong>私密环境变量 (仅存本机 .local/mcp-secrets.toml，不入 Git)</strong>
+                  <button
+                    type="button"
+                    className="mgmt-compact-btn"
+                    onClick={() =>
+                      setSecretEnvPairs([...secretEnvPairs, { key: '', value: '' }])
+                    }
+                  >
+                    + 添加密钥
+                  </button>
+                </div>
+                {secretEnvPairs.map((pair, idx) => {
+                  const alreadySet = existing?.secret_env_status?.[pair.key]
+                  return (
+                    <div key={idx} className="eco-kv-row">
+                      <input
+                        placeholder="如 GITHUB_PERSONAL_ACCESS_TOKEN"
+                        value={pair.key}
+                        onChange={(e) =>
+                          setSecretEnvPairs(
+                            secretEnvPairs.map((p, i) =>
+                              i === idx ? { ...p, key: e.target.value } : p,
+                            ),
+                          )
+                        }
+                      />
+                      <input
+                        type="password"
+                        placeholder={
+                          alreadySet ? '本机已保存密钥（留空保持不变）' : '输入本机密钥值'
+                        }
+                        value={pair.value}
+                        onChange={(e) =>
+                          setSecretEnvPairs(
+                            secretEnvPairs.map((p, i) =>
+                              i === idx ? { ...p, value: e.target.value } : p,
+                            ),
+                          )
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="icon-btn small"
+                        onClick={() =>
+                          setSecretEnvPairs(secretEnvPairs.filter((_, i) => i !== idx))
+                        }
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            </>
+          ) : (
+            <>
+              <label>
+                远程 MCP 地址 (URL)
+                <input
+                  required
+                  value={url}
+                  disabled={busy}
+                  placeholder="https://mcp.example.com/mcp"
+                  onChange={(e) => setUrl(e.target.value)}
+                />
+              </label>
+
+              <div className="eco-kv-editor">
+                <div className="row">
+                  <strong>普通 HTTP 请求头 (随资源库同步)</strong>
+                  <button
+                    type="button"
+                    className="mgmt-compact-btn"
+                    onClick={() => setHeaderPairs([...headerPairs, { key: '', value: '' }])}
+                  >
+                    + 添加请求头
+                  </button>
+                </div>
+                {headerPairs.map((pair, idx) => (
+                  <div key={idx} className="eco-kv-row">
+                    <input
+                      placeholder="Header 名称"
+                      value={pair.key}
+                      onChange={(e) =>
+                        setHeaderPairs(
+                          headerPairs.map((p, i) =>
+                            i === idx ? { ...p, key: e.target.value } : p,
+                          ),
+                        )
+                      }
+                    />
+                    <input
+                      placeholder="Header 值"
+                      value={pair.value}
+                      onChange={(e) =>
+                        setHeaderPairs(
+                          headerPairs.map((p, i) =>
+                            i === idx ? { ...p, value: e.target.value } : p,
+                          ),
+                        )
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="icon-btn small"
+                      onClick={() => setHeaderPairs(headerPairs.filter((_, i) => i !== idx))}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <div className="eco-kv-editor">
+                <div className="row">
+                  <strong>私密请求头 (如 Authorization，仅存本机 .local/mcp-secrets.toml)</strong>
+                  <button
+                    type="button"
+                    className="mgmt-compact-btn"
+                    onClick={() =>
+                      setSecretHeaderPairs([
+                        ...secretHeaderPairs,
+                        { key: 'Authorization', value: '' },
+                      ])
+                    }
+                  >
+                    + 添加私密头
+                  </button>
+                </div>
+                {secretHeaderPairs.map((pair, idx) => {
+                  const alreadySet = existing?.secret_header_status?.[pair.key]
+                  return (
+                    <div key={idx} className="eco-kv-row">
+                      <input
+                        placeholder="如 Authorization"
+                        value={pair.key}
+                        onChange={(e) =>
+                          setSecretHeaderPairs(
+                            secretHeaderPairs.map((p, i) =>
+                              i === idx ? { ...p, key: e.target.value } : p,
+                            ),
+                          )
+                        }
+                      />
+                      <input
+                        type="password"
+                        placeholder={
+                          alreadySet ? '本机已保存密钥（留空保持不变）' : '如 Bearer sk-...'
+                        }
+                        value={pair.value}
+                        onChange={(e) =>
+                          setSecretHeaderPairs(
+                            secretHeaderPairs.map((p, i) =>
+                              i === idx ? { ...p, value: e.target.value } : p,
+                            ),
+                          )
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="icon-btn small"
+                        onClick={() =>
+                          setSecretHeaderPairs(secretHeaderPairs.filter((_, i) => i !== idx))
+                        }
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            </>
+          )}
+
+          <Alert>{error}</Alert>
+        </div>
+        <DialogButtons close={close} busy={busy} action={existing ? '保存修改' : '创建服务'} />
+      </form>
+    </Modal>
+  )
+}
+
+function McpScanModal({
+  targetId,
+  close,
+  onImported,
+}: {
+  targetId: string
+  close: () => void
+  onImported: (next: McpStatus, count: number) => Promise<void>
+}) {
+  const [items, setItems] = useState<McpDiscoveredItem[]>([])
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    hub<{ items: McpDiscoveredItem[] }>('mcp_scan', { target_id: targetId })
+      .then((res) => {
+        if (!active) return
+        setItems(res.items)
+        const defaults = new Set<string>()
+        const seenNames = new Set<string>()
+        for (const item of res.items) {
+          if (!item.already_managed && !seenNames.has(item.suggested_slug)) {
+            seenNames.add(item.suggested_slug)
+            defaults.add(`${item.source_tool}::${item.name}`)
+          }
+        }
+        setSelected(defaults)
+      })
+      .catch((err) => {
+        if (active) setError(errorText(err))
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [targetId])
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    if (!selected.size) return
+    setBusy(true)
+    setError('')
+    try {
+      const payload = items
+        .filter((item) => selected.has(`${item.source_tool}::${item.name}`))
+        .map((item) => ({
+          source_tool: item.source_tool,
+          name: item.name,
+          slug: item.suggested_slug,
+        }))
+      const next = await hub<McpStatus>('mcp_import', {
+        target_id: targetId,
+        items: payload,
+      })
+      await onImported(next, payload.length)
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal wide title="扫描并导入本机现有 MCP 服务" close={close} locked={busy}>
+      <form onSubmit={submit}>
+        <div className="modal-body">
+          {loading ? (
+            <Loading />
+          ) : items.length === 0 ? (
+            <p>当前作用域下未在 15 个工具的配置文件中发现任何 MCP 服务。</p>
+          ) : (
+            <>
+              <small>
+                检测到 <strong>{items.length}</strong> 条现有 MCP 配置。识别到的 API Key / Token 会自动分离保存到本机{' '}
+                <code>.local/mcp-secrets.toml</code>，不会泄露到 Git 仓库。
+              </small>
+              <div style={{ maxHeight: 380, overflowY: 'auto', border: '1px solid var(--line)', borderRadius: 8 }}>
+                {items.map((item) => {
+                  const key = `${item.source_tool}::${item.name}`
+                  const checked = selected.has(key)
+                  return (
+                    <div key={key} className="eco-assign-row">
+                      <label className="eco-assign-label">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => {
+                            const next = new Set(selected)
+                            if (checked) next.delete(key)
+                            else next.add(key)
+                            setSelected(next)
+                          }}
+                        />
+                        <span className="eco-assign-info">
+                          <span className="eco-card-title">
+                            <strong>{item.name}</strong>
+                            <span className="chip blue">{item.source_tool_name}</span>
+                            <span className="chip">{item.transport.toUpperCase()}</span>
+                            {item.secret_keys.length > 0 && (
+                              <span className="chip keep">
+                                自动保护 {item.secret_keys.length} 项密钥
+                              </span>
+                            )}
+                            {item.already_managed && (
+                              <span className="chip">资源库已有同名项</span>
+                            )}
+                          </span>
+                          <small>
+                            {item.transport === 'stdio'
+                              ? [item.command, ...item.args].join(' ')
+                              : item.url}
+                          </small>
+                        </span>
+                      </label>
+                    </div>
+                  )
+                })}
+              </div>
+            </>
+          )}
+          <Alert>{error}</Alert>
+        </div>
+        <DialogButtons
+          close={close}
+          busy={busy}
+          disabled={loading || selected.size === 0}
+          action={`导入所选 (${selected.size})`}
+        />
+      </form>
+    </Modal>
+  )
+}

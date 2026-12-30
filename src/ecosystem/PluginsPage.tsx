@@ -1,0 +1,858 @@
+import { useEffect, useMemo, useState } from 'react'
+import {
+  Blocks,
+  FolderOpen,
+  FolderSearch,
+  Link2,
+  LoaderCircle,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react'
+import {
+  errorText,
+  hub,
+  pickPath,
+  showFolder,
+  toolNames,
+  tools,
+  type PluginCandidate,
+  type PluginFormat,
+  type PluginItem,
+  type PluginsStatus,
+  type Tool,
+} from '../platform/api'
+import { useHub } from '../app/state'
+import { Alert, CopyPath, DialogButtons, Empty, Loading, Modal, SearchBox, Select } from '../components/ui'
+
+const formatLabels: Record<PluginFormat, string> = {
+  agy: 'Antigravity Plugin',
+  claude: 'Claude Plugin',
+  gemini: 'Gemini Extension',
+  opencode: 'OpenCode JS',
+  openclaw: 'OpenClaw Extension',
+  hermes: 'Hermes Plugin',
+  pi: 'Pi / omp TS',
+  generic: '通用插件包',
+}
+
+function toolStateMeta(state: string) {
+  switch (state) {
+    case 'synced':
+      return { label: '已链接', dot: 'ok' }
+    case 'pending':
+      return { label: '待同步', dot: 'info' }
+    case 'adopt':
+      return { label: '待接管', dot: 'warn' }
+    case 'unbound':
+      return { label: '待绑定', dot: 'warn' }
+    default:
+      return { label: '未分配', dot: 'neutral' }
+  }
+}
+
+export function PluginsPage() {
+  const { notify, refresh: refreshWorkspace } = useHub()
+  const [targetId, setTargetId] = useState('global')
+  const [status, setStatus] = useState<PluginsStatus>()
+  const [view, setView] = useState<'catalog' | Tool>('catalog')
+  const [query, setQuery] = useState('')
+  const [allowAdopt, setAllowAdopt] = useState(false)
+  const [busy, setBusy] = useState(true)
+  const [acting, setActing] = useState(false)
+  const [error, setError] = useState('')
+  const [createOpen, setCreateOpen] = useState(false)
+  const [scanOpen, setScanOpen] = useState(false)
+  const [removing, setRemoving] = useState<PluginItem>()
+
+  async function load(tid = targetId) {
+    setBusy(true)
+    setError('')
+    try {
+      const next = await hub<PluginsStatus>('plugins_status', { target_id: tid })
+      setStatus(next)
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  useEffect(() => {
+    void load(targetId)
+  }, [targetId])
+
+  const filteredPlugins = useMemo(() => {
+    if (!status) return []
+    const q = query.trim().toLowerCase()
+    if (!q) return status.plugins
+    return status.plugins.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        p.slug.toLowerCase().includes(q) ||
+        p.description.toLowerCase().includes(q) ||
+        p.format.toLowerCase().includes(q),
+    )
+  }, [status, query])
+
+  async function toggleToolPlugin(tool: Tool, slug: string) {
+    if (!status) return
+    const cur = status.assignments[tool] ?? []
+    const nextSlugs = cur.includes(slug) ? cur.filter((s) => s !== slug) : [...cur, slug]
+    setActing(true)
+    setError('')
+    try {
+      const next = await hub<PluginsStatus>('plugin_assign', {
+        target_id: status.target_id,
+        tool,
+        slugs: nextSlugs,
+      })
+      setStatus(next)
+      void refreshWorkspace()
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setActing(false)
+    }
+  }
+
+  async function syncPlugins(tool?: Tool) {
+    if (!status) return
+    setActing(true)
+    setError('')
+    try {
+      const next = await hub<PluginsStatus>('plugin_sync', {
+        target_id: status.target_id,
+        tool: tool ?? null,
+        allow_adopt: allowAdopt,
+      })
+      setStatus(next)
+      if (next.sync_errors?.length) {
+        setError(next.sync_errors.join('；'))
+      } else {
+        notify(
+          tool
+            ? `已同步 ${toolNames[tool]} 的 Plugin 软链接（变更 ${next.applied ?? 0} 处）`
+            : `已同步全部工具的 Plugin 软链接（变更 ${next.applied ?? 0} 处）`,
+        )
+      }
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setActing(false)
+    }
+  }
+
+  async function confirmRemove() {
+    if (!removing) return
+    setActing(true)
+    setError('')
+    try {
+      await hub('plugin_remove', { slug: removing.slug })
+      setRemoving(undefined)
+      await load(targetId)
+      notify(`已移除 Plugin ${removing.name}`)
+      void refreshWorkspace()
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setActing(false)
+    }
+  }
+
+  const disabledAll = busy || acting
+  const activeToolRow = view !== 'catalog' ? status?.tools.find((t) => t.tool === view) : undefined
+  const activePlanRows = useMemo(
+    () => (view !== 'catalog' ? (status?.plan ?? []).filter((r) => r.tool === view) : []),
+    [status, view],
+  )
+  const hasAnyAdopt = useMemo(
+    () => (status?.plan ?? []).some((r) => r.action === 'adopt'),
+    [status],
+  )
+
+  return (
+    <div className="eco-workbench">
+      <header className="mgmt-topbar">
+        <div className="mgmt-topbar-left">
+          <h1>Plugin 管理</h1>
+          {status && (
+            <div className="mgmt-topbar-metrics" aria-label="Plugin 管理概览">
+              <span>
+                托管插件 <strong>{status.plugins.length}</strong>
+              </span>
+              <i aria-hidden="true" />
+              <span className={status.pending_count > 0 ? 'metric-active' : undefined}>
+                待同步软链 <strong>{status.pending_count}</strong>
+              </span>
+            </div>
+          )}
+        </div>
+
+        <div className="mgmt-topbar-right">
+          {status && (
+            <div className="eco-scope-select">
+              <Select
+                label="Plugin 作用域"
+                value={targetId}
+                disabled={disabledAll}
+                onChange={(next) => setTargetId(next)}
+              >
+                {status.targets.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.id === 'global'
+                      ? '全局 Plugin / 扩展'
+                      : `项目 · ${t.name}${t.bound ? '' : ' (未绑定)'}`}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          )}
+
+          <button
+            type="button"
+            className="mgmt-compact-btn"
+            disabled={disabledAll}
+            onClick={() => setScanOpen(true)}
+          >
+            <FolderSearch size={14} />
+            <span>扫描导入插件</span>
+          </button>
+
+          <button
+            type="button"
+            className="mgmt-compact-btn"
+            disabled={disabledAll}
+            onClick={() => setCreateOpen(true)}
+          >
+            <Plus size={14} />
+            <span>新建插件</span>
+          </button>
+
+          {status && status.bound && (
+            <button
+              type="button"
+              className="primary mgmt-compact-btn"
+              disabled={disabledAll || status.pending_count === 0}
+              onClick={() => void syncPlugins()}
+            >
+              {acting ? <LoaderCircle size={14} className="spin" /> : <Link2 size={14} />}
+              <span>
+                同步全部软链{status.pending_count > 0 ? ` (${status.pending_count})` : ''}
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="mgmt-compact-btn"
+            disabled={disabledAll}
+            onClick={() => void load(targetId)}
+          >
+            {busy ? <LoaderCircle size={14} className="spin" /> : <RefreshCw size={14} />}
+            <span>刷新</span>
+          </button>
+        </div>
+      </header>
+
+      {!status && busy ? (
+        <div className="eco-main">
+          <Loading />
+        </div>
+      ) : !status ? (
+        <div className="eco-main">
+          <Alert>{error || '无法读取 Plugin 状态'}</Alert>
+        </div>
+      ) : (
+        <div className="eco-body">
+          <aside className="eco-rail" aria-label="Plugin 库与各工具目录">
+            <div className="eco-rail-group" role="group" aria-label="Plugin 资源库">
+              <div className="eco-rail-heading">
+                <span>Plugin 资源库</span>
+              </div>
+              <button
+                type="button"
+                className="eco-rail-btn"
+                aria-pressed={view === 'catalog'}
+                onClick={() => setView('catalog')}
+              >
+                <span className="eco-rail-title">
+                  <span>全部托管 Plugin</span>
+                </span>
+                <small className="eco-rail-meta">{status.plugins.length} 项</small>
+              </button>
+            </div>
+
+            <div className="eco-rail-group" role="group" aria-label="15 工具插件目录">
+              <div className="eco-rail-heading">
+                <span>按工具软链分发</span>
+                <span>{status.tools.length}</span>
+              </div>
+              {status.tools.map((row) => {
+                const meta = toolStateMeta(row.state)
+                return (
+                  <button
+                    key={row.tool}
+                    type="button"
+                    className="eco-rail-btn"
+                    aria-pressed={view === row.tool}
+                    onClick={() => setView(row.tool)}
+                  >
+                    <span className="eco-rail-title">
+                      <span>{row.name}</span>
+                      {row.assigned.length > 0 && <code>已分配 {row.assigned.length} 项</code>}
+                    </span>
+                    <small className="eco-rail-meta">
+                      <i className={`status-dot ${meta.dot}`} aria-hidden="true" />
+                      {meta.label}
+                    </small>
+                  </button>
+                )
+              })}
+            </div>
+          </aside>
+
+          <div className="eco-main">
+            <div className="eco-sections">
+              {error && <Alert>{error}</Alert>}
+
+              {hasAnyAdopt && (
+                <div className="eco-banner-warn">
+                  <span>
+                    检测到部分目标工具目录已存在同名本地插件原件：勾选右侧选项后执行同步，将先自动备份原目录到{' '}
+                    <code>.local/plugin-backups/</code> 再替换为受管软链接。
+                  </span>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={allowAdopt}
+                      onChange={(e) => setAllowAdopt(e.target.checked)}
+                    />
+                    自动备份并接管同名插件
+                  </label>
+                </div>
+              )}
+
+              {view === 'catalog' ? (
+                <section className="swiss-section" aria-label="全部托管 Plugin">
+                  <div className="swiss-section-head">
+                    <div>
+                      <h2>全部托管 Plugin ({status.plugins.length})</h2>
+                      <small>
+                        插件实体集中保存在 <code>library/plugin/</code>（支持插件目录包与单文件 JS/TS 扩展），通过符号链接分发到各工具的{' '}
+                        <code>plugins/</code> 或 <code>extensions/</code> 目录。
+                      </small>
+                    </div>
+                    {status.plugins.length > 0 && (
+                      <div style={{ minWidth: 220 }}>
+                        <SearchBox
+                          value={query}
+                          set={setQuery}
+                          placeholder="搜索插件名称或描述"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {status.plugins.length === 0 ? (
+                    <Empty
+                      icon={<Blocks />}
+                      title="尚未托管任何 Plugin 或扩展"
+                      description="可自动扫描本机 Antigravity、Claude Code、Gemini CLI、OpenCode、OpenClaw、Hermes、Pi/omp 等工具中已安装的本地插件目录，或按模板新建。"
+                    >
+                      <div className="buttons">
+                        <button
+                          type="button"
+                          className="primary"
+                          onClick={() => setScanOpen(true)}
+                        >
+                          <FolderSearch size={14} />
+                          扫描本机插件
+                        </button>
+                        <button type="button" onClick={() => setCreateOpen(true)}>
+                          <Plus size={14} />
+                          新建插件模板
+                        </button>
+                      </div>
+                    </Empty>
+                  ) : (
+                    <div className="eco-grid">
+                      {filteredPlugins.map((plg) => (
+                        <article key={plg.slug} className="eco-card">
+                          <div className="eco-card-head">
+                            <div className="eco-card-title">
+                              <strong>{plg.name}</strong>
+                              <span className="chip blue">
+                                {formatLabels[plg.format] ?? plg.format}
+                              </span>
+                              <span className="chip">
+                                {plg.payload_kind === 'dir' ? `${plg.files} 个文件` : '单文件扩展'}
+                              </span>
+                              <code>plugin/{plg.slug}</code>
+                            </div>
+
+                            <div className="buttons">
+                              {plg.payload_kind === 'dir' && (
+                                <button
+                                  type="button"
+                                  className="mgmt-compact-btn"
+                                  title="在文件管理器中打开资源库内的插件目录"
+                                  onClick={() => void showFolder(plg.source)}
+                                >
+                                  <FolderOpen size={13} />
+                                  <span>打开目录</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="mgmt-compact-btn hooks-danger-btn"
+                                disabled={disabledAll}
+                                onClick={() => setRemoving(plg)}
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+                          </div>
+
+                          {plg.description && <p className="eco-card-desc">{plg.description}</p>}
+
+                          {plg.tree.length > 0 && (
+                            <details>
+                              <summary>包含文件清单 ({plg.tree.length})</summary>
+                              <div className="eco-command-preview">
+                                {plg.tree.slice(0, 30).join('\n')}
+                                {plg.tree.length > 30 ? `\n... 共 ${plg.tree.length} 个文件` : ''}
+                              </div>
+                            </details>
+                          )}
+
+                          <div>
+                            <small style={{ display: 'block', marginBottom: 6 }}>
+                              分配到工具（{status.target_id === 'global' ? '全局' : status.target_name}）：
+                            </small>
+                            <div className="eco-tool-pills">
+                              {tools.map((t) => {
+                                const active = (status.assignments[t] ?? []).includes(plg.slug)
+                                return (
+                                  <button
+                                    key={t}
+                                    type="button"
+                                    disabled={disabledAll}
+                                    className={'eco-tool-pill ' + (active ? 'active' : '')}
+                                    onClick={() => void toggleToolPlugin(t, plg.slug)}
+                                  >
+                                    {toolNames[t]}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              ) : (
+                activeToolRow && (
+                  <section
+                    className="swiss-section"
+                    aria-label={`${activeToolRow.name} Plugin 分配`}
+                  >
+                    <div className="swiss-section-head">
+                      <div className="hooks-head-title">
+                        <h2>{activeToolRow.name} · 插件目录软链</h2>
+                        <span className="hooks-state-badge">
+                          <i
+                            className={`status-dot ${toolStateMeta(activeToolRow.state).dot}`}
+                            aria-hidden="true"
+                          />
+                          {toolStateMeta(activeToolRow.state).label}
+                        </span>
+                      </div>
+
+                      {status.bound && (
+                        <button
+                          type="button"
+                          className="primary mgmt-compact-btn"
+                          disabled={disabledAll}
+                          onClick={() => void syncPlugins(activeToolRow.tool)}
+                        >
+                          {acting ? <LoaderCircle size={14} className="spin" /> : <Link2 size={14} />}
+                          <span>同步 {activeToolRow.name} 软链</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <dl className="swiss-kv-list">
+                      <div className="swiss-kv-row">
+                        <dt>目标插件目录</dt>
+                        <dd>
+                          <CopyPath
+                            text={activeToolRow.plugin_dir}
+                            directory={
+                              activeToolRow.plugin_dir.startsWith('<')
+                                ? undefined
+                                : activeToolRow.plugin_dir
+                            }
+                          />
+                        </dd>
+                      </div>
+                    </dl>
+
+                    {status.plugins.length === 0 ? (
+                      <Empty
+                        icon={<Blocks />}
+                        title="资源库暂无可分配的 Plugin"
+                        description="请先扫描导入或新建插件。"
+                      />
+                    ) : (
+                      <div>
+                        {status.plugins.map((plg) => {
+                          const checked = activeToolRow.assigned.includes(plg.slug)
+                          const planRow = activePlanRows.find((r) => r.slug === plg.slug)
+                          return (
+                            <div key={plg.slug} className="eco-assign-row">
+                              <label className="eco-assign-label">
+                                <input
+                                  type="checkbox"
+                                  disabled={disabledAll}
+                                  checked={checked}
+                                  onChange={() =>
+                                    void toggleToolPlugin(activeToolRow.tool, plg.slug)
+                                  }
+                                />
+                                <span className="eco-assign-info">
+                                  <span className="eco-card-title">
+                                    <strong>{plg.name}</strong>
+                                    <span className="chip">
+                                      {formatLabels[plg.format] ?? plg.format}
+                                    </span>
+                                    {planRow && (
+                                      <span className={`chip ${planRow.action}`}>
+                                        {planRow.action === 'keep'
+                                          ? '已链接'
+                                          : planRow.action === 'create'
+                                            ? '待建软链'
+                                            : planRow.action === 'adopt'
+                                              ? '需接管原件'
+                                              : planRow.reason}
+                                      </span>
+                                    )}
+                                  </span>
+                                  <small>{plg.description}</small>
+                                </span>
+                              </label>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </section>
+                )
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {createOpen && (
+        <PluginCreateModal
+          close={() => setCreateOpen(false)}
+          onCreated={async (name) => {
+            setCreateOpen(false)
+            await load(targetId)
+            notify(`已创建本地插件 ${name}`)
+            void refreshWorkspace()
+          }}
+        />
+      )}
+
+      {scanOpen && status && (
+        <PluginScanModal
+          targetId={status.target_id}
+          close={() => setScanOpen(false)}
+          onImported={async (count) => {
+            setScanOpen(false)
+            await load(targetId)
+            notify(`已导入 ${count} 个插件到资源库`)
+            void refreshWorkspace()
+          }}
+        />
+      )}
+
+      {removing && (
+        <Modal
+          title={`删除 Plugin · ${removing.name}`}
+          close={() => setRemoving(undefined)}
+          locked={acting}
+        >
+          <div className="modal-body">
+            <p>
+              确定从资源库移除 <strong>{removing.name}</strong>（<code>plugin/{removing.slug}</code>
+              ）吗？已指向该插件的受管软链接也会一并安全清理。
+            </p>
+          </div>
+          <footer className="actions">
+            <button type="button" disabled={acting} onClick={() => setRemoving(undefined)}>
+              取消
+            </button>
+            <button
+              type="button"
+              className="danger"
+              disabled={acting}
+              onClick={() => void confirmRemove()}
+            >
+              确认删除
+            </button>
+          </footer>
+        </Modal>
+      )}
+    </div>
+  )
+}
+
+function PluginCreateModal({
+  close,
+  onCreated,
+}: {
+  close: () => void
+  onCreated: (name: string) => Promise<void>
+}) {
+  const [slug, setSlug] = useState('')
+  const [format, setFormat] = useState<PluginFormat>('agy')
+  const [description, setDescription] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      await hub('plugin_create', {
+        slug: slug.trim(),
+        name: '',
+        description: description.trim(),
+        format,
+        tags: [],
+      })
+      await onCreated(slug.trim())
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal title="新建本地 Plugin 模板" close={close} locked={busy}>
+      <form onSubmit={submit}>
+        <div className="modal-body">
+          <label>
+            插件标识 (Slug)
+            <input
+              required
+              disabled={busy}
+              placeholder="例如 team-workflow"
+              value={slug}
+              onChange={(e) => setSlug(e.target.value)}
+            />
+          </label>
+          <label>
+            插件清单规范模板
+            <select
+              value={format}
+              disabled={busy}
+              onChange={(e) => setFormat(e.target.value as PluginFormat)}
+            >
+              <option value="agy">Antigravity / 通用插件包 (plugin.json)</option>
+              <option value="claude">Claude Code 插件 (.claude-plugin/plugin.json)</option>
+              <option value="gemini">Gemini CLI 扩展 (gemini-extension.json)</option>
+              <option value="openclaw">OpenClaw 扩展包 (openclaw.plugin.json)</option>
+              <option value="hermes">Hermes 插件 (plugin.yaml)</option>
+              <option value="opencode">OpenCode 单文件插件 (.js)</option>
+              <option value="pi">Pi / omp 单文件扩展 (.ts)</option>
+            </select>
+          </label>
+          <label>
+            用途描述
+            <input
+              disabled={busy}
+              placeholder="简述该插件包含的技能、规则或钩子能力"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+          </label>
+          <Alert>{error}</Alert>
+        </div>
+        <DialogButtons close={close} busy={busy} action="创建插件" />
+      </form>
+    </Modal>
+  )
+}
+
+function PluginScanModal({
+  targetId,
+  close,
+  onImported,
+}: {
+  targetId: string
+  close: () => void
+  onImported: (count: number) => Promise<void>
+}) {
+  const [items, setItems] = useState<PluginCandidate[]>([])
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function scanPath(customPath?: string) {
+    setLoading(true)
+    setError('')
+    try {
+      const res = await hub<{ items: PluginCandidate[] }>('plugin_scan', {
+        target_id: targetId,
+        path: customPath ?? null,
+      })
+      setItems(res.items)
+      const defaults = new Set<string>()
+      const seen = new Set<string>()
+      for (const item of res.items) {
+        if (!item.already_managed && !seen.has(item.suggested_slug)) {
+          seen.add(item.suggested_slug)
+          defaults.add(item.path)
+        }
+      }
+      setSelected(defaults)
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    void scanPath()
+  }, [targetId])
+
+  async function pickCustom(kind: 'folder' | 'plugin_file') {
+    try {
+      const p = await pickPath(kind)
+      if (p) await scanPath(p)
+    } catch (err) {
+      setError(errorText(err))
+    }
+  }
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    if (!selected.size) return
+    setBusy(true)
+    setError('')
+    try {
+      let imported = 0
+      for (const item of items) {
+        if (!selected.has(item.path)) continue
+        await hub('plugin_import', {
+          path: item.path,
+          slug: item.suggested_slug,
+          description: item.description,
+          tags: item.source_tool ? [item.source_tool] : [],
+          source_tool: item.source_tool,
+          assign_target: item.source_tool ? targetId : null,
+        })
+        imported += 1
+      }
+      await onImported(imported)
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal wide title="扫描或导入本机 Plugin" close={close} locked={busy}>
+      <form onSubmit={submit}>
+        <div className="modal-body">
+          <div className="row-wrap">
+            <button
+              type="button"
+              className="mgmt-compact-btn"
+              disabled={busy || loading}
+              onClick={() => void scanPath()}
+            >
+              自动扫描 15 工具插件目录
+            </button>
+            <button
+              type="button"
+              className="mgmt-compact-btn"
+              disabled={busy || loading}
+              onClick={() => void pickCustom('folder')}
+            >
+              <FolderOpen size={13} />
+              选择外部插件目录...
+            </button>
+            <button
+              type="button"
+              className="mgmt-compact-btn"
+              disabled={busy || loading}
+              onClick={() => void pickCustom('plugin_file')}
+            >
+              选择单文件脚本 (.js/.ts)...
+            </button>
+          </div>
+
+          {loading ? (
+            <Loading />
+          ) : items.length === 0 ? (
+            <p>未发现可导入的未托管本地插件。你也可以点击上方按钮直接选择任意插件文件夹或脚本。</p>
+          ) : (
+            <div style={{ maxHeight: 360, overflowY: 'auto', border: '1px solid var(--line)', borderRadius: 8 }}>
+              {items.map((item) => {
+                const checked = selected.has(item.path)
+                return (
+                  <div key={item.path} className="eco-assign-row">
+                    <label className="eco-assign-label">
+                      <input
+                        type="checkbox"
+                        disabled={item.already_managed}
+                        checked={checked}
+                        onChange={() => {
+                          const next = new Set(selected)
+                          if (checked) next.delete(item.path)
+                          else next.add(item.path)
+                          setSelected(next)
+                        }}
+                      />
+                      <span className="eco-assign-info">
+                        <span className="eco-card-title">
+                          <strong>{item.name}</strong>
+                          <span className="chip blue">{item.source_tool_name}</span>
+                          <span className="chip">
+                            {formatLabels[item.format] ?? item.format}
+                          </span>
+                          <span className="chip">{item.files} 个文件</span>
+                          {item.already_managed && <span className="chip">已托管</span>}
+                        </span>
+                        <small>{item.description}</small>
+                        <code>{item.path}</code>
+                      </span>
+                    </label>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+          <Alert>{error}</Alert>
+        </div>
+        <DialogButtons
+          close={close}
+          busy={busy}
+          disabled={loading || selected.size === 0}
+          action={`导入所选 (${selected.size})`}
+        />
+      </form>
+    </Modal>
+  )
+}

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, GitBranch, Moon, RefreshCw, Settings as SettingsIcon, Sun, X } from 'lucide-react'
+import { Archive, Check, GitBranch, Moon, RefreshCw, Settings as SettingsIcon, Sun, X } from 'lucide-react'
 import { hub, actionable, errorText, type ActionResult, type GitInfo, type Workspace } from '../platform/api'
 import { Alert, Loading, WorkspaceChooser } from '../components/ui'
 import { HubContext, type Page } from './state'
 import { Library } from '../library'
+import { McpPage, PluginsPage, PromptsPage } from '../ecosystem'
 import { Usage } from '../usage'
 import { HooksPage } from '../hooks'
 import { Assignments, Projects } from '../assignments'
@@ -11,12 +12,15 @@ import { GitPage, HistoryPage, Settings } from '../management'
 
 const navigation = {
   library: '资源库',
-  usage: '统计分析',
-  hooks: 'Hook 绑定',
+  mcp: 'MCP',
+  plugins: 'Plugin',
+  prompts: '默认提示词',
   global: '全局分配',
   projects: '项目管理',
+  hooks: 'Hook 绑定',
+  usage: '统计分析',
   history: '操作记录',
-  git: 'Git 同步',
+  git: '数据同步与迁移',
   settings: '本机设置',
 }
 function route() {
@@ -165,8 +169,10 @@ export function App() {
           {error ? (
             <>
               <img className="setup-art" src="/library.svg" alt="" />
-              <h1>打开资源库</h1>
-              <p>选择已克隆的 LocalSkillHub 资源库目录（目录中需包含 library，分配配置 targets/ 将按需自动创建）。</p>
+              <h1>打开或新建资源库</h1>
+              <p>
+                可打开已克隆的 Git 资源库、在任意文件夹新建纯本地资源库（无需 GitHub），或直接从导出的 .zip 迁移包恢复。
+              </p>
               {!needsWorkspace && <Alert>{error}</Alert>}
               <WorkspaceChooser disabled={busy} />
               {!needsWorkspace && (
@@ -185,7 +191,8 @@ export function App() {
   }
   const globalPlanCount = data.plan.filter((r) => r.target_id === 'global' && actionable(r)).length
   const projectPlanCount = data.plan.filter((r) => r.target_id !== 'global' && actionable(r)).length
-  const branch = git?.branch || 'Git'
+  const hasGitBranch = Boolean(git?.branch)
+  const branch = git?.branch || '导入/导出'
   return (
     <div className="shell" data-page={page}>
       <header className="app-header">
@@ -194,7 +201,19 @@ export function App() {
           <span>LocalSkillHub</span>
         </a>
         <nav aria-label="工作区">
-          {(['library', 'usage', 'hooks', 'global', 'projects', 'history'] as const).map((key) => {
+          {(
+            [
+              'library',
+              'mcp',
+              'plugins',
+              'prompts',
+              'global',
+              'projects',
+              'hooks',
+              'usage',
+              'history',
+            ] as const
+          ).map((key) => {
             const badge = key === 'global' ? globalPlanCount : key === 'projects' ? projectPlanCount : 0
             return (
               <a
@@ -220,9 +239,14 @@ export function App() {
             href="#/git"
             aria-label={navigation.git}
             aria-current={page === 'git' ? 'page' : undefined}
-            title={navigation.git + ' · ' + branch + (git?.changes.length ? ' · 资源有待提交的变更' : '')}
+            title={
+              navigation.git +
+              (hasGitBranch
+                ? ' · ' + branch + (git?.changes.length ? ' · 资源有待提交的变更' : '')
+                : ' · 纯本地模式（点击导入或导出 .zip 迁移包）')
+            }
           >
-            <GitBranch />
+            {hasGitBranch ? <GitBranch /> : <Archive />}
             <code>{branch}</code>
             {!!git?.changes.length && <i />}
           </a>
@@ -279,6 +303,9 @@ export function App() {
               </details>
             )}
             {page === 'library' && <Library />}
+            {page === 'mcp' && <McpPage />}
+            {page === 'plugins' && <PluginsPage />}
+            {page === 'prompts' && <PromptsPage />}
             {page === 'usage' && <Usage />}
             {page === 'hooks' && <HooksPage />}
             {page === 'global' && <Assignments project={data.targets[0]} />}

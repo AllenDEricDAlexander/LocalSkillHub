@@ -37,6 +37,7 @@ function loadCatalog() {
         'src/management/index.ts',
         'src/usage/index.ts',
         'src/hooks/index.ts',
+        'src/ecosystem/index.ts',
       ],
       { cwd: frontend, stdio: 'inherit' },
     )
@@ -49,6 +50,7 @@ function loadCatalog() {
       ...require(join(directory, 'management', 'index.js')),
       ...require(join(directory, 'usage', 'index.js')),
       ...require(join(directory, 'hooks', 'index.js')),
+      ...require(join(directory, 'ecosystem', 'index.js')),
     }
   } finally {
     rmSync(directory, { recursive: true, force: true })
@@ -101,9 +103,13 @@ const {
   Projects,
   LinkSyncModal,
   Settings,
+  GitPage,
   HistoryPage,
   Usage,
   HooksPage,
+  PromptsPage,
+  McpPage,
+  PluginsPage,
   HubContext,
   readStoredSet,
   writeStoredSet,
@@ -837,4 +843,56 @@ test('the unified library distinguishes local groups from tracked Skill and Suba
   assert.deepEqual(match('', { query: '发布组' }), ['skill/forked', 'skill/local-task'])
   assert.deepEqual(match('本地', { upstream: repoKey(antDesignRepo) }), [])
   assert.equal(match('').length, 4)
+})
+
+test('ecosystem workbenches and offline ZIP migration views render cleanly with and without Git', () => {
+  const React = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const noop = () => {}
+  const baseWorkspace = {
+    root: '/tmp/pure-local-hub',
+    platform: 'macOS',
+    homes: Object.fromEntries(tools.map((t) => [t, `/Users/demo/.${t}`])),
+    defaults: Object.fromEntries(tools.map((t) => [t, `/Users/demo/.${t}`])),
+    project_dirs: Object.fromEntries(tools.map((t) => [t, '.agents/skills'])),
+    default_project_dirs: Object.fromEntries(tools.map((t) => [t, '.agents/skills'])),
+    targets: [{ id: 'global', name: '全局', path: null, assignments: {} }],
+    assets: [skill('demo', 'demo', null)],
+    issues: [],
+    plan: [],
+    revision: 'rev-1',
+  }
+  const noGitCtx = {
+    data: baseWorkspace,
+    checked: new Set(),
+    setChecked: noop,
+    git: undefined,
+    gitError: '当前目录尚未初始化为独立 Git 仓库',
+    go: noop,
+    target: '',
+    refresh: async () => baseWorkspace,
+    notify: noop,
+  }
+
+  const gitPageHtml = renderToStaticMarkup(
+    React.createElement(HubContext.Provider, { value: noGitCtx }, React.createElement(GitPage)),
+  )
+  assert.ok(gitPageHtml.includes('离线迁移（导入 / 导出 .zip）'))
+  assert.ok(gitPageHtml.includes('纯本地模式（支持 ZIP 离线迁移）'))
+  assert.ok(gitPageHtml.includes('包含本机 MCP 密钥'))
+
+  const promptsHtml = renderToStaticMarkup(
+    React.createElement(HubContext.Provider, { value: noGitCtx }, React.createElement(PromptsPage)),
+  )
+  assert.ok(promptsHtml.includes('默认提示词'))
+
+  const mcpHtml = renderToStaticMarkup(
+    React.createElement(HubContext.Provider, { value: noGitCtx }, React.createElement(McpPage)),
+  )
+  assert.ok(mcpHtml.includes('MCP 管理'))
+
+  const pluginsHtml = renderToStaticMarkup(
+    React.createElement(HubContext.Provider, { value: noGitCtx }, React.createElement(PluginsPage)),
+  )
+  assert.ok(pluginsHtml.includes('Plugin 管理'))
 })

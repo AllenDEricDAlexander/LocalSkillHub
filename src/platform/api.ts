@@ -211,6 +211,231 @@ export type GitInfo = {
   can_pull: boolean
   message: string
 }
+
+export type ScopedTargetOption = {
+  id: string
+  name: string
+  path: string | null
+  bound: boolean
+}
+
+export type PromptToolState =
+  | 'synced'
+  | 'outdated'
+  | 'hub_only'
+  | 'disk_only'
+  | 'unbound'
+  | 'empty'
+  | 'conflict'
+
+export type PromptToolItem = {
+  tool: Tool
+  name: string
+  file_name: string
+  hub_path: string
+  target_path: string
+  shared_with: Tool[]
+  state: PromptToolState
+  is_linked: boolean
+  hub_exists: boolean
+  disk_exists: boolean
+  hub_content: string
+  disk_content: string
+  hub_updated_at: string | null
+  disk_updated_at: string | null
+  note: string
+}
+
+export type PromptsStatus = {
+  target_id: string
+  target_name: string
+  target_path: string | null
+  bound: boolean
+  targets: ScopedTargetOption[]
+  managed_count: number
+  synced_count: number
+  outdated_count: number
+  disk_only_count: number
+  tools: PromptToolItem[]
+  imported?: number
+  synced?: number
+}
+
+export type McpTransport = 'stdio' | 'http' | 'sse'
+
+export type McpServerView = {
+  slug: string
+  name: string
+  description: string
+  transport: McpTransport
+  command: string
+  args: string[]
+  cwd: string | null
+  url: string
+  env: Record<string, string>
+  headers: Record<string, string>
+  secret_env: string[]
+  secret_headers: string[]
+  tags: string[]
+  updated_at: string
+  secret_env_status: Record<string, boolean>
+  secret_header_status: Record<string, boolean>
+  missing_secrets: string[]
+}
+
+export type McpToolRow = {
+  tool: Tool
+  name: string
+  config_path: string
+  assigned: string[]
+  unmanaged_count: number
+  state: 'synced' | 'pending' | 'missing_secret' | 'unbound' | 'idle' | 'error'
+  error: string | null
+}
+
+export type McpStatus = {
+  target_id: string
+  target_name: string
+  target_path: string | null
+  bound: boolean
+  targets: ScopedTargetOption[]
+  servers: McpServerView[]
+  assignments: Record<Tool, string[]>
+  pending_tools: number
+  tools: McpToolRow[]
+  synced_tools?: number
+  sync_errors?: string[]
+  imported?: string[]
+}
+
+export type McpDiscoveredItem = {
+  source_tool: Tool
+  source_tool_name: string
+  config_path: string
+  name: string
+  suggested_slug: string
+  transport: McpTransport
+  command: string
+  args: string[]
+  cwd: string | null
+  url: string
+  env_keys: string[]
+  header_keys: string[]
+  secret_keys: string[]
+  already_managed: boolean
+}
+
+export type PluginFormat =
+  | 'agy'
+  | 'claude'
+  | 'gemini'
+  | 'opencode'
+  | 'openclaw'
+  | 'hermes'
+  | 'pi'
+  | 'generic'
+
+export type PluginItem = {
+  slug: string
+  name: string
+  description: string
+  payload_kind: 'dir' | 'file'
+  format: PluginFormat
+  tags: string[]
+  source_tool: Tool | null
+  files: number
+  tree: string[]
+  source: string
+  updated_at: string
+}
+
+export type PluginToolRow = {
+  tool: Tool
+  name: string
+  plugin_dir: string
+  assigned: string[]
+  state: 'synced' | 'pending' | 'adopt' | 'unbound' | 'idle'
+}
+
+export type PluginPlanRow = {
+  tool: Tool
+  tool_name: string
+  slug: string
+  name: string
+  destination: string
+  action: 'create' | 'keep' | 'relink' | 'adopt' | 'remove' | 'unbound'
+  reason: string
+}
+
+export type PluginsStatus = {
+  target_id: string
+  target_name: string
+  target_path: string | null
+  bound: boolean
+  targets: ScopedTargetOption[]
+  plugins: PluginItem[]
+  assignments: Record<Tool, string[]>
+  pending_count: number
+  tools: PluginToolRow[]
+  plan: PluginPlanRow[]
+  applied?: number
+  sync_errors?: string[]
+}
+
+export type PluginCandidate = {
+  source_tool: Tool | null
+  source_tool_name: string
+  path: string
+  name: string
+  suggested_slug: string
+  payload_kind: 'dir' | 'file'
+  format: PluginFormat
+  description: string
+  files: number
+  already_managed: boolean
+}
+
+export type BundleCounts = {
+  skills: number
+  subagents: number
+  mcp_servers: number
+  plugins: number
+  prompts: number
+  projects: number
+}
+
+export type BundleManifest = {
+  format: string
+  version: number
+  exported_at: string
+  platform: string
+  includes_secrets: boolean
+  includes_devices: boolean
+  counts: BundleCounts
+}
+
+export type BundleExportResult = {
+  path: string
+  bytes: number
+  files: number
+  manifest: BundleManifest
+}
+
+export type BundlePreviewResult = {
+  path: string
+  files: number
+  bytes: number
+  manifest: BundleManifest
+  conflicts: string[]
+}
+
+export type BundleImportResult = {
+  mode: 'merge' | 'replace'
+  imported: number
+  skipped: string[]
+  backup_dir: string
+  manifest: BundleManifest
+}
 export const kindNames = { skill: 'Skill', subagent: 'Subagent' }
 export function assignedIds(assignment: Assignment, tool: Tool) {
   return assignment[tool] ?? []
@@ -278,6 +503,28 @@ type HubOperation =
   | 'hooks_unbind_all'
   | 'hooks_settings'
   | 'hooks_clear_events'
+  | 'prompts_status'
+  | 'prompt_save'
+  | 'prompt_import'
+  | 'prompt_sync'
+  | 'prompt_remove'
+  | 'mcp_status'
+  | 'mcp_scan'
+  | 'mcp_import'
+  | 'mcp_save'
+  | 'mcp_remove'
+  | 'mcp_assign'
+  | 'mcp_sync'
+  | 'plugins_status'
+  | 'plugin_scan'
+  | 'plugin_import'
+  | 'plugin_create'
+  | 'plugin_remove'
+  | 'plugin_assign'
+  | 'plugin_sync'
+  | 'bundle_export'
+  | 'bundle_preview'
+  | 'bundle_import'
   | 'rollback'
   | 'git_status'
   | 'git_fetch'
@@ -302,7 +549,7 @@ export function hub<T>(operation: HubOperation, data: Record<string, unknown> = 
   return invoke<T>('hub', { operation, data })
 }
 
-export function pickPath(kind: 'folder' | 'toml') {
+export function pickPath(kind: 'folder' | 'toml' | 'plugin_file' | 'zip' | 'save_zip') {
   return invoke<string | null>('pick_path', { kind })
 }
 
@@ -318,9 +565,7 @@ export function copyText(text: string) {
   return invoke<void>('copy_text', { text })
 }
 
-export async function selectWorkspace() {
-  const root = await invoke<string | null>('choose_workspace')
-  if (root === null) return
+function resetWorkspaceClientState() {
   sessionStorage.removeItem('lsh-search')
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
@@ -331,8 +576,24 @@ export async function selectWorkspace() {
   } catch {
     // Ignore storage access errors
   }
-  // The worker now serves a different repository. Discard all former selections,
-  // in-flight React state and workspace-specific filters before rendering it.
   window.history.replaceState(null, '', '#/library')
   window.location.reload()
+}
+
+export async function selectWorkspace() {
+  const root = await invoke<string | null>('choose_workspace')
+  if (root === null) return
+  resetWorkspaceClientState()
+}
+
+export async function createLocalWorkspace() {
+  const root = await invoke<string | null>('create_local_workspace')
+  if (root === null) return
+  resetWorkspaceClientState()
+}
+
+export async function restoreWorkspaceFromBundle() {
+  const root = await invoke<string | null>('restore_workspace_bundle')
+  if (root === null) return
+  resetWorkspaceClientState()
 }

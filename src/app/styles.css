@@ -612,7 +612,7 @@ details p {
 
 .app-header nav {
   height: 100%;
-  gap: clamp(12px, 1.6vw, 24px);
+  gap: clamp(10px, 1.3vw, 20px);
   white-space: nowrap;
   overflow-x: auto;
   scrollbar-width: none;
