@@ -108,6 +108,17 @@ localskillhub plugin scan
 localskillhub plugin create team-kit --format agy --description "团队工作流插件"
 localskillhub plugin assign team-kit --tool agy
 localskillhub plugin sync --adopt --yes
+
+# 6. 全局排序与工具隐藏管理（对全站界面、CLI 与工具配置写入顺序同步生效，持久化于 targets/order.toml）
+localskillhub order status
+localskillhub order tools agy claude codex gemini
+localskillhub order hide grok openclaw hermes workbuddy
+localskillhub order show grok
+localskillhub order show --all
+localskillhub order assets skill/brainstorming skill/test-driven-development
+localskillhub order mcp context7 github
+localskillhub order plugins team-kit
+localskillhub order reset --scope all
 ```
 
 ## 上游同步与低层桌面操作

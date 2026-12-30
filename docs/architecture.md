@@ -99,6 +99,7 @@ targets/
   global.toml                 # 全局直接分配 (assignments) 与分组动态订阅 (group_assignments)
   mcp.toml                    # 全局与项目级 MCP 工具分配清单
   plugins.toml                # 全局与项目级 Plugin 工具分配清单
+  order.toml                  # 全局生效的工具、Skill/Subagent、分组、MCP 与 Plugin 自定义排序清单
   devices.toml                # 基于 MAC 地址的多设备项目路径与工具目录映射
   projects/<id>.toml          # 项目级分配清单
 .local/                       # Git 忽略的本机状态
