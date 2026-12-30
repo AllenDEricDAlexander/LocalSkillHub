@@ -680,6 +680,8 @@ struct PluginScanReq {
 struct PluginImportReq {
     path: String,
     #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
     slug: Option<String>,
     #[serde(default)]
     description: Option<String>,
@@ -939,6 +941,7 @@ impl Operations {
                 plugins::import_plugin(
                     &self.hub,
                     &p.to_string_lossy(),
+                    req.name.as_deref(),
                     req.slug.as_deref(),
                     req.description.as_deref(),
                     &req.tags,
@@ -1607,6 +1610,7 @@ pub fn operation_schema(name: &str) -> Result<Value, String> {
         }),
         "plugin_import" => json!({
             "path": { "type": "string" },
+            "name": { "type": ["string", "null"] },
             "slug": { "type": ["string", "null"] },
             "description": { "type": ["string", "null"] },
             "tags": { "type": "array", "items": { "type": "string" } },

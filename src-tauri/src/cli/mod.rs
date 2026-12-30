@@ -365,6 +365,8 @@ enum PluginAction {
     Import {
         path: String,
         #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
         slug: Option<String>,
         #[arg(long)]
         description: Option<String>,
@@ -1534,6 +1536,7 @@ fn execute_cli(cli: Cli, app_identifier: &str) -> Result<Value, String> {
             ),
             PluginAction::Import {
                 path,
+                name,
                 slug,
                 description,
                 tags,
@@ -1543,6 +1546,7 @@ fn execute_cli(cli: Cli, app_identifier: &str) -> Result<Value, String> {
                 "plugin_import",
                 json!({
                     "path": path,
+                    "name": name,
                     "slug": slug,
                     "description": description,
                     "tags": tags,

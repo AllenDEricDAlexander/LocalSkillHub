@@ -52,6 +52,7 @@ function loadCatalog() {
       ...require(join(directory, 'usage', 'index.js')),
       ...require(join(directory, 'hooks', 'index.js')),
       ...require(join(directory, 'ecosystem', 'index.js')),
+      ...require(join(directory, 'ecosystem', 'PluginsPage.js')),
       ...require(join(directory, 'i18n', 'index.js')),
       localeDictionaries: {
         en: require(join(directory, 'i18n', 'locales', 'en.js')).en,
@@ -124,6 +125,12 @@ const {
   PromptsPage,
   McpPage,
   PluginsPage,
+  PluginScanModal,
+  sortPluginCandidates,
+  buildPluginScanSourceGroups,
+  filterPluginCandidates,
+  selectOnlyPluginCandidates,
+  addImportablePluginCandidates,
   HubContext,
   readStoredSet,
   writeStoredSet,
@@ -1124,4 +1131,201 @@ test('i18n supports all six locales with Arabic RTL, full dictionary parity, and
   }
   assert.equal(getLocale(), 'zh')
   assert.equal(t('默认提示词'), '默认提示词')
+})
+
+test('PluginScanModal orders per-tool filter pills and candidates by user tool order, deduplicates quick selection, and renders across all 6 locales', () => {
+  const React = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const noop = () => {}
+
+  const customOrder = {
+    tools: ['agy', 'claude', 'codex'],
+    hidden_tools: ['workbuddy'],
+    groups: [],
+    assets: [],
+    mcp: [],
+    plugins: [],
+    customized: true,
+  }
+
+  const codexCandidates = Array.from({ length: 25 }, (_, i) => {
+    const idx = String(i + 1).padStart(2, '0')
+    return {
+      source_tool: 'codex',
+      source_tool_name: 'Codex',
+      path: `/Users/demo/.codex/plugins/cache/codex-plugin-${idx}`,
+      name: i === 0 ? 'shared-kit' : `codex-plugin-${idx}`,
+      suggested_slug: i === 0 ? 'shared-kit' : `codex-plugin-${idx}`,
+      payload_kind: 'dir',
+      format: 'codex',
+      description: `Codex plugin ${idx}`,
+      files: 3,
+      already_managed: i < 3,
+    }
+  })
+
+  const rawCandidates = [
+    ...codexCandidates,
+    {
+      source_tool: null,
+      source_tool_name: '自定义目录',
+      path: '/Users/demo/ext/custom-helper',
+      name: 'custom-helper',
+      suggested_slug: 'custom-helper',
+      payload_kind: 'dir',
+      format: 'generic',
+      description: 'External folder plugin',
+      files: 2,
+      already_managed: false,
+    },
+    {
+      source_tool: 'workbuddy',
+      source_tool_name: 'WorkBuddy',
+      path: '/Users/demo/.workbuddy/plugins/wb-sync',
+      name: 'wb-sync',
+      suggested_slug: 'wb-sync',
+      payload_kind: 'dir',
+      format: 'generic',
+      description: 'Hidden tool plugin',
+      files: 1,
+      already_managed: false,
+    },
+    {
+      source_tool: 'claude',
+      source_tool_name: 'Claude Code',
+      path: '/Users/demo/.claude/plugins/claude-review',
+      name: 'claude-review',
+      suggested_slug: 'shared-kit',
+      payload_kind: 'dir',
+      format: 'claude',
+      description: 'Claude plugin sharing slug',
+      files: 4,
+      already_managed: false,
+    },
+    {
+      source_tool: 'agy',
+      source_tool_name: 'Antigravity',
+      path: '/Users/demo/.gemini/antigravity/plugins/agy-leader',
+      name: 'agy-leader',
+      suggested_slug: 'agy-leader',
+      payload_kind: 'dir',
+      format: 'agy',
+      description: 'Antigravity leader plugin',
+      files: 5,
+      already_managed: false,
+    },
+  ]
+
+  // 1. Source groups respect user tool order, include hidden tools with discovered plugins after visible tools, and place __custom__ last
+  const groupsZh = buildPluginScanSourceGroups(rawCandidates, customOrder, t)
+  assert.deepEqual(
+    groupsZh.map((g) => `${g.key}:${g.label}:${g.count}`),
+    [
+      'agy:Antigravity:1',
+      'claude:Claude Code:1',
+      'codex:Codex:25',
+      'workbuddy:WorkBuddy:1',
+      '__custom__:自定义目录:1',
+    ],
+  )
+
+  // 2. Candidate sorting surfaces user-prioritized tools first, then importable (!already_managed) before already_managed, then alphabetical
+  const sorted = sortPluginCandidates(rawCandidates, customOrder)
+  assert.equal(sorted[0].name, 'agy-leader')
+  assert.equal(sorted[1].name, 'claude-review')
+  const sortedCodex = sorted.filter((i) => i.source_tool === 'codex')
+  assert.equal(sortedCodex.length, 25)
+  assert.ok(sortedCodex.slice(0, 22).every((i) => !i.already_managed))
+  assert.ok(sortedCodex.slice(22).every((i) => i.already_managed))
+  assert.equal(sorted[sorted.length - 2].source_tool, 'workbuddy')
+  assert.equal(sorted[sorted.length - 1].source_tool, null)
+
+  // 3. Filter & quick selection deduplication
+  const agyOnly = filterPluginCandidates(sorted, 'agy', '', t)
+  assert.deepEqual(agyOnly.map((i) => i.name), ['agy-leader'])
+  const onlyAgySelected = selectOnlyPluginCandidates(agyOnly)
+  assert.deepEqual([...onlyAgySelected], ['/Users/demo/.gemini/antigravity/plugins/agy-leader'])
+
+  // Colliding suggested_slug ('shared-kit') between claude-review and an importable codex duplicate is prevented
+  const dupCodex = {
+    ...codexCandidates[5],
+    path: '/Users/demo/.codex/plugins/cache/shared-kit-dup',
+    name: 'shared-kit-dup',
+    suggested_slug: 'shared-kit',
+    already_managed: false,
+  }
+  const withCollision = sortPluginCandidates([...sorted, dupCodex], customOrder)
+  const selectedFromClaude = selectOnlyPluginCandidates(
+    filterPluginCandidates(withCollision, 'claude', '', t),
+  )
+  assert.deepEqual([...selectedFromClaude], ['/Users/demo/.claude/plugins/claude-review'])
+  const mergedWithCodex = addImportablePluginCandidates(
+    withCollision,
+    selectedFromClaude,
+    filterPluginCandidates(withCollision, 'codex', '', t),
+  )
+  assert.ok(mergedWithCodex.has('/Users/demo/.claude/plugins/claude-review'))
+  assert.ok(!mergedWithCodex.has('/Users/demo/.codex/plugins/cache/shared-kit-dup'))
+  assert.equal(mergedWithCodex.size, 1 + 22)
+
+  // Search filtering matches name, tool, or path
+  assert.equal(filterPluginCandidates(sorted, 'all', 'antigravity', t).length, 1)
+  assert.equal(filterPluginCandidates(sorted, 'all', 'non-existent-xyz', t).length, 0)
+
+  // 4. SSR rendering across all 6 locales
+  const ws = {
+    root: '/tmp/plugin-scan-hub',
+    platform: 'macOS',
+    homes: Object.fromEntries(tools.map((tool) => [tool, `/Users/demo/.${tool}`])),
+    defaults: Object.fromEntries(tools.map((tool) => [tool, `/Users/demo/.${tool}`])),
+    project_dirs: Object.fromEntries(tools.map((tool) => [tool, '.agents/skills'])),
+    default_project_dirs: Object.fromEntries(tools.map((tool) => [tool, '.agents/skills'])),
+    order: customOrder,
+    targets: [{ id: 'global', name: '全局', path: null, assignments: {} }],
+    assets: [],
+    issues: [],
+    plan: [],
+    revision: 'rev-plugin-scan',
+  }
+  const ctx = {
+    data: ws,
+    checked: new Set(),
+    setChecked: noop,
+    git: undefined,
+    gitError: '',
+    go: noop,
+    target: '',
+    refresh: async () => ws,
+    notify: noop,
+  }
+  try {
+    for (const code of ['zh', 'en', 'fr', 'ru', 'es', 'ar']) {
+      setLocale(code)
+      const html = renderToStaticMarkup(
+        React.createElement(
+          HubContext.Provider,
+          { value: ctx },
+          React.createElement(PluginScanModal, {
+            targetId: 'global',
+            close: noop,
+            onImported: async () => {},
+            initialItems: rawCandidates,
+          }),
+        ),
+      )
+      assert.ok(html.includes(t('全部 ({count})', { count: 29 })))
+      assert.ok(html.includes('Antigravity (1)'))
+      assert.ok(html.includes('Claude Code (1)'))
+      assert.ok(html.includes('Codex (25)'))
+      assert.ok(html.includes('WorkBuddy (1)'))
+      assert.ok(html.includes(`${t('自定义目录')} (1)`))
+      assert.ok(html.indexOf('Antigravity (1)') < html.indexOf('Codex (25)'))
+      assert.ok(html.indexOf('agy-leader') < html.indexOf('codex-plugin-04'))
+      assert.ok(html.includes(t('仅选当前列表')))
+      assert.ok(html.includes(t('全选可导入')))
+      assert.ok(html.includes(t('清空所选')))
+    }
+  } finally {
+    setLocale('zh')
+  }
 })

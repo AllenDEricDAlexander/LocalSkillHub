@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
@@ -20,10 +20,12 @@ import {
   hiddenToolsSet,
   hub,
   moveArrayItem,
+  orderedTools,
   pickPath,
   showFolder,
   toolNames,
   visibleTools,
+  type GlobalOrder,
   type PluginCandidate,
   type PluginFormat,
   type PluginItem,
@@ -38,6 +40,7 @@ import { Alert, CopyPath, DialogButtons, Empty, Loading, Modal, SearchBox, Selec
 const formatLabels: Record<PluginFormat, string> = {
   agy: 'Antigravity Plugin',
   claude: 'Claude Plugin',
+  codex: 'Codex Plugin',
   gemini: 'Gemini Extension',
   opencode: 'OpenCode JS',
   openclaw: 'OpenClaw Extension',
@@ -850,6 +853,7 @@ function PluginCreateModal({
             >
               <option value="agy">{t('Antigravity / 通用插件包 (plugin.json)')}</option>
               <option value="claude">{t('Claude Code 插件 (.claude-plugin/plugin.json)')}</option>
+              <option value="codex">{t('Codex 插件 (.codex-plugin/plugin.json)')}</option>
               <option value="gemini">{t('Gemini CLI 扩展 (gemini-extension.json)')}</option>
               <option value="openclaw">{t('OpenClaw 扩展包 (openclaw.plugin.json)')}</option>
               <option value="hermes">{t('Hermes 插件 (plugin.yaml)')}</option>
@@ -874,50 +878,235 @@ function PluginCreateModal({
   )
 }
 
-function PluginScanModal({
+export type PluginScanSourceKey = Tool | '__custom__'
+
+export type PluginScanSourceGroup = {
+  key: PluginScanSourceKey
+  label: string
+  count: number
+}
+
+export function pluginScanSourceKey(item: PluginCandidate): PluginScanSourceKey {
+  return item.source_tool ?? '__custom__'
+}
+
+function buildPluginScanRankMap(order?: GlobalOrder | null): Map<string, number> {
+  const all = orderedTools(order)
+  const hidden = hiddenToolsSet(order)
+  const rankedTools = hidden.size
+    ? [...all.filter((tool) => !hidden.has(tool)), ...all.filter((tool) => hidden.has(tool))]
+    : all
+  const map = new Map<string, number>()
+  rankedTools.forEach((tool, idx) => {
+    map.set(tool, idx)
+  })
+  return map
+}
+
+export function sortPluginCandidates(
+  items: readonly PluginCandidate[],
+  order?: GlobalOrder | null,
+): PluginCandidate[] {
+  const rankMap = buildPluginScanRankMap(order)
+  const unknownToolRank = rankMap.size
+  const customRank = rankMap.size + 1
+  const rankOf = (item: PluginCandidate) => {
+    const key = pluginScanSourceKey(item)
+    if (key === '__custom__') return customRank
+    return rankMap.get(key) ?? unknownToolRank
+  }
+  return [...items].sort((a, b) => {
+    const rDiff = rankOf(a) - rankOf(b)
+    if (rDiff !== 0) return rDiff
+    const mDiff = Number(a.already_managed) - Number(b.already_managed)
+    if (mDiff !== 0) return mDiff
+    const nDiff = a.name.localeCompare(b.name)
+    if (nDiff !== 0) return nDiff
+    return a.path.localeCompare(b.path)
+  })
+}
+
+export function buildPluginScanSourceGroups(
+  items: readonly PluginCandidate[],
+  order?: GlobalOrder | null,
+  translate: (key: string) => string = (k) => k,
+): PluginScanSourceGroup[] {
+  const buckets = new Map<PluginScanSourceKey, PluginCandidate[]>()
+  for (const item of items) {
+    const key = pluginScanSourceKey(item)
+    const list = buckets.get(key)
+    if (list) list.push(item)
+    else buckets.set(key, [item])
+  }
+  const rankMap = buildPluginScanRankMap(order)
+  const unknownToolRank = rankMap.size
+  const customRank = rankMap.size + 1
+  const rankOfKey = (key: PluginScanSourceKey) =>
+    key === '__custom__' ? customRank : (rankMap.get(key) ?? unknownToolRank)
+
+  return [...buckets.entries()]
+    .sort(([a], [b]) => rankOfKey(a) - rankOfKey(b))
+    .map(([key, groupItems]) => {
+      let label: string
+      if (key !== '__custom__') {
+        label = Object.hasOwn(toolNames, key)
+          ? toolNames[key]
+          : translate(groupItems[0].source_tool_name)
+      } else {
+        const distinctNames = new Set(groupItems.map((i) => i.source_tool_name).filter(Boolean))
+        const raw = distinctNames.size === 1 ? [...distinctNames][0] : '自定义目录'
+        label = translate(raw)
+      }
+      return {
+        key,
+        label,
+        count: groupItems.length,
+      }
+    })
+}
+
+export function filterPluginCandidates(
+  sortedItems: readonly PluginCandidate[],
+  activeSource: 'all' | PluginScanSourceKey,
+  query: string,
+  translate: (key: string) => string = (k) => k,
+): PluginCandidate[] {
+  const q = query.trim().toLowerCase()
+  return sortedItems.filter((item) => {
+    if (activeSource !== 'all' && pluginScanSourceKey(item) !== activeSource) {
+      return false
+    }
+    if (!q) return true
+    const toolLabel =
+      item.source_tool && Object.hasOwn(toolNames, item.source_tool)
+        ? toolNames[item.source_tool]
+        : item.source_tool_name
+    const formatLabel = formatLabels[item.format] ?? item.format
+    return (
+      item.name.toLowerCase().includes(q) ||
+      item.suggested_slug.toLowerCase().includes(q) ||
+      item.description.toLowerCase().includes(q) ||
+      (item.source_tool ? item.source_tool.toLowerCase().includes(q) : false) ||
+      item.source_tool_name.toLowerCase().includes(q) ||
+      translate(toolLabel).toLowerCase().includes(q) ||
+      translate(item.source_tool_name).toLowerCase().includes(q) ||
+      item.format.toLowerCase().includes(q) ||
+      translate(formatLabel).toLowerCase().includes(q) ||
+      item.path.toLowerCase().includes(q)
+    )
+  })
+}
+
+export function selectOnlyPluginCandidates(candidates: readonly PluginCandidate[]): Set<string> {
+  const next = new Set<string>()
+  const seenSlugs = new Set<string>()
+  for (const item of candidates) {
+    if (item.already_managed) continue
+    if (seenSlugs.has(item.suggested_slug)) continue
+    seenSlugs.add(item.suggested_slug)
+    next.add(item.path)
+  }
+  return next
+}
+
+export function addImportablePluginCandidates(
+  allItems: readonly PluginCandidate[],
+  currentSelected: ReadonlySet<string>,
+  candidatesToAdd: readonly PluginCandidate[],
+): Set<string> {
+  const next = new Set(currentSelected)
+  const seenSlugs = new Set<string>()
+  for (const item of allItems) {
+    if (next.has(item.path)) {
+      seenSlugs.add(item.suggested_slug)
+    }
+  }
+  for (const item of candidatesToAdd) {
+    if (item.already_managed || next.has(item.path)) continue
+    if (seenSlugs.has(item.suggested_slug)) continue
+    seenSlugs.add(item.suggested_slug)
+    next.add(item.path)
+  }
+  return next
+}
+
+export function PluginScanModal({
   targetId,
   close,
   onImported,
+  initialItems,
 }: {
   targetId: string
   close: () => void
   onImported: (count: number) => Promise<void>
+  initialItems?: PluginCandidate[]
 }) {
   const t = useT()
-  const [items, setItems] = useState<PluginCandidate[]>([])
-  const [selected, setSelected] = useState<Set<string>>(new Set())
-  const [loading, setLoading] = useState(true)
+  const { data } = useHub()
+  const orderRef = useRef(data.order)
+  useEffect(() => {
+    orderRef.current = data.order
+  }, [data.order])
+  const scanReqRef = useRef(0)
+  const [items, setItems] = useState<PluginCandidate[]>(() => initialItems ?? [])
+  const [selected, setSelected] = useState<Set<string>>(() =>
+    initialItems ? selectOnlyPluginCandidates(sortPluginCandidates(initialItems, data.order)) : new Set(),
+  )
+  const [activeSource, setActiveSource] = useState<'all' | PluginScanSourceKey>('all')
+  const [scanQuery, setScanQuery] = useState('')
+  const [loading, setLoading] = useState(() => initialItems === undefined)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
+  useEffect(() => {
+    return () => {
+      scanReqRef.current += 1
+    }
+  }, [])
+
   async function scanPath(customPath?: string) {
+    const reqId = ++scanReqRef.current
     setLoading(true)
     setError('')
+    setActiveSource('all')
+    setScanQuery('')
     try {
       const res = await hub<{ items: PluginCandidate[] }>('plugin_scan', {
         target_id: targetId,
         path: customPath ?? null,
       })
+      if (reqId !== scanReqRef.current) return
       setItems(res.items)
-      const defaults = new Set<string>()
-      const seen = new Set<string>()
-      for (const item of res.items) {
-        if (!item.already_managed && !seen.has(item.suggested_slug)) {
-          seen.add(item.suggested_slug)
-          defaults.add(item.path)
-        }
-      }
-      setSelected(defaults)
+      const ordered = sortPluginCandidates(res.items, orderRef.current)
+      setSelected(selectOnlyPluginCandidates(ordered))
     } catch (err) {
+      if (reqId !== scanReqRef.current) return
       setError(errorText(err))
     } finally {
-      setLoading(false)
+      if (reqId === scanReqRef.current) {
+        setLoading(false)
+      }
     }
   }
 
   useEffect(() => {
+    if (initialItems !== undefined) return
     void scanPath()
-  }, [targetId])
+  }, [targetId, initialItems])
+
+  const sortedItems = useMemo(() => sortPluginCandidates(items, data.order), [items, data.order])
+  const sourceGroups = useMemo(
+    () => buildPluginScanSourceGroups(items, data.order, t),
+    [items, data.order, t],
+  )
+  const filteredItems = useMemo(
+    () => filterPluginCandidates(sortedItems, activeSource, scanQuery, t),
+    [sortedItems, activeSource, scanQuery, t],
+  )
+  const hasSelectableInView = useMemo(
+    () => filteredItems.some((item) => !item.already_managed),
+    [filteredItems],
+  )
 
   async function pickCustom(kind: 'folder' | 'plugin_file') {
     try {
@@ -935,10 +1124,11 @@ function PluginScanModal({
     setError('')
     try {
       let imported = 0
-      for (const item of items) {
+      for (const item of sortedItems) {
         if (!selected.has(item.path)) continue
         await hub('plugin_import', {
           path: item.path,
+          name: item.name,
           slug: item.suggested_slug,
           description: item.description,
           tags: item.source_tool ? [item.source_tool] : [],
@@ -992,41 +1182,111 @@ function PluginScanModal({
           ) : items.length === 0 ? (
             <p>{t('未发现可导入的未托管本地插件。你也可以点击上方按钮直接选择任意插件文件夹或脚本。')}</p>
           ) : (
-            <div style={{ maxHeight: 360, overflowY: 'auto', border: '1px solid var(--line)', borderRadius: 8 }}>
-              {items.map((item) => {
-                const checked = selected.has(item.path)
-                return (
-                  <div key={item.path} className="eco-assign-row">
-                    <label className="eco-assign-label">
-                      <input
-                        type="checkbox"
-                        disabled={item.already_managed}
-                        checked={checked}
-                        onChange={() => {
-                          const next = new Set(selected)
-                          if (checked) next.delete(item.path)
-                          else next.add(item.path)
-                          setSelected(next)
-                        }}
-                      />
-                      <span className="eco-assign-info">
-                        <span className="eco-card-title">
-                          <strong>{item.name}</strong>
-                          <span className="chip blue">{item.source_tool_name}</span>
-                          <span className="chip">
-                            {t(formatLabels[item.format] ?? item.format)}
+            <>
+              <div className="eco-tool-pills" role="group" aria-label={t('按来源工具筛选')}>
+                <button
+                  type="button"
+                  disabled={busy}
+                  className={'eco-tool-pill' + (activeSource === 'all' ? ' active' : '')}
+                  aria-pressed={activeSource === 'all'}
+                  onClick={() => setActiveSource('all')}
+                >
+                  {t('全部 ({count})', { count: items.length })}
+                </button>
+                {sourceGroups.map((group) => (
+                  <button
+                    key={group.key}
+                    type="button"
+                    disabled={busy}
+                    className={'eco-tool-pill' + (activeSource === group.key ? ' active' : '')}
+                    aria-pressed={activeSource === group.key}
+                    onClick={() => setActiveSource(group.key)}
+                  >
+                    {group.label} ({group.count})
+                  </button>
+                ))}
+              </div>
+
+              <div className="eco-editor-toolbar">
+                <SearchBox
+                  value={scanQuery}
+                  set={setScanQuery}
+                  placeholder={t('搜索插件名称、工具或路径')}
+                />
+                <div className="row-wrap">
+                  <button
+                    type="button"
+                    className="mgmt-compact-btn"
+                    disabled={busy || !hasSelectableInView}
+                    onClick={() => setSelected(selectOnlyPluginCandidates(filteredItems))}
+                  >
+                    {t('仅选当前列表')}
+                  </button>
+                  <button
+                    type="button"
+                    className="mgmt-compact-btn"
+                    disabled={busy || !hasSelectableInView}
+                    onClick={() =>
+                      setSelected((prev) =>
+                        addImportablePluginCandidates(sortedItems, prev, filteredItems),
+                      )
+                    }
+                  >
+                    {t('全选可导入')}
+                  </button>
+                  <button
+                    type="button"
+                    className="mgmt-compact-btn"
+                    disabled={busy || selected.size === 0}
+                    onClick={() => setSelected(new Set())}
+                  >
+                    {t('清空所选')}
+                  </button>
+                </div>
+              </div>
+
+              {filteredItems.length === 0 ? (
+                <p>{t('当前筛选条件下没有匹配的插件。')}</p>
+              ) : (
+                <div style={{ maxHeight: 360, overflowY: 'auto', border: '1px solid var(--line)', borderRadius: 8 }}>
+                  {filteredItems.map((item) => {
+                    const checked = selected.has(item.path)
+                    return (
+                      <div key={item.path} className="eco-assign-row">
+                        <label className="eco-assign-label">
+                          <input
+                            type="checkbox"
+                            disabled={busy || item.already_managed}
+                            checked={checked}
+                            onChange={() => {
+                              setSelected((prev) => {
+                                const next = new Set(prev)
+                                if (next.has(item.path)) next.delete(item.path)
+                                else next.add(item.path)
+                                return next
+                              })
+                            }}
+                          />
+                          <span className="eco-assign-info">
+                            <span className="eco-card-title">
+                              <strong>{item.name}</strong>
+                              <span className="chip blue">{t(item.source_tool_name)}</span>
+                              <span className="chip">
+                                {t(formatLabels[item.format] ?? item.format)}
+                              </span>
+                              <span className="chip">{t('{count} 个文件', { count: item.files })}</span>
+                              {item.already_managed && <span className="chip">{t('已托管')}</span>}
+                            </span>
+                            <small>{item.description}</small>
+                            <code>{item.path}</code>
                           </span>
-                          <span className="chip">{t('{count} 个文件', { count: item.files })}</span>
-                          {item.already_managed && <span className="chip">{t('已托管')}</span>}
-                        </span>
-                        <small>{item.description}</small>
-                        <code>{item.path}</code>
-                      </span>
-                    </label>
-                  </div>
-                )
-              })}
-            </div>
+                        </label>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </>
           )}
           <Alert>{error}</Alert>
         </div>

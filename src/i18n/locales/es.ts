@@ -24,6 +24,7 @@ export const es: Record<string, string> = {
   "AI 诊断与反向恢复上下文预览（Markdown / JSON）": "Vista previa del contexto de diagnóstico y reversión para IA (Markdown / JSON)",
   "Antigravity / 通用插件包 (plugin.json)": "Antigravity / paquete Plugin genérico (plugin.json)",
   "Claude Code 插件 (.claude-plugin/plugin.json)": "Plugin de Claude Code (.claude-plugin/plugin.json)",
+  "Codex 插件 (.codex-plugin/plugin.json)": "Plugin de Codex (.codex-plugin/plugin.json)",
   "Codex Subagent · {count} 项": "Codex Subagent · {count} elementos",
   "Gemini CLI 扩展 (gemini-extension.json)": "Extensión de Gemini CLI (gemini-extension.json)",
   "Git 仓库同步（可选）": "Sincronización de repositorio Git (opcional)",
@@ -1370,5 +1371,15 @@ export const es: Record<string, string> = {
   "）吗？已指向该插件的受管软链接也会一并安全清理。": ")? También se limpiarán de forma segura los enlaces simbólicos gestionados que apunten a este Plugin.",
   "）吗？移除后如需同步从各工具配置文件清理该条目，请点击「同步全部工具」。": ")? Para quitar esta entrada también de las configuraciones de cada herramienta, pulsa «Sincronizar todo».",
   "，下次打开或切回应用时自动增量汇总。所有回调均为 fail-open（恒定返回 {} 且退出码 0），不阻塞工具执行、不保存对话正文；改写配置前自动备份至": ", y se consolidan al abrir o volver a la app. Todos los callbacks son fail-open (siempre devuelven {} y código 0), no bloquean las herramientas ni guardan conversaciones; se respalda antes de escribir en",
-  "，不会泄露到 Git 仓库。": ", sin filtrarse al repositorio Git."
+  "，不会泄露到 Git 仓库。": ", sin filtrarse al repositorio Git.",
+  "全部 ({count})": "Todos ({count})",
+  "按来源工具筛选": "Filtrar por herramienta de origen",
+  "搜索插件名称、工具或路径": "Buscar nombre, herramienta o ruta del plugin",
+  "仅选当前列表": "Seleccionar solo visibles",
+  "全选可导入": "Seleccionar importables",
+  "清空所选": "Limpiar selección",
+  "当前筛选条件下没有匹配的插件。": "Ningún plugin coincide con los filtros actuales.",
+  "自定义目录": "Carpeta personalizada",
+  "本地文件": "Archivo local",
+  "本地插件目录": "Carpeta local de plugin"
 }

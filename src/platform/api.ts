@@ -354,6 +354,7 @@ export type McpDiscoveredItem = {
 export type PluginFormat =
   | 'agy'
   | 'claude'
+  | 'codex'
   | 'gemini'
   | 'opencode'
   | 'openclaw'
