@@ -24,7 +24,6 @@ export function toggleDraftAssetsForTools(
   const assetMap = new Map(assets.map((a) => [a.id, a]))
   for (const tool of targetTools) {
     const compatibleIds = ids.filter((id) => {
-      if (id.startsWith('subagent/')) return tool === 'codex'
       const asset = assetMap.get(id)
       return asset ? compatibleForGroupTool(asset, tool) : true
     })

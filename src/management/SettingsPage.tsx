@@ -10,7 +10,7 @@ import {
   visibleTools,
   type Tool,
 } from '../platform/api'
-import { allToolPaths, effectivePath, globalResourcePath, sharedDirectory } from '../platform/toolPaths'
+import { allToolPaths, effectivePath, globalResourcePath, projectAgentPath, sharedDirectory } from '../platform/toolPaths'
 import { useHub } from '../app/state'
 import { ToolOrderModal } from '../components/OrderModals'
 import { Alert, CopyPath, PathField, WorkspaceChooser, useTask } from '../components/ui'
@@ -300,17 +300,22 @@ export function Settings() {
                     </small>
                   </label>
 
-                  {activeTool === 'codex' && (
-                    <div className="swiss-resolved-line">
-                      <small>{t('Subagent TOML 链接位置')}</small>
-                      <div className="swiss-code-pair">
-                        {resolvedHomes.codex && (
-                          <code>{globalResourcePath(resolvedHomes.codex, 'subagent', data.platform)}</code>
-                        )}
-                        <code>{t('.codex/agents/（项目）')}</code>
-                      </div>
+                  <div className="swiss-resolved-line">
+                    <small>{t('Subagent / Agent 链接位置')}</small>
+                    <div className="swiss-code-pair">
+                      {resolvedHomes[activeTool] && (
+                        <code>
+                          {globalResourcePath(
+                            resolvedHomes[activeTool],
+                            'subagent',
+                            data.platform,
+                            activeTool,
+                          )}
+                        </code>
+                      )}
+                      <code>{projectAgentPath(activeTool)}/</code>
                     </div>
-                  )}
+                  </div>
                 </div>
 
                 {(sharedGlobal.length > 0 || sharedProject.length > 0) && (

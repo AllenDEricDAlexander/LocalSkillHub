@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  Check,
   ChevronRight,
   CloudDownload,
+  Copy,
   ExternalLink,
   File,
   FileCode2,
@@ -17,6 +19,7 @@ import {
 } from 'lucide-react'
 import {
   assignedIds,
+  copyText,
   hub,
   kindNames,
   openSource,
@@ -194,6 +197,8 @@ export function ResourceSheet(props: Props) {
   const { refresh } = useHub()
   const intro = useRef<HTMLDivElement>(null)
   const [tab, setTab] = useState<'info' | 'source' | 'files'>('info')
+  const [agentDialect, setAgentDialect] = useState<string>('raw')
+  const [copiedDialect, setCopiedDialect] = useState<string>('')
   const [detail, setDetail] = useState<Detail>()
   const [confirm, setConfirm] = useState(false)
   const [manage, setManage] = useState(false)
@@ -219,6 +224,8 @@ export function ResourceSheet(props: Props) {
     setTab(next)
   }
   useEffect(() => {
+    setAgentDialect('raw')
+    setCopiedDialect('')
     let current = true
     const timer = window.setTimeout(
       () =>
@@ -343,7 +350,7 @@ export function ResourceSheet(props: Props) {
         </button>
         <button type="button" aria-pressed={tab === 'source'} onClick={() => changeTab('source')}>
           <FileCode2 />
-          {asset.kind === 'skill' ? 'SKILL.md' : 'Subagent TOML'}
+          {asset.kind === 'skill' ? 'SKILL.md' : t('Subagent 定义（.md / .toml）')}
         </button>
         <button type="button" aria-pressed={tab === 'files'} onClick={() => changeTab('files')}>
           {t('文件清单')} <code>{asset.files}</code>
@@ -370,7 +377,70 @@ export function ResourceSheet(props: Props) {
           <Overview {...props} />
         ) : detail ? (
           tab === 'source' ? (
-            <pre className="source-content">{detail.content}</pre>
+            asset.kind === 'subagent' && detail.rendered_formats ? (
+              <div className="agent-format-viewer">
+                <div className="agent-format-toolbar">
+                  <div className="segments" role="group" aria-label={t('多工具 Agent 格式')}>
+                    {(
+                      [
+                        ['raw', t('原文件')],
+                        ['claude', 'Claude Code'],
+                        ['agy', 'Antigravity'],
+                        ['codex', 'Codex'],
+                        ['gemini', 'Gemini CLI'],
+                        ['opencode', 'OpenCode'],
+                        ['copilot', 'Copilot'],
+                        ['markdown', 'Markdown'],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        aria-pressed={agentDialect === key}
+                        onClick={() => setAgentDialect(key)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="agent-format-meta">
+                    {detail.rendered_formats.read_only && (
+                      <span className="chip">{t('只读角色')}</span>
+                    )}
+                    <code dir="ltr">
+                      {agentDialect === 'raw'
+                        ? detail.tree[0] || asset.source.split('/').pop()
+                        : detail.rendered_formats.formats[agentDialect]?.file_name}
+                    </code>
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() => {
+                        const text =
+                          agentDialect === 'raw'
+                            ? detail.content
+                            : detail.rendered_formats?.formats[agentDialect]?.content ||
+                              detail.content
+                        void copyText(text).then(() => {
+                          setCopiedDialect(agentDialect)
+                          window.setTimeout(() => setCopiedDialect(''), 1500)
+                        })
+                      }}
+                    >
+                      {copiedDialect === agentDialect ? <Check /> : <Copy />}
+                      {copiedDialect === agentDialect ? t('已复制') : t('复制')}
+                    </button>
+                  </div>
+                </div>
+                <pre className="source-content">
+                  {agentDialect === 'raw'
+                    ? detail.content
+                    : detail.rendered_formats.formats[agentDialect]?.content || detail.content}
+                </pre>
+              </div>
+            ) : (
+              <pre className="source-content">{detail.content}</pre>
+            )
           ) : (
             <ul className="file-tree">
               {detail.tree.map((path) => (

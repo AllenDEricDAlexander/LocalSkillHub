@@ -94,10 +94,7 @@ export function Assignments({
     () => (global ? [activeTool] : currentDirGroup.tools),
     [global, activeTool, currentDirGroup],
   )
-  const supportsSubagentInScope = useMemo(
-    () => scopeTools.includes('codex'),
-    [scopeTools],
-  )
+  const supportsSubagentInScope = true
   const contextLabel = global ? toolNames[activeTool] : currentDirGroup.shortLabel
 
   const baseDraft = useMemo(() => initialDraft(project), [project])
@@ -128,8 +125,8 @@ export function Assignments({
       : directory
     : ''
   const resolvedSubagentGlobalDir =
-    global && activeTool === 'codex' && directory
-      ? globalResourcePath(directory, 'subagent', data.platform)
+    global && directory
+      ? globalResourcePath(directory, 'subagent', data.platform, activeTool)
       : ''
 
   const resolvedProjectFullDir = useMemo(() => {
@@ -323,8 +320,7 @@ export function Assignments({
   function changeFilter(tool: Tool, nextKind: '' | 'skill' | 'subagent') {
     const nextGroup = global ? undefined : dirGroups.find((g) => g.tools.includes(tool))
     const nextScopeTools: readonly Tool[] = nextGroup ? nextGroup.tools : [tool]
-    const allowsSubagent = nextScopeTools.includes('codex')
-    const validKind = !allowsSubagent && nextKind === 'subagent' ? '' : nextKind
+    const validKind = nextKind
     const available = forScopeTools(nextScopeTools, validKind)
     if (upstream && !available.some((a) => matchesUpstream(a, upstream))) setUpstream('')
     if (area && !available.some((a) => (a.category || '未分类') === area)) setArea('')

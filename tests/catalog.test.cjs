@@ -108,6 +108,7 @@ const {
   groupSubscriptions,
   describeGroupKey,
   globalResourcePath,
+  projectAgentPath,
   allToolPaths,
   sharedDirectory,
   effectivePath,
@@ -459,7 +460,7 @@ test('all fifteen tools preserve legacy assignments and expose Codable subagents
   assert.equal(Object.keys(normalized).length, tools.length)
   assert.deepEqual(assignedIds(normalized, 'codex'), ['skill/demo'])
   assert.deepEqual(assignedIds(old, 'workbuddy'), [])
-  assert.deepEqual(tools.filter((tool) => supportsKind(tool, 'subagent')), ['codex'])
+  assert.deepEqual(tools.filter((tool) => supportsKind(tool, 'subagent')), tools)
   assert.ok(tools.every((tool) => supportsKind(tool, 'skill')))
   assert.equal(sameAssignment(old, normalized), true)
 })
@@ -503,6 +504,13 @@ test('tool configuration paths distinguish unset entries and shared directories'
   assert.equal(effectivePath(' .custom/skills ', ''), '.custom/skills')
   assert.equal(globalResourcePath('/home/demo/.gemini/', 'skill', 'Linux'), '/home/demo/.gemini/skills')
   assert.equal(globalResourcePath('C:\\Users\\Demo\\.codex\\', 'subagent', 'Windows'), 'C:\\Users\\Demo\\.codex\\agents')
+  assert.equal(
+    globalResourcePath('/home/demo/.gemini/config', 'subagent', 'Linux', 'agy'),
+    '/home/demo/.gemini/config/plugins/localskillhub-agents/agents',
+  )
+  assert.equal(projectAgentPath('claude'), '.claude/agents')
+  assert.equal(projectAgentPath('copilot'), '.github/agents')
+  assert.equal(projectAgentPath('agy'), '.agents/plugins/localskillhub-agents/agents')
   assert.equal(globalResourcePath('', 'skill', 'Linux'), '')
 })
 
@@ -544,7 +552,7 @@ test('assignment, bulk, settings and shared plan render actual fifteen-tool cont
   const claude = render(Assignments, { project: target })
   assert.match(claude, /Claude Code · 选择分组 本地自定义分组 · 我的工具/)
   assert.match(claude, /Claude Code · 选择分组 GitHub · ant-design\/antd-skill/)
-  assert.doesNotMatch(claude, /demo-subagent/)
+  assert.match(claude, /demo-subagent/)
   ctx.data.assets.pop()
   delete ctx.preferredTool
   const picker = render(AssignPicker, { ids: [skill.id], close: noop })
@@ -558,8 +566,7 @@ test('assignment, bulk, settings and shared plan render actual fifteen-tool cont
   assert.equal((picker.match(/type="checkbox"/g) || []).length, 1)
   for (const key of tools) assert.ok(picker.includes('value="' + key + '"'), 'bulk tool ' + key)
   const subagentOnly = render(AssignPicker, { ids: [subagent.id], close: noop })
-  assert.ok(subagentOnly.includes('value="codex"'))
-  assert.ok(!subagentOnly.includes('value="claude"') && !subagentOnly.includes('value="workbuddy"'))
+  for (const key of tools) assert.ok(subagentOnly.includes('value="' + key + '"'), 'subagent tool ' + key)
   const settings = render(Settings)
   assert.ok(settings.includes('15 个工具'))
   for (const name of Object.values(toolNames)) assert.ok(settings.includes(name), 'settings tool ' + name)

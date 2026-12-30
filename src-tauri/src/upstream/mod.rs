@@ -241,9 +241,35 @@ fn remote_skills(download: &Path) -> Result<Vec<(String, PathBuf)>, String> {
     Ok(found)
 }
 
+fn is_remote_markdown_agent_path(download: &Path, child: &Path) -> bool {
+    if catalog::is_reserved_markdown_doc(child) {
+        return false;
+    }
+    let lower_name = child
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if lower_name.ends_with(".agent.md") {
+        return true;
+    }
+    if !lower_name.ends_with(".md") {
+        return false;
+    }
+    let Ok(rel) = child.strip_prefix(download) else {
+        return false;
+    };
+    rel.parent().is_some_and(|parent| {
+        parent.components().any(|comp| {
+            let seg = comp.as_os_str().to_string_lossy().to_ascii_lowercase();
+            matches!(seg.as_str(), "agents" | "subagents")
+        })
+    })
+}
+
 fn remote_subagents(download: &Path) -> Result<Vec<(String, PathBuf)>, String> {
     catalog::assert_real_path(download, false)?;
-    let mut found = Vec::new();
+    let mut toml_found: Vec<(String, String, PathBuf)> = Vec::new();
+    let mut md_found: Vec<(String, String, PathBuf)> = Vec::new();
     let mut todo = vec![download.to_path_buf()];
     while let Some(directory) = todo.pop() {
         require_directory(&directory)?;
@@ -261,21 +287,43 @@ fn remote_subagents(download: &Path) -> Result<Vec<(String, PathBuf)>, String> {
             let meta = check_stat(&child)?;
             if meta.is_dir() {
                 todo.push(child);
-            } else if child
-                .extension()
-                .map(|e| e.to_string_lossy().eq_ignore_ascii_case("toml"))
-                .unwrap_or(false)
-            {
+            } else {
+                let is_toml = child
+                    .extension()
+                    .map(|e| e.to_string_lossy().eq_ignore_ascii_case("toml"))
+                    .unwrap_or(false);
+                let is_md = !is_toml && is_remote_markdown_agent_path(download, &child);
+                if !is_toml && !is_md {
+                    continue;
+                }
                 if let Ok(bytes) = fs::read(&child) {
                     if let Ok(text) = String::from_utf8(bytes) {
-                        if parse_content("subagent", &text).is_ok() {
+                        if let Ok((parsed_name, _)) = parse_content("subagent", &text) {
                             if let Ok(rel) = child.strip_prefix(download) {
-                                found.push((to_posix_rel(rel), child));
+                                let entry = (
+                                    parsed_name.to_ascii_lowercase(),
+                                    to_posix_rel(rel),
+                                    child,
+                                );
+                                if is_toml {
+                                    toml_found.push(entry);
+                                } else {
+                                    md_found.push(entry);
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+    toml_found.sort_by(|a, b| a.1.cmp(&b.1));
+    md_found.sort_by(|a, b| a.1.cmp(&b.1));
+    let mut seen_names: BTreeSet<String> = toml_found.iter().map(|e| e.0.clone()).collect();
+    let mut found: Vec<(String, PathBuf)> = toml_found.into_iter().map(|(_, r, p)| (r, p)).collect();
+    for (name_key, rel, path) in md_found {
+        if seen_names.insert(name_key) {
+            found.push((rel, path));
         }
     }
     found.sort_by(|a, b| a.0.cmp(&b.0));
@@ -1197,10 +1245,18 @@ pub fn apply(
                 synced += 1;
             }
         }
-        let (_, issues) = inventory(&root)?;
+        let (refreshed_assets, issues) = inventory(&root)?;
         if !issues.is_empty() {
             let first3: Vec<&str> = issues.iter().take(3).map(String::as_str).collect();
             return Err(format!("更新后资源库校验失败：{}", first3.join("；")));
+        }
+        for asset in &refreshed_assets {
+            if asset.kind == "subagent" {
+                let src = root.join(&asset.source);
+                if src.is_file() {
+                    catalog::refresh_materialized_subagent(&root, &asset.slug, &asset.name, &src);
+                }
+            }
         }
         Ok(synced)
     })();

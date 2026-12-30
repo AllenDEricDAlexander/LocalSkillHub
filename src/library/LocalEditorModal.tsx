@@ -8,11 +8,16 @@ import { assignments, scopeDetails, sourceLabel } from './catalog'
 import { Alert, DialogButtons, Modal, ResourceIcon, useTask } from '../components/ui'
 import { allWorkspaceTags } from './TagManagerModal'
 
+const subagentMarkdownStarter = (name = 'my-agent') =>
+  `---\nname: ${name}\ndescription: 说明这个子代理负责的专业领域与触发时机。\n---\n\n# 角色职责与执行规范\n\n1. 明确输入边界与目标产物。\n2. 在授权范围内执行任务并完成自检验证。\n`
+
+const subagentTomlStarter = (name = 'my-agent') =>
+  `name = "${name}"\ndescription = "说明这个子代理负责的任务。"\n\ndeveloper_instructions = """\n说明职责、执行步骤和输出要求。\n"""\n`
+
 const starters = {
   skill:
     '---\nname: my-skill\ndescription: 说明该技能的用途和触发场景。\n---\n\n# 操作步骤\n\n1. 明确输入与目标。\n2. 执行任务并验证输出。\n',
-  subagent:
-    'name = "my-agent"\ndescription = "说明这个子代理负责的任务。"\n\ndeveloper_instructions = """\n说明职责、执行步骤和输出要求。\n"""\n',
+  subagent: subagentMarkdownStarter('my-agent'),
 }
 export function metadata(tags: string) {
   return tags
@@ -169,10 +174,14 @@ function renameDraft(member: ResourceDraft, slug: string): ResourceDraft {
   const contents = { ...member.contents }
   for (const kind of ['skill', 'subagent'] as const) {
     const fallback = kind === 'skill' ? 'my-skill' : 'my-agent'
-    const header = (name: string) => (kind === 'skill' ? `---\nname: ${name}\n` : `name = "${name}"\n`)
-    const original = header(member.slug || fallback)
-    if (contents[kind].startsWith(original)) {
-      contents[kind] = header(slug || fallback) + contents[kind].slice(original.length)
+    const prevName = member.slug || fallback
+    const nextName = slug || fallback
+    const mdOriginal = `---\nname: ${prevName}\n`
+    const tomlOriginal = `name = "${prevName}"\n`
+    if (contents[kind].startsWith(mdOriginal)) {
+      contents[kind] = `---\nname: ${nextName}\n` + contents[kind].slice(mdOriginal.length)
+    } else if (contents[kind].startsWith(tomlOriginal)) {
+      contents[kind] = `name = "${nextName}"\n` + contents[kind].slice(tomlOriginal.length)
     }
   }
   return { ...member, slug, contents }
@@ -439,11 +448,47 @@ export function LocalEditorModal({
               disabled={busy}
             />
             <label className="local-editor-content">
-              <span>
-                {kind === 'skill' ? 'SKILL.md' : 'Subagent TOML'}{' '}
-                <span className="field-required" aria-hidden="true">
-                  *
+              <span className="row">
+                <span>
+                  {kind === 'skill' ? 'SKILL.md' : t('Subagent 定义（.md / .toml）')}{' '}
+                  <span className="field-required" aria-hidden="true">
+                    *
+                  </span>
                 </span>
+                {kind === 'subagent' && !existing && (
+                  <span className="segments">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-pressed={active.contents.subagent.trimStart().startsWith('---')}
+                      onClick={() =>
+                        editActive({
+                          contents: {
+                            ...active.contents,
+                            subagent: subagentMarkdownStarter(slug || 'my-agent'),
+                          },
+                        })
+                      }
+                    >
+                      {t('Markdown 模板')}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-pressed={!active.contents.subagent.trimStart().startsWith('---')}
+                      onClick={() =>
+                        editActive({
+                          contents: {
+                            ...active.contents,
+                            subagent: subagentTomlStarter(slug || 'my-agent'),
+                          },
+                        })
+                      }
+                    >
+                      {t('Codex TOML 模板')}
+                    </button>
+                  </span>
+                )}
               </span>
               <textarea
                 ref={contentInput}

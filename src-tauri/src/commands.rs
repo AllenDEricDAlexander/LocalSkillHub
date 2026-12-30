@@ -45,9 +45,9 @@ async fn select(window: WebviewWindow, kind: &str) -> Result<Option<PathBuf>, St
             .set_title("选择 LocalSkillHub 资源库根目录")
             .pick_folder(respond),
         "folder" => picker.set_title("选择目录").pick_folder(respond),
-        "toml" => picker
-            .set_title("选择 Codex Subagent")
-            .add_filter("TOML", &["toml"])
+        "toml" | "agent_file" => picker
+            .set_title("选择 Subagent 定义文件 (.toml / .md)")
+            .add_filter("Agent Definition (.toml, .md)", &["toml", "md"])
             .pick_file(respond),
         "plugin_file" => picker
             .set_title("选择单文件脚本插件")

@@ -26,7 +26,7 @@ export function LocalImportModal({ close, initial }: { close: () => void; initia
     setError('')
     setSelected({})
   }
-  const defaultPath = globalResourcePath(data.homes[shortcut] ?? '', kind, data.platform)
+  const defaultPath = globalResourcePath(data.homes[shortcut] ?? '', kind, data.platform, shortcut)
   function change(path: string) {
     clear()
     setFolder(path)
@@ -112,7 +112,9 @@ export function LocalImportModal({ close, initial }: { close: () => void; initia
             autoFocus
             allowToml={kind === 'subagent'}
             placeholder={
-              kind === 'skill' ? t('选择 Skill 文件夹或其上级目录') : t('选择 TOML 文件或其上级目录')
+              kind === 'skill'
+                ? t('选择 Skill 文件夹或其上级目录')
+                : t('选择 TOML 或 Markdown (.md) 文件或其上级目录')
             }
           />
           <div className="shortcuts">

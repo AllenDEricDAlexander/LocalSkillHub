@@ -66,7 +66,7 @@ LSH="/Applications/LocalSkillHub.app/Contents/MacOS/localskillhub"
    - `2`: Argument or validation error — `stderr` contains `{"error": "..."}`.
 4. **Tool Compatibility**:
    - `skill/<slug>` supports all 15 tools (`codex`, `claude`, `gemini`, `grok`, `opencode`, `openclaw`, `hermes`, `pi`, `minimax`, `kimi`, `deepseek`, `agy`, `omp`, `copilot`, `workbuddy`).
-   - `subagent/<slug>` (CLI accepts `agent/<slug>` or `--kind agent`) is a Codex TOML definition (`name`, `description`, `developer_instructions`) and can **only** be assigned to `codex`.
+   - `subagent/<slug>` (CLI accepts `agent/<slug>` or `--kind agent`) accepts either Markdown + YAML frontmatter (`name`, `description`, body instructions) or Codex TOML (`name`, `description`, `developer_instructions`) and supports **all 15 tools**, automatically projecting into each tool's native Agent definition format (`.md`, `.agent.md`, `.toml`, or Antigravity `localskillhub-agents` plugin).
 5. **Upstream Immutability & Concurrency**:
    - Assets with `upstream != null` reject local `update`. Update via upstream pull, switch to a GitHub fork, or explicitly detach to local maintenance (`lsh group "<组名>" <id> --detach`) with user consent.
    - `update` and metadata edits require the exact `updated_at` token from a fresh `show`.

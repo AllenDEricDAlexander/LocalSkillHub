@@ -8,7 +8,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use uuid::Uuid;
 
-use crate::catalog::{is_reserved_windows_name, is_symlink_meta, Asset};
+use crate::catalog::{self, is_reserved_windows_name, is_symlink_meta, Asset};
 use crate::config::{project_skill_dir, TargetInfo};
 use crate::config::tool_profiles::{default_project_dir, label, TOOLS};
 
@@ -214,7 +214,12 @@ fn source_path(root: &Path, source: &str) -> Result<PathBuf, String> {
     if !inside(&path, root) {
         return Err(format!("资源路径越界：{source:?}"));
     }
-    if path.starts_with(root.join(".local")) || path.starts_with(root.join(".git")) {
+    if path.starts_with(root.join(".git")) {
+        return Err(format!("资源路径位于本地状态或 Git 目录：{source:?}"));
+    }
+    if path.starts_with(root.join(".local"))
+        && !path.starts_with(root.join(".local").join("rendered-agents"))
+    {
         return Err(format!("资源路径位于本地状态或 Git 目录：{source:?}"));
     }
     Ok(path)
@@ -228,7 +233,12 @@ fn validate_source(root: &Path, source: &Path, kind: &str) -> Result<(), String>
     if !inside(source, root) {
         return Err(format!("资源路径越界：{}", source.display()));
     }
-    if source.starts_with(root.join(".local")) || source.starts_with(root.join(".git")) {
+    if source.starts_with(root.join(".git")) {
+        return Err(format!("资源路径不可分发：{}", source.display()));
+    }
+    if source.starts_with(root.join(".local"))
+        && !(kind == "subagent" && source.starts_with(root.join(".local").join("rendered-agents")))
+    {
         return Err(format!("资源路径不可分发：{}", source.display()));
     }
     validate_parents(source)?;
@@ -260,17 +270,13 @@ fn destination_for(
     homes: &BTreeMap<String, PathBuf>,
     project_dirs: &BTreeMap<String, String>,
 ) -> Result<PathBuf, String> {
-    let mut name = asset.name.clone();
-    validate_install_name(&name)?;
-    let folder = match asset.kind.as_str() {
-        "subagent" => {
-            if tool != "codex" {
-                return Err(format!("{} 不支持分发 Codex subagent TOML", label(tool)));
-            }
-            name.push_str(".toml");
-            "agents"
-        }
-        "skill" => "skills",
+    validate_install_name(&asset.name)?;
+    let (global_rel, leaf_name) = match asset.kind.as_str() {
+        "subagent" => (
+            catalog::tool_global_agent_rel(tool),
+            catalog::tool_agent_filename(tool, &asset.name),
+        ),
+        "skill" => ("skills", asset.name.clone()),
         other => return Err(format!("未知资源类型：{other}")),
     };
 
@@ -282,7 +288,12 @@ fn destination_for(
         if home.parent().is_none() {
             return Err("不能将文件系统根目录作为工具配置目录".into());
         }
-        return Ok(home.join(folder).join(name));
+        let mut dest = home;
+        for part in global_rel.split('/') {
+            dest.push(part);
+        }
+        dest.push(leaf_name);
+        return Ok(dest);
     }
 
     let raw_proj = target
@@ -304,7 +315,7 @@ fn destination_for(
         ));
     }
     let directory = if asset.kind == "subagent" {
-        ".codex/agents".to_string()
+        catalog::tool_project_agent_dir(tool).to_string()
     } else {
         let raw_dir = project_dirs.get(tool).map(String::as_str).unwrap_or("");
         project_skill_dir(raw_dir)?
@@ -312,7 +323,12 @@ fn destination_for(
     if directory.is_empty() {
         return Err(format!("未配置 {} 项目 Skill 目录", label(tool)));
     }
-    Ok(project.join(directory).join(name))
+    let mut dest = project;
+    for part in directory.split('/') {
+        dest.push(part);
+    }
+    dest.push(leaf_name);
+    Ok(dest)
 }
 
 fn inspect_path(path: &Path) -> Result<PathState, String> {
@@ -740,14 +756,12 @@ fn compute_assignments(
             if let Some(ids) = ga.get(tool) {
                 for aid in ids {
                     if let Some(asset) = asset_by_id.get(aid.as_str()) {
-                        if tool == "codex" || asset.kind == "skill" {
-                            let nk = (
-                                groot.clone(),
-                                asset.kind.clone(),
-                                asset.name.to_lowercase(),
-                            );
-                            global_names.entry(nk).or_default().insert(aid.clone());
-                        }
+                        let nk = (
+                            groot.clone(),
+                            asset.kind.clone(),
+                            asset.name.to_lowercase(),
+                        );
+                        global_names.entry(nk).or_default().insert(aid.clone());
                     }
                 }
             }
@@ -782,16 +796,26 @@ fn compute_assignments(
                 let mut preserve = false;
 
                 match source_path(root, &asset.source) {
-                    Ok(p) => source = p.to_string_lossy().to_string(),
+                    Ok(raw_src) => {
+                        if asset.kind == "subagent" {
+                            match catalog::materialize_subagent_for_tool(
+                                root,
+                                &asset.slug,
+                                &asset.name,
+                                &raw_src,
+                                tool,
+                            ) {
+                                Ok(projected) => source = projected.to_string_lossy().to_string(),
+                                Err(e) => error = Some(e),
+                            }
+                        } else {
+                            source = raw_src.to_string_lossy().to_string();
+                        }
+                    }
                     Err(e) => error = Some(e),
                 }
 
-                let (action, reason) = if tool != "codex" && asset.kind == "subagent" {
-                    (
-                        Some("conflict".into()),
-                        format!("{} 不支持分发 Codex subagent TOML", label(tool)),
-                    )
-                } else if target.id != "global" && target.path.is_none() {
+                let (action, reason) = if target.id != "global" && target.path.is_none() {
                     (Some("unbound".into()), "本机尚未绑定项目路径".into())
                 } else if target.id == "global"
                     && homes.get(tool).map(|p| p.as_os_str().is_empty()).unwrap_or(true)
@@ -1653,8 +1677,26 @@ fn run_operations(
     }
 
     let applied = completed.len();
+    let mut agy_agent_dirs: BTreeMap<PathBuf, String> = BTreeMap::new();
+    for change in &completed {
+        if change.operation.row.tool == "agy"
+            && asset_kind(&change.operation.row.asset_id) == "subagent"
+        {
+            if let Some(parent) = Path::new(&change.operation.row.destination).parent() {
+                agy_agent_dirs.insert(
+                    parent.to_path_buf(),
+                    change.operation.row.target_id.clone(),
+                );
+            }
+        }
+    }
     for mut change in completed {
         if let Err(e) = change.finish() {
+            errors.push(e);
+        }
+    }
+    for (agents_dir, tid) in agy_agent_dirs {
+        if let Err(e) = catalog::reconcile_agy_agent_plugin(&agents_dir, &tid) {
             errors.push(e);
         }
     }

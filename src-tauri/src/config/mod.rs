@@ -14,7 +14,7 @@ use std::sync::LazyLock;
 use crate::catalog::{self, is_link, is_reserved_windows_name, Asset};
 use self::device_id::{detect_device, normalize_mac, DetectedDevice};
 use self::tool_profiles::{
-    default_homes, default_project_dir, expand_tilde, is_valid_tool, label, user_home_dir, TOOLS,
+    default_homes, default_project_dir, expand_tilde, is_valid_tool, user_home_dir, TOOLS,
 };
 
 static ID_RE: LazyLock<Regex> =
@@ -160,9 +160,6 @@ pub fn validate_assignment_map(
             {
                 return Err(format!("资源 ID 无效：{key}"));
             }
-            if kind == "subagent" && tool != "codex" {
-                return Err(format!("{} 不支持 Codex Subagent TOML", label(tool)));
-            }
             set.insert(key.clone());
         }
         result.insert(tool.clone(), set.into_iter().collect());
@@ -262,9 +259,6 @@ pub fn resolve_assignments(
         if !wanted.is_empty() {
             for (asset, keys) in &asset_keys {
                 if !keys.iter().any(|k| wanted.contains(k)) {
-                    continue;
-                }
-                if asset.kind == "subagent" && tool != "codex" {
                     continue;
                 }
                 if tool == "claude"

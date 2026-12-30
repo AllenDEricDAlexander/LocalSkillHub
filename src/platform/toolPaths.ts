@@ -10,10 +10,51 @@ export function effectivePath(path: string, fallback: string) {
   return path.trim() || fallback
 }
 
-export function globalResourcePath(root: string, kind: Kind, platform: string) {
+export function projectAgentPath(tool: Tool): string {
+  switch (tool) {
+    case 'codex':
+      return '.codex/agents'
+    case 'claude':
+      return '.claude/agents'
+    case 'agy':
+      return '.agents/plugins/localskillhub-agents/agents'
+    case 'gemini':
+      return '.gemini/agents'
+    case 'opencode':
+      return '.opencode/agents'
+    case 'copilot':
+      return '.github/agents'
+    case 'workbuddy':
+      return '.codebuddy/agents'
+    case 'kimi':
+      return '.kimi/agents'
+    case 'grok':
+      return '.grok/agents'
+    case 'openclaw':
+      return '.openclaw/agents'
+    case 'hermes':
+      return '.hermes/agents'
+    case 'pi':
+      return '.pi/agents'
+    case 'omp':
+      return '.omp/agents'
+    case 'minimax':
+      return '.minimax/agents'
+    case 'deepseek':
+      return '.dsh/agents'
+  }
+}
+
+export function globalResourcePath(root: string, kind: Kind, platform: string, tool?: Tool) {
   if (!root) return ''
   const sep = platform === 'Windows' ? '\\' : '/'
-  return root.replace(/[/\\]+$/, '') + sep + (kind === 'skill' ? 'skills' : 'agents')
+  const rel =
+    kind === 'skill'
+      ? 'skills'
+      : tool === 'agy'
+        ? ['plugins', 'localskillhub-agents', 'agents'].join(sep)
+        : 'agents'
+  return root.replace(/[/\\]+$/, '') + sep + rel
 }
 
 export function sharedDirectory(paths: ToolPaths, tool: Tool, platform: string) {

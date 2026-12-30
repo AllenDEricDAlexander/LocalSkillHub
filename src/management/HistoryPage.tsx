@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Copy, FileClock, RefreshCw } from 'lucide-react'
 import { copyText, hub, actionLabels, errorText, time, linkedToolNames, linkTools, toolNames, tools, type Tool, type HistoryFacets, type HistoryPageResponse, type HistoryRow, type LinkRow, type Project } from '../platform/api'
-import { globalResourcePath } from '../platform/toolPaths'
+import { globalResourcePath, projectAgentPath } from '../platform/toolPaths'
 import { storageGet, storageSet, useHub } from '../app/state'
 import { Alert, CopyPath, Empty, Loading, Modal, PaginationBar, SearchBox, Select, useTask } from '../components/ui'
 import { t as translate, translateBackendText, useLocale, useT } from '../i18n'
@@ -314,6 +314,7 @@ export function HistoryPage() {
             home,
             r.asset_id.startsWith('subagent/') ? 'subagent' : 'skill',
             data.platform,
+            r.tool || undefined,
           )
         : ''
       return {
@@ -325,13 +326,14 @@ export function HistoryPage() {
       }
     }
 
-    if (r.asset_id.startsWith('subagent/') && r.tool === 'codex') {
+    if (r.asset_id.startsWith('subagent/') && r.tool) {
+      const agentDir = projectAgentPath(r.tool)
       return {
-        primary: `${friendlyTarget} · Codex`,
-        directory: '.codex/agents',
-        tooltip: `${friendlyTarget} · Codex (.codex/agents)`,
-        effectiveDir: '.codex/agents',
-        toolLabel: 'Codex',
+        primary,
+        directory: truncateMiddlePath(agentDir, 30),
+        tooltip: `${primary} (${agentDir})`,
+        effectiveDir: agentDir,
+        toolLabel,
       }
     }
 

@@ -63,7 +63,22 @@ export type Asset = {
   files: number
   source: string
 }
-export type Detail = Asset & { content: string; tree: string[] }
+export type SubagentDialectPreview = {
+  dialect: string
+  label: string
+  file_name: string
+  content: string
+}
+export type SubagentRenderedPreviews = {
+  source_format: 'toml' | 'markdown'
+  read_only: boolean
+  formats: Record<string, SubagentDialectPreview>
+}
+export type Detail = Asset & {
+  content: string
+  tree: string[]
+  rendered_formats?: SubagentRenderedPreviews
+}
 export type Candidate = Pick<Asset, 'kind' | 'name' | 'description'> & { path: string; error: string }
 export const actionLabels = {
   create: '创建链接',
@@ -514,8 +529,8 @@ export function normalizeAssignment(assignment: Assignment): Record<Tool, string
   >
 }
 
-export function supportsKind(tool: Tool, kind: Kind) {
-  return kind === 'skill' || tool === 'codex'
+export function supportsKind(_tool: Tool, _kind: Kind) {
+  return true
 }
 
 export function linkTools(row: { tool: Tool; tools?: Tool[] }) {

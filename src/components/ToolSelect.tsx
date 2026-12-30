@@ -179,7 +179,7 @@ export const projectDirGroups = projectDirectoryGroups
 
 /**
  * Computes effective assigned asset IDs for a tool or shared project directory group:
- * union of `skill/*` across `groupTools`, plus `subagent/*` on `'codex'` when `'codex'` is in `groupTools`.
+ * union of assigned `skill/*` and `subagent/*` across `groupTools`.
  */
 export function groupAssignedIds(assignment: Assignment, groupTools: readonly Tool[]): string[] {
   if (groupTools.length === 1) {
@@ -188,11 +188,7 @@ export function groupAssignedIds(assignment: Assignment, groupTools: readonly To
   const set = new Set<string>()
   for (const tool of groupTools) {
     for (const id of assignedIds(assignment, tool)) {
-      if (id.startsWith('subagent/')) {
-        if (tool === 'codex') set.add(id)
-      } else {
-        set.add(id)
-      }
+      set.add(id)
     }
   }
   return [...set]

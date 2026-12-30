@@ -141,8 +141,8 @@ fn crud_tags_batch_assign_links_rollback_and_snapshot() {
 
     let ws1 = ops.dispatch("workspace", json!({})).unwrap();
     let plan = ws1["plan"].as_array().unwrap();
-    // Codex gets 2 skills + 1 subagent = 3; Claude gets 2 skills (skips subagent!) = 2 -> total 5 create rows
-    assert_eq!(plan.len(), 5);
+    // Codex gets 2 skills + 1 subagent (.toml) = 3; Claude gets 2 skills + 1 subagent (.md) = 3 -> total 6 create rows
+    assert_eq!(plan.len(), 6);
     assert!(plan.iter().all(|r| r["action"] == "create"));
     let keys: Vec<String> = plan
         .iter()
@@ -153,17 +153,18 @@ fn crud_tags_batch_assign_links_rollback_and_snapshot() {
     let applied = ops
         .dispatch("apply", json!({ "revision": rev, "keys": keys }))
         .unwrap();
-    assert_eq!(applied["applied"], 5);
+    assert_eq!(applied["applied"], 6);
     assert_eq!(applied["failed"], 0);
     assert!(home.join(".codex/skills/standalone/SKILL.md").is_file());
     assert!(home.join(".codex/agents/reviewer.toml").is_file());
     assert!(home.join(".claude/skills/helper/SKILL.md").is_file());
+    assert!(home.join(".claude/agents/reviewer.md").is_file());
 
     // Paginated history & rollback one link
     let hist = ops
         .dispatch("history", json!({ "page": 1, "status": "rollbackable" }))
         .unwrap();
-    assert_eq!(hist["total"], 5);
+    assert_eq!(hist["total"], 6);
     let first_event_id = hist["items"][0]["id"].as_i64().unwrap();
     let first_dest = PathBuf::from(hist["items"][0]["destination"].as_str().unwrap());
     assert!(fs::symlink_metadata(&first_dest).is_ok());
@@ -1215,4 +1216,162 @@ fn global_order_persists_and_applies_across_tools_assets_mcp_plugins_hooks_and_p
     assert_eq!(rst["hidden_tools"].as_array().unwrap().len(), 0);
     assert_eq!(rst["tools"][0], "codex");
     assert!(!root.join("targets/order.toml").exists());
+}
+
+#[test]
+fn multi_tool_subagents_support_markdown_toml_and_antigravity_plugin_projection() {
+    let (_tmp, ops, root, home) = setup_workspace();
+
+    // 1. Author a Markdown-defined read-only subagent directly
+    let md_agent = "---\nname: security-auditor\ndescription: Read-only security auditor\ntools:\n  - read_file\n  - search_web\n---\n\nAudit code changes without modifying files.\n";
+    let saved_md = ops
+        .dispatch(
+            "asset_save",
+            json!({
+                "kind": "subagent",
+                "slug": "security-auditor",
+                "category": "core",
+                "tags": ["安全"],
+                "content": md_agent
+            }),
+        )
+        .unwrap();
+    assert_eq!(saved_md["id"], "subagent/security-auditor");
+    assert!(root
+        .join("library/subagent/security-auditor/security-auditor.md")
+        .is_file());
+
+    // 2. Detail returns multi-tool rendered_formats
+    let detail = ops
+        .dispatch(
+            "asset_detail",
+            json!({ "asset_id": "subagent/security-auditor" }),
+        )
+        .unwrap();
+    assert_eq!(detail["rendered_formats"]["source_format"], "markdown");
+    assert_eq!(detail["rendered_formats"]["read_only"], true);
+    assert!(detail["rendered_formats"]["formats"]["codex"]["content"]
+        .as_str()
+        .unwrap()
+        .contains("sandbox_mode = \"read-only\""));
+    assert!(detail["rendered_formats"]["formats"]["agy"]["content"]
+        .as_str()
+        .unwrap()
+        .contains("subagent: true"));
+
+    // 3. Scan & import an external Copilot `.agent.md` file
+    let ext_dir = root.parent().unwrap().join("ext-agents");
+    fs::create_dir_all(&ext_dir).unwrap();
+    let copilot_file = ext_dir.join("ui-architect.agent.md");
+    fs::write(
+        &copilot_file,
+        "---\nname: ui-architect\ndescription: Frontend architecture specialist\n---\n\nDesign accessible component systems.\n",
+    )
+    .unwrap();
+    let scanned = ops
+        .dispatch(
+            "scan",
+            json!({ "path": ext_dir.to_string_lossy(), "kind": "subagent" }),
+        )
+        .unwrap();
+    assert_eq!(scanned.as_array().unwrap().len(), 1);
+    assert_eq!(scanned[0]["name"], "ui-architect");
+
+    ops.dispatch(
+        "import_asset",
+        json!({
+            "path": copilot_file.to_string_lossy(),
+            "kind": "subagent",
+            "slug": "ui-architect",
+            "category": "core",
+            "tags": ["前端"]
+        }),
+    )
+    .unwrap();
+
+    // 4. Assign both subagents across codex, claude, agy, gemini, opencode, copilot, workbuddy
+    let ws0 = ops.dispatch("workspace", json!({})).unwrap();
+    let prev = ws0["targets"][0]["direct_assignments"].clone();
+    let both = json!(["subagent/security-auditor", "subagent/ui-architect"]);
+    ops.dispatch(
+        "assign",
+        json!({
+            "key": "global",
+            "codex": both,
+            "claude": both,
+            "agy": both,
+            "gemini": both,
+            "opencode": both,
+            "copilot": both,
+            "workbuddy": both,
+            "previous": prev
+        }),
+    )
+    .unwrap();
+
+    let ws1 = ops.dispatch("workspace", json!({})).unwrap();
+    let plan = ws1["plan"].as_array().unwrap();
+    assert_eq!(plan.len(), 14);
+    assert!(plan.iter().all(|r| r["action"] == "create"));
+    let keys: Vec<String> = plan
+        .iter()
+        .map(|r| r["key"].as_str().unwrap().to_string())
+        .collect();
+    let rev = ws1["revision"].as_str().unwrap();
+
+    let applied = ops
+        .dispatch("apply", json!({ "revision": rev, "keys": keys }))
+        .unwrap();
+    assert_eq!(applied["applied"], 14);
+    assert_eq!(applied["failed"], 0);
+
+    // Verify per-tool native files & Antigravity auto-managed plugin.json
+    assert!(home.join(".codex/agents/security-auditor.toml").is_file());
+    assert!(home.join(".claude/agents/security-auditor.md").is_file());
+    assert!(home.join(".gemini/agents/security-auditor.md").is_file());
+    assert!(home
+        .join(".config/opencode/agents/security-auditor.md")
+        .is_file());
+    assert!(home
+        .join(".copilot/agents/ui-architect.agent.md")
+        .is_file());
+    assert!(home.join(".workbuddy/agents/ui-architect.md").is_file());
+
+    let agy_plugin_dir = home.join(".gemini/config/plugins/localskillhub-agents");
+    assert!(agy_plugin_dir.join("plugin.json").is_file());
+    assert!(agy_plugin_dir
+        .join("agents/security-auditor.md")
+        .is_file());
+
+    // 5. Removing all `agy` subagent assignments cleans up `localskillhub-agents/plugin.json`
+    let ws2 = ops.dispatch("workspace", json!({})).unwrap();
+    let prev2 = ws2["targets"][0]["direct_assignments"].clone();
+    ops.dispatch(
+        "assign",
+        json!({
+            "key": "global",
+            "codex": both,
+            "claude": both,
+            "agy": [],
+            "gemini": both,
+            "opencode": both,
+            "copilot": both,
+            "workbuddy": both,
+            "previous": prev2
+        }),
+    )
+    .unwrap();
+    let ws3 = ops.dispatch("workspace", json!({})).unwrap();
+    let rm_keys: Vec<String> = ws3["plan"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["action"] == "remove")
+        .map(|r| r["key"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(rm_keys.len(), 2);
+    let rev3 = ws3["revision"].as_str().unwrap();
+    ops.dispatch("apply", json!({ "revision": rev3, "keys": rm_keys }))
+        .unwrap();
+    assert!(!agy_plugin_dir.join("plugin.json").exists());
 }

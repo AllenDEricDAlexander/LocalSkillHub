@@ -818,7 +818,7 @@ fn execute_cli(cli: Cli, app_identifier: &str) -> Result<Value, String> {
                     "id": t,
                     "name": label(t),
                     "hidden": hidden_set.contains(t.as_str()),
-                    "kinds": if t == "codex" { vec!["skill", "subagent"] } else { vec!["skill"] },
+                    "kinds": vec!["skill", "subagent"],
                 })
             })
             .collect();
@@ -1202,21 +1202,12 @@ fn execute_cli(cli: Cli, app_identifier: &str) -> Result<Value, String> {
             for raw in &ids {
                 wanted_ids.insert(normalize_asset_id(raw)?);
             }
-            let skipped: Vec<String> = members
-                .iter()
-                .filter(|a| a.kind == "subagent" && tool != "codex")
-                .map(|a| a.id.clone())
-                .collect();
-            let skipped_set: BTreeSet<&str> = skipped.iter().map(String::as_str).collect();
+            let skipped: Vec<String> = Vec::new();
             for a in &members {
-                if !skipped_set.contains(a.id.as_str()) {
-                    wanted_ids.insert(a.id.clone());
-                }
+                wanted_ids.insert(a.id.clone());
             }
-            if wanted_ids.is_empty()
-                || (tool != "codex" && wanted_ids.iter().any(|k| k.starts_with("subagent/")))
-            {
-                return Err("Subagent 仅支持 Codex，请选择兼容的资源".into());
+            if wanted_ids.is_empty() {
+                return Err("请选择至少一个要分配的资源".into());
             }
             let known: BTreeSet<String> = assets.iter().map(|a| a.id.clone()).collect();
             let unknown: Vec<String> = wanted_ids.difference(&known).cloned().collect();

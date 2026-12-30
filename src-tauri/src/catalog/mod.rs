@@ -1,6 +1,8 @@
+pub mod agent_formats;
 mod snapshot;
 mod tags;
 
+pub use self::agent_formats::*;
 pub use self::snapshot::*;
 pub use self::tags::*;
 
@@ -108,6 +110,8 @@ pub struct AssetDetail {
     pub asset: Asset,
     pub content: String,
     pub tree: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rendered_formats: Option<SubagentRenderedPreviews>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -475,10 +479,11 @@ pub fn upstream_parts(upstream: &UpstreamMeta) -> Result<Vec<String>, String> {
 }
 
 pub fn check_upstream_kind(kind: &str, upstream: &UpstreamMeta) -> Result<(), String> {
-    if check_kind(kind)? == "subagent"
-        && (upstream.provider != "github" || !upstream.path.to_ascii_lowercase().ends_with(".toml"))
-    {
-        return Err("Subagent 需要 GitHub 仓库中的 TOML 文件路径".into());
+    if check_kind(kind)? == "subagent" {
+        let lower = upstream.path.to_ascii_lowercase();
+        if upstream.provider != "github" || (!lower.ends_with(".toml") && !lower.ends_with(".md")) {
+            return Err("Subagent 需要 GitHub 仓库中的 TOML 或 Markdown (.md) 文件路径".into());
+        }
     }
     Ok(())
 }
@@ -896,38 +901,8 @@ pub fn parse_content(kind: &str, content: &str) -> Result<(String, String), Stri
             .ok_or_else(|| "以下字段不能为空：'description'".to_string())?;
         Ok((name, desc.to_string()))
     } else {
-        let val: toml::Value = toml::from_str(content).map_err(|e| e.to_string())?;
-        let Some(tbl) = val.as_table() else {
-            return Err("资源元数据需要键值对".into());
-        };
-        let raw_name = tbl
-            .get("name")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| "请在资源正文中填写 name 字段".to_string())?;
-        let name = check_portable_name(raw_name)?;
-        let payload_name = format!("{name}.toml");
-        if payload_name.eq_ignore_ascii_case("meta.toml") {
-            return Err("这是资源元数据的保留名称".into());
-        }
-        let p = Path::new(&payload_name);
-        if is_ignored_name(p) || is_blocked_name(p) {
-            return Err("请避免使用系统保留名称".into());
-        }
-        let desc = tbl
-            .get("description")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| "以下字段不能为空：'description'".to_string())?;
-        let _instr = tbl
-            .get("developer_instructions")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| "以下字段不能为空：'developer_instructions'".to_string())?;
-        Ok((name, desc.to_string()))
+        let spec = parse_subagent_content(content)?;
+        Ok((spec.name, spec.description))
     }
 }
 
@@ -1091,7 +1066,8 @@ pub fn read_entry(
     let expected = if kind == "skill" {
         parsed_name.clone()
     } else {
-        format!("{parsed_name}.toml")
+        let fmt = parse_subagent_content(&content)?.format;
+        format!("{parsed_name}.{}", fmt.extension())
     };
     if metadata.stored_source().is_none() {
         let actual_name = payload
@@ -1234,10 +1210,16 @@ pub fn detail(root: &Path, asset_id: &str) -> Result<AssetDetail, String> {
     let root = check_root(root)?;
     let (kind, slug) = parse_asset_key(asset_id)?;
     let (asset, content, tree, _) = read_entry(&root, kind, &slug, true, None)?;
+    let rendered_formats = if kind == "subagent" {
+        build_rendered_previews(&content, Some(&asset.name)).ok()
+    } else {
+        None
+    };
     Ok(AssetDetail {
         asset,
         content,
         tree,
+        rendered_formats,
     })
 }
 
@@ -1319,7 +1301,9 @@ pub fn write_new_asset_in_staging(
         fs::create_dir(&dir).map_err(|e| e.to_string())?;
         dir.join("SKILL.md")
     } else {
-        staging.join(format!("{name}.toml"))
+        let text = std::str::from_utf8(content).map_err(|e| e.to_string())?;
+        let ext = parse_subagent_content(text)?.format.extension();
+        staging.join(format!("{name}.{ext}"))
     };
     fs::write(&entry, content).map_err(|e| e.to_string())?;
     fs::write(staging.join("meta.toml"), metadata).map_err(|e| e.to_string())?;
@@ -1399,13 +1383,28 @@ pub fn save(
             return Err("已关联资源请向上游提交修改，再拉取更新".into());
         }
         let meta = updated_meta_bytes(&meta_path, kind, category, tags, summary)?;
-        if changed_content {
-            atomic_write(&entry, payload_data, Some(&old.updated_at))?;
+        let target_entry = if kind == "subagent" && old.managed_source.is_none() && old.upstream.is_none() {
+            let ext = parse_subagent_content(content)?.format.extension();
+            entry.with_file_name(format!("{name}.{ext}"))
+        } else {
+            entry.clone()
+        };
+        if changed_content || target_entry != entry {
+            atomic_write(&target_entry, payload_data, Some(&old.updated_at))?;
+            if target_entry != entry && entry.exists() {
+                let _ = fs::remove_file(&entry);
+            }
+            if kind == "subagent" {
+                refresh_materialized_subagent(&root, &slug, &old.name, &target_entry);
+            }
         }
         if let Some(meta_data) = meta {
             if let Err(e) = atomic_write(&meta_path, &meta_data, Some(&old.updated_at)) {
-                if changed_content {
+                if changed_content || target_entry != entry {
                     let _ = atomic_write(&entry, old_content.as_bytes(), None);
+                    if target_entry != entry {
+                        let _ = fs::remove_file(&target_entry);
+                    }
                 }
                 return Err(e);
             }
@@ -1617,11 +1616,11 @@ pub fn remove(root: &Path, asset_id: &str) -> Result<(), String> {
 fn scan_one(path: &Path, kind: &str) -> ScanCandidate {
     let default_name = if kind == "skill" {
         path.file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default()
     } else {
-        path.file_stem()
-    }
-    .map(|s| s.to_string_lossy().to_string())
-    .unwrap_or_default();
+        strip_agent_stem(path)
+    };
     let mut row = ScanCandidate {
         path: path.to_string_lossy().to_string(),
         name: default_name,
@@ -1638,12 +1637,8 @@ fn scan_one(path: &Path, kind: &str) -> ScanCandidate {
             walk_payload(path)?;
             path.join("SKILL.md")
         } else {
-            let is_toml = path
-                .extension()
-                .map(|e| e.to_string_lossy().eq_ignore_ascii_case("toml"))
-                .unwrap_or(false);
-            if !is_toml {
-                return Err("请为 Subagent 选择 TOML 文件".into());
+            if !is_subagent_extension(path) {
+                return Err("请为 Subagent 选择 TOML 或 Markdown (.md) 文件".into());
             }
             path.to_path_buf()
         };
@@ -1691,10 +1686,7 @@ pub fn scan(folder: &Path, kind: &str) -> Result<Vec<ScanCandidate>, String> {
             continue;
         }
         if kind == "subagent" {
-            if p.extension()
-                .map(|e| e.to_string_lossy().eq_ignore_ascii_case("toml"))
-                .unwrap_or(false)
-            {
+            if p.is_file() && is_subagent_extension(&p) && !is_reserved_markdown_doc(&p) {
                 candidates.push(scan_one(&p, kind));
             }
         } else {
@@ -1758,7 +1750,10 @@ pub fn import_asset(
         walk_payload(&payload)?;
         payload.join("SKILL.md")
     } else {
-        let entry = stage_dir.join(format!("{name}.toml"));
+        let raw_bytes = fs::read(&path).map_err(|e| e.to_string())?;
+        let raw_text = String::from_utf8(raw_bytes).map_err(|e| e.to_string())?;
+        let ext = parse_subagent_content(&raw_text)?.format.extension();
+        let entry = stage_dir.join(format!("{name}.{ext}"));
         assert_real_path(&path, false)?;
         fs::copy(&path, &entry).map_err(|e| e.to_string())?;
         require_file(&entry)?;

@@ -210,10 +210,10 @@ export function PathField({
             type="button"
             disabled={disabled || busy}
             onClick={() => choose('toml')}
-            aria-label={label + ' · ' + t('选择 TOML 文件')}
+            aria-label={label + ' · ' + t('选择文件 (.toml / .md)')}
           >
             <FileText />
-            {t('选择 TOML')}
+            {t('选择文件 (.toml / .md)')}
           </button>
         )}
       </div>

@@ -60,7 +60,7 @@ export function Library() {
           <section className="welcome">
             <div className="welcome-copy">
               <h2>{t('导入本机已有资源')}</h2>
-              <p>{t('扫描现有的 Skill 文件夹或 Subagent TOML 文件，集中纳入当前工作区管理。')}</p>
+              <p>{t('扫描现有的 Skill 文件夹或 Subagent 定义文件（.md / .toml），集中纳入当前工作区管理。')}</p>
               <button type="button" className="primary" onClick={importLocal}>
                 <FolderInput />
                 {t('导入资源')}
@@ -88,10 +88,10 @@ export function Library() {
               </span>
               <ArrowUpRight className="arrow" />
               <strong>Subagent</strong>
-              <p>{t('为 Codex 定义专用子代理，配置职责、模型与执行指令。')}</p>
+              <p>{t('定义专用子代理角色，自动适配 Claude Code、Antigravity、Codex、Gemini CLI 等多工具格式。')}</p>
               <span className="filetype">
                 <FilePlus2 />
-                TOML
+                MD / TOML
               </span>
             </button>
           </div>
