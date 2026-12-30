@@ -77,6 +77,39 @@ localskillhub plan --pretty
 localskillhub apply --revision "刚读取的 revision" --key "已核对的 key"
 ```
 
+## MCP、Plugin、默认提示词与无 Git 离线迁移 (.zip)
+
+```sh
+# 1. 无 Git / GitHub 时初始化纯本地资源库（或直接从 .zip 迁移包恢复）
+localskillhub init ~/MyLocalHub
+localskillhub init ~/RestoredHub --from-bundle ./localskillhub-backup.zip --import-secrets
+
+# 2. 导出与导入 .zip 离线迁移包（默认自动脱敏，加 --include-secrets 可一并打包本机 MCP 密钥）
+localskillhub export ./localskillhub-backup.zip
+localskillhub export ./localskillhub-offline.zip --include-secrets
+localskillhub import-bundle ./localskillhub-backup.zip --preview
+localskillhub import-bundle ./localskillhub-backup.zip --mode merge --yes
+
+# 3. 按工具独立管理默认提示词（全局或 --target <项目ID>）
+localskillhub prompt status
+localskillhub prompt import
+localskillhub prompt save --tool claude --file ./CLAUDE.md
+localskillhub prompt sync --yes
+
+# 4. 集中管理 MCP 服务并无损增量同步至各工具配置（密钥自动隔离于 .local/mcp-secrets.toml）
+localskillhub mcp status
+localskillhub mcp scan
+localskillhub mcp assign context7 github --tool claude
+localskillhub mcp sync --yes
+
+# 5. 集中管理 Plugin / Extension 并软链分发至各工具插件目录
+localskillhub plugin status
+localskillhub plugin scan
+localskillhub plugin create team-kit --format agy --description "团队工作流插件"
+localskillhub plugin assign team-kit --tool agy
+localskillhub plugin sync --adopt --yes
+```
+
 ## 上游同步与低层桌面操作
 
 GitHub 上游原生支持 SHA-1（40 位）和 SHA-256（64 位）两种 Git 仓库对象格式：

@@ -42,6 +42,8 @@ flowchart TB
 | `src/assignments/` | 动态分组订阅状态机 `assignmentModel.ts`、15 工具与通用目录分配工作台 `AssignmentsWorkbench.tsx`、项目管理 `ProjectsPage.tsx`、快速分配弹窗 `AssignPicker.tsx`、多设备 MAC 路径绑定与智能扫描 `DeviceBindingsModal.tsx` 及链接同步弹窗 `LinkSyncModal.tsx` |
 | `src/management/` | 操作审计与一键回滚 `HistoryPage.tsx`、Git 同步工作台 `GitPage.tsx`、本机工具路径设置 `SettingsPage.tsx` |
 | `src/usage/` | 小时/日/月统计聚合与多维资源分布模型 `usageStats.ts`、统计分析看板 `UsagePage.tsx` |
+| `src/hooks/` | 15 工具调用监控 Hook 自动绑定与解绑管理 `HooksPage.tsx` |
+| `src/ecosystem/` | 15 工具独立默认提示词工作台 `PromptsPage.tsx`、集中式 MCP 服务与密钥隔离增量同步工作台 `McpPage.tsx`、Plugin / Extension 软链管理工作台 `PluginsPage.tsx` |
 
 ### 后端 `src-tauri/src/`
 
@@ -57,6 +59,10 @@ flowchart TB
 | `src-tauri/src/distribution/` | 物理路径合并计划、版本校验、SQLite `IMMEDIATE` + `SAVEPOINT` 事务建链、原件接管备份与精确回滚 |
 | `src-tauri/src/usage/` | 增量扫描 Codex 与 Claude Code 本机 JSONL 会话日志，写入 `.local/usage.sqlite` |
 | `src-tauri/src/sync/` | 凭证脱敏与私钥拦截、限定 `library/` 与 `targets/` 范围的发布、支持 `devices.toml` 自动合并的快进拉取 |
+| `src-tauri/src/prompts/` | 15 工具全局与项目级默认提示词（`CLAUDE.md` / `AGENTS.md` / `GEMINI.md` / `copilot-instructions.md` 等）独立托管与备份同步 |
+| `src-tauri/src/mcp/` | MCP 服务定义托管、本机 `.local/mcp-secrets.toml` 密钥隔离及 JSON / TOML / YAML 多格式无损增量合并引擎 |
+| `src-tauri/src/plugins/` | 多生态 Plugin / Extension 清单识别、入库与跨工具目录软链分发引擎 |
+| `src-tauri/src/bundle/` | 无 Git 纯本地资源库初始化、单文件 `.zip` 离线迁移包导出（默认脱敏 / 可选带密钥）、冲突预览与合并/覆盖恢复 |
 
 ## 单二进制桌面与 CLI 并发
 
@@ -81,13 +87,26 @@ library/
   subagent/<slug>/
     meta.toml
     <name>.toml
+  mcp/<slug>/
+    mcp.toml                  # 跨工具 MCP 服务配置（私密值仅保留键名，真值存于 .local/mcp-secrets.toml）
+  plugin/<slug>/
+    meta.toml
+    payload/<name>            # 插件目录包或单文件 JS/TS 扩展
+  prompts/
+    global/<tool>.md          # 各工具独立的全局默认提示词
+    projects/<id>/<tool>.md   # 各工具独立的项目级默认提示词
 targets/
   global.toml                 # 全局直接分配 (assignments) 与分组动态订阅 (group_assignments)
+  mcp.toml                    # 全局与项目级 MCP 工具分配清单
+  plugins.toml                # 全局与项目级 Plugin 工具分配清单
   devices.toml                # 基于 MAC 地址的多设备项目路径与工具目录映射
   projects/<id>.toml          # 项目级分配清单
 .local/                       # Git 忽略的本机状态
   workspace.lock
   device.toml
+  mcp-secrets.toml            # 本机私密 MCP 环境变量与请求头（0600 权限，不入 Git，可选打包进离线迁移 ZIP）
+  mcp-state.json              # 本机已写入各工具的受管 MCP 服务名索引
+  plugin-state.json           # 本机受管 Plugin 软链接索引
   state.sqlite                # 本机受管软链接与可回滚事件历史
   usage.sqlite                # 本机调用统计索引
   backups/

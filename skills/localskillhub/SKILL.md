@@ -191,4 +191,36 @@ printf '{"refresh":true}\n' | lsh call usage --file -   # Refresh & query Codex/
 lsh call git_status                                     # Inspect library/ and targets/ Git sync status
 ```
 
+### F. Per-Tool Default Prompts, MCP, Plugins & No-Git ZIP Migration
+
+```sh
+# Pure-local workspace init without GitHub, or restore directly from a .zip migration bundle
+lsh init ~/MyHub
+lsh init ~/MyHub --from-bundle ./backup.zip --import-secrets
+
+# Export / Preview / Import offline .zip migration bundles (redacted by default; add --include-secrets for offline secret transfer)
+lsh export ./backup.zip
+lsh import-bundle ./backup.zip --preview
+lsh import-bundle ./backup.zip --mode merge --yes
+
+# Per-tool independent Default Prompts (CLAUDE.md, AGENTS.md, GEMINI.md, GROK.md, copilot-instructions.md)
+lsh prompt status --target global
+lsh prompt import --target global
+lsh prompt save --tool claude --target global --file ./CLAUDE.md
+lsh prompt sync --target global --yes
+
+# Centralized MCP management (secrets isolated in .local/mcp-secrets.toml; non-destructive config merge)
+lsh mcp status --target global
+lsh mcp scan --target global
+lsh mcp assign context7 --tool claude --target global
+lsh mcp sync --target global --yes
+
+# Centralized Plugin / Extension management & symlink distribution
+lsh plugin status --target global
+lsh plugin scan --target global
+lsh plugin create my-plugin --format agy --description "Workflow bundle"
+lsh plugin assign my-plugin --tool agy --target global
+lsh plugin sync --target global --adopt --yes
+```
+
 For exact JSON payloads (project creation/binding, `device_scan_projects`, tag CRUD, metadata labels, safe asset removal, upstream preview/bind/fork, event rollback, and Git publish/pull), read [references/operations.md](./references/operations.md).
