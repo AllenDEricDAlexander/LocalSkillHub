@@ -90,6 +90,9 @@ export function App() {
         }
         if (!autoSyncedOnBoot.current) {
           autoSyncedOnBoot.current = true
+          // Pre-index offline Hook events (.local/usage-hooks.jsonl) and new session logs
+          // accumulated while the desktop app was closed, without blocking UI startup.
+          void hub('usage', { refresh: true }).catch(() => {})
           const hasAdopt = response.plan.some((r) => r.action === 'adopt')
           const safeRows = response.plan.filter(
             (r) => r.action === 'create' || r.action === 'relink' || r.action === 'remove',

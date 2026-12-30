@@ -12,13 +12,15 @@ import {
   X,
 } from 'lucide-react'
 import {
+  hiddenToolsSet,
   hub,
   errorText,
   kindNames,
+  orderedTools,
   providerLabels,
   time,
   toolNames,
-  tools,
+  visibleTools,
   type Asset,
   type Kind,
   type Project,
@@ -414,6 +416,7 @@ export function Usage() {
 
   const mounted = useRef(false)
   const pending = useRef(false)
+  const lastRefreshedAt = useRef(0)
 
   function openInLibrary(partial: Partial<Filters>) {
     saveFilters({ ...defaults, kind, ...partial })
@@ -449,6 +452,7 @@ export function Usage() {
       }
       if (!mounted.current) return
       const response = await hub<UsageReport>('usage', { refresh: true })
+      lastRefreshedAt.current = Date.now()
       if (mounted.current) {
         setNow(new Date())
         setReport(response)
@@ -470,13 +474,26 @@ export function Usage() {
   }, [])
 
   useEffect(() => {
+    function onWindowFocus() {
+      setNow(new Date())
+      if (
+        !pending.current &&
+        !document.querySelector('dialog[open]') &&
+        Date.now() - lastRefreshedAt.current >= 3000
+      ) {
+        void load(false)
+      }
+    }
+    window.addEventListener('focus', onWindowFocus)
+    return () => window.removeEventListener('focus', onWindowFocus)
+  }, [])
+
+  useEffect(() => {
     if (period !== 'today' && period !== '24h') return
     const tick = () => setNow(new Date())
     const timer = window.setInterval(tick, 60_000)
-    window.addEventListener('focus', tick)
     return () => {
       window.clearInterval(timer)
-      window.removeEventListener('focus', tick)
     }
   }, [period])
 
@@ -679,11 +696,21 @@ export function Usage() {
             }}
           >
             <option value="">全部工具</option>
-            {tools.map((key) => (
-              <option key={key} value={key}>
-                {toolNames[key]}
-              </option>
-            ))}
+            {(() => {
+              const vis = visibleTools(data.order)
+              const hid = hiddenToolsSet(data.order)
+              const usedHidden = orderedTools(data.order).filter(
+                (k) =>
+                  hid.has(k) &&
+                  (k === tool || (report?.daily ?? []).some((row) => row.tool === k)),
+              )
+              return [...vis, ...usedHidden].map((key) => (
+                <option key={key} value={key}>
+                  {toolNames[key]}
+                  {hid.has(key) ? ' (已隐藏)' : ''}
+                </option>
+              ))
+            })()}
           </Select>
 
           <div className="segments compact-seg" role="group" aria-label="资源类型">
@@ -1292,6 +1319,9 @@ export function Usage() {
             <p>
               <strong>历史日志回溯：</strong>开启后同时解析本机 Codex 与 Claude Code
               JSONL 会话记录，与 Hook 事件按「工具 + 会话 + 轮次 + 资源」去重合并，明确调用优先于读取。
+            </p>
+            <p>
+              <strong>离线与关闭应用期间：</strong>无需后台常驻守护进程。即使彻底退出桌面应用，各工具绑定的 Hook 仍会以毫秒级无窗口 CLI 将调用事件原子追加写入 <code>.local/usage-hooks.jsonl</code>（Codex 与 Claude 日志亦自动落盘），下次打开应用或切回窗口时自动增量汇总。
             </p>
             {report?.updated_at && (
               <small>
