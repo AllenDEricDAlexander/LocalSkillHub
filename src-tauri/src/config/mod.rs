@@ -1,4 +1,5 @@
 pub mod device_id;
+pub mod order;
 pub mod tool_profiles;
 
 use chrono::Utc;
@@ -446,6 +447,16 @@ impl Config {
 
     pub fn detect(&self) -> DetectedDevice {
         detect_device(self.isolated_home.as_deref())
+    }
+
+    pub fn order(&self) -> Result<order::GlobalOrder, String> {
+        self.ensure_safe()?;
+        order::read_order(&self.root)
+    }
+
+    pub fn save_order(&self, input: order::OrderSaveInput) -> Result<order::GlobalOrder, String> {
+        self.ensure_safe()?;
+        order::save_order(&self.root, input)
     }
 
     fn read_devices_map(&self) -> Result<BTreeMap<String, DeviceProfile>, String> {

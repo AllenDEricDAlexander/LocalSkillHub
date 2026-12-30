@@ -363,6 +363,9 @@ pub fn list_plugins(root: &Path) -> Result<Vec<PluginItem>, String> {
             updated_at: format_mtime(&meta_path),
         });
     }
+    if let Ok(ord) = crate::config::order::read_order(root) {
+        ord.sort_by_slug(&mut out, &ord.plugins, |p| p.slug.as_str());
+    }
     Ok(out)
 }
 
@@ -505,7 +508,10 @@ fn remove_symlink_only(path: &Path) -> Result<(), String> {
     }
     #[cfg(windows)]
     {
-        if meta.is_dir() {
+        use std::os::windows::fs::MetadataExt;
+        // On Windows, `symlink_metadata().is_dir()` returns false for directory symlinks.
+        // Check `FILE_ATTRIBUTE_DIRECTORY` (0x10) so directory symlinks and junctions use `remove_dir`.
+        if meta.is_dir() || (meta.file_attributes() & 0x10) != 0 {
             return fs::remove_dir(path).map_err(|e| e.to_string());
         }
     }
@@ -576,11 +582,17 @@ pub fn status(hub: &Hub, target_id: &str) -> Result<Value, String> {
 
     let state = load_state(&hub.config.local);
     let homes = hub.config.homes()?;
+    let ordered_tools = hub
+        .config
+        .order()
+        .map(|o| o.tools)
+        .unwrap_or_else(|_| TOOLS.iter().map(|t| (*t).to_string()).collect());
     let mut tool_rows = Vec::with_capacity(TOOLS.len());
     let mut plan_rows = Vec::new();
     let mut pending_count = 0usize;
 
-    for tool in TOOLS {
+    for tool_str in &ordered_tools {
+        let tool = tool_str.as_str();
         let (dir_opt, dir_disp) = tool_plugin_dir(&target, tool, &homes);
         let assigned_slugs = cur_assign.get(tool).cloned().unwrap_or_default();
         let prev_dests: Vec<String> = state
@@ -1346,8 +1358,12 @@ pub fn sync(
                 let p = Path::new(&old_dest);
                 if let Ok(meta) = fs::symlink_metadata(p) {
                     if is_symlink_meta(&meta) {
-                        if remove_symlink_only(p).is_ok() {
-                            applied += 1;
+                        match remove_symlink_only(p) {
+                            Ok(()) => applied += 1,
+                            Err(e) => {
+                                active_dests.push(old_dest);
+                                errors.push(format!("{}: {e}", label(t)));
+                            }
                         }
                     } else {
                         active_dests.push(old_dest);

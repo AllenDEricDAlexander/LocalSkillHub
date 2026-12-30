@@ -1236,10 +1236,16 @@ pub fn status(hub: &Hub) -> Result<Value, String> {
     let prefs = load_prefs(&hub.config.local);
     let (event_count, event_bytes) = count_hook_events(&hub.config.local);
 
+    let ordered_tools = hub
+        .config
+        .order()
+        .map(|o| o.tools)
+        .unwrap_or_else(|_| TOOLS.iter().map(|t| (*t).to_string()).collect());
     let mut tools_out = Vec::with_capacity(TOOLS.len());
     let mut bound_count = 0usize;
     let mut outdated_count = 0usize;
-    for tool in TOOLS {
+    for tool_str in &ordered_tools {
+        let tool = tool_str.as_str();
         let info = inspect_tool(tool, &homes, &hub.config.home, &exe, &root);
         match info["state"].as_str() {
             Some("bound") => bound_count += 1,

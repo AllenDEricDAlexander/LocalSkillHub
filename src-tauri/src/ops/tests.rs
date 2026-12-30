@@ -1099,3 +1099,120 @@ fn no_git_init_and_zip_bundle_export_import_with_secret_controls() {
     let ws_c = ops_c.dispatch("workspace", json!({})).unwrap();
     assert_eq!(ws_c["assets"].as_array().unwrap().len(), 2);
 }
+
+#[test]
+fn global_order_persists_and_applies_across_tools_assets_mcp_plugins_hooks_and_prompts() {
+    let (_tmp, ops, root, _home) = setup_workspace();
+
+    // Seed 2 skills, 2 MCP servers, and 2 Plugins
+    for slug in ["alpha-skill", "zeta-skill"] {
+        ops.dispatch(
+            "asset_save",
+            json!({
+                "kind": "skill",
+                "slug": slug,
+                "content": sample_skill(slug)
+            }),
+        )
+        .unwrap();
+    }
+    for slug in ["alpha-mcp", "zeta-mcp"] {
+        ops.dispatch(
+            "mcp_save",
+            json!({
+                "slug": slug,
+                "name": slug,
+                "transport": "http",
+                "url": format!("https://example.com/{slug}")
+            }),
+        )
+        .unwrap();
+    }
+    for slug in ["alpha-plugin", "zeta-plugin"] {
+        ops.dispatch(
+            "plugin_create",
+            json!({
+                "slug": slug,
+                "format": "agy",
+                "description": slug
+            }),
+        )
+        .unwrap();
+    }
+
+    // Save global custom order putting `agy` & `claude` first, and `zeta-*` before `alpha-*`
+    let saved_ord = ops
+        .dispatch(
+            "order_save",
+            json!({
+                "tools": ["agy", "claude", "gemini"],
+                "assets": ["skill/zeta-skill", "skill/alpha-skill"],
+                "mcp": ["zeta-mcp", "alpha-mcp"],
+                "plugins": ["zeta-plugin", "alpha-plugin"]
+            }),
+        )
+        .unwrap();
+    assert_eq!(saved_ord["customized"], true);
+    assert_eq!(saved_ord["tools"][0], "agy");
+    assert_eq!(saved_ord["tools"][1], "claude");
+    assert_eq!(saved_ord["tools"].as_array().unwrap().len(), 15);
+    assert!(root.join("targets/order.toml").is_file());
+
+    // 1. Workspace returns ordered assets + `order` object
+    let ws = ops.dispatch("workspace", json!({})).unwrap();
+    assert_eq!(ws["assets"][0]["id"], "skill/zeta-skill");
+    assert_eq!(ws["assets"][1]["id"], "skill/alpha-skill");
+    assert_eq!(ws["order"]["tools"][0], "agy");
+
+    // 2. MCP status returns servers in `zeta-mcp -> alpha-mcp` order AND tools starting with `agy`
+    let mcp_st = ops.dispatch("mcp_status", json!({ "target_id": "global" })).unwrap();
+    assert_eq!(mcp_st["servers"][0]["slug"], "zeta-mcp");
+    assert_eq!(mcp_st["servers"][1]["slug"], "alpha-mcp");
+    assert_eq!(mcp_st["tools"][0]["tool"], "agy");
+
+    // 3. Plugins status returns plugins in `zeta-plugin -> alpha-plugin` order AND tools starting with `agy`
+    let plg_st = ops
+        .dispatch("plugins_status", json!({ "target_id": "global" }))
+        .unwrap();
+    assert_eq!(plg_st["plugins"][0]["slug"], "zeta-plugin");
+    assert_eq!(plg_st["plugins"][1]["slug"], "alpha-plugin");
+    assert_eq!(plg_st["tools"][0]["tool"], "agy");
+
+    // 4. Prompts status & Hooks status also return tools starting with `agy`, `claude`, `gemini`
+    let prm_st = ops
+        .dispatch("prompts_status", json!({ "target_id": "global" }))
+        .unwrap();
+    assert_eq!(prm_st["tools"][0]["tool"], "agy");
+    assert_eq!(prm_st["tools"][1]["tool"], "claude");
+
+    let hk_st = ops.dispatch("hooks_status", json!({})).unwrap();
+    assert_eq!(hk_st["tools"][0]["tool"], "agy");
+    assert_eq!(hk_st["tools"][1]["tool"], "claude");
+
+    // 5. Hiding unused tools persists in targets/order.toml and rejects hiding all 15 tools
+    let hid_ord = ops
+        .dispatch(
+            "order_save",
+            json!({
+                "hidden_tools": ["grok", "openclaw", "hermes", "workbuddy"]
+            }),
+        )
+        .unwrap();
+    assert_eq!(
+        hid_ord["hidden_tools"].as_array().unwrap().len(),
+        4
+    );
+    let all_15: Vec<&str> = crate::config::tool_profiles::TOOLS.to_vec();
+    assert!(ops
+        .dispatch("order_save", json!({ "hidden_tools": all_15 }))
+        .is_err());
+
+    // 6. Resetting `all` cleans up `targets/order.toml` and restores default order
+    let rst = ops
+        .dispatch("order_save", json!({ "reset": "all" }))
+        .unwrap();
+    assert_eq!(rst["customized"], false);
+    assert_eq!(rst["hidden_tools"].as_array().unwrap().len(), 0);
+    assert_eq!(rst["tools"][0], "codex");
+    assert!(!root.join("targets/order.toml").exists());
+}

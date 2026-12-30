@@ -853,6 +853,14 @@ pub fn import_bundle(
             let d_f = hub.root.join("targets").join(manifest_rel);
             merge_target_manifest_file(&d_f, &s_f)?;
         }
+        let s_order = staging.path().join("targets/order.toml");
+        let d_order = hub.root.join("targets/order.toml");
+        if s_order.is_file() && (!d_order.is_file() || overwrite_conflicts) {
+            if let Some(parent) = d_order.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            fs::copy(&s_order, &d_order).map_err(|e| e.to_string())?;
+        }
 
         let s_projs = staging.path().join("targets/projects");
         if s_projs.is_dir() {

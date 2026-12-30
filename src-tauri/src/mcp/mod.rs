@@ -351,6 +351,9 @@ pub fn list_servers(root: &Path) -> Result<Vec<McpServer>, String> {
         }
         out.push(srv);
     }
+    if let Ok(ord) = crate::config::order::read_order(root) {
+        ord.sort_by_slug(&mut out, &ord.mcp, |s| s.slug.as_str());
+    }
     Ok(out)
 }
 
@@ -1329,10 +1332,16 @@ pub fn status(hub: &Hub, target_id: &str) -> Result<Value, String> {
         views.iter().map(|v| (v.server.slug.as_str(), v)).collect();
 
     let homes = hub.config.homes()?;
+    let ordered_tools = hub
+        .config
+        .order()
+        .map(|o| o.tools)
+        .unwrap_or_else(|_| TOOLS.iter().map(|t| (*t).to_string()).collect());
     let mut tool_rows = Vec::with_capacity(TOOLS.len());
     let mut pending_tools = 0usize;
 
-    for tool in TOOLS {
+    for tool_str in &ordered_tools {
+        let tool = tool_str.as_str();
         let (cfg_opt, cfg_disp, fmt, _) =
             tool_config_spec(&target, tool, &homes, &hub.config.home);
         let assigned_slugs = cur_assign.get(tool).cloned().unwrap_or_default();

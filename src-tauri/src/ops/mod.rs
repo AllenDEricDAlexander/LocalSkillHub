@@ -60,6 +60,8 @@ pub const ALL_OPERATIONS: &[&str] = &[
     "mcp_scan",
     "mcp_status",
     "mcp_sync",
+    "order_save",
+    "order_status",
     "plugin_assign",
     "plugin_create",
     "plugin_import",
@@ -101,6 +103,7 @@ pub const READ_ONLY_OPERATIONS: &[&str] = &[
     "hooks_status",
     "mcp_scan",
     "mcp_status",
+    "order_status",
     "plugin_scan",
     "plugins_status",
     "prompts_status",
@@ -145,7 +148,15 @@ impl Hub {
 
     pub fn workspace(&self) -> Result<Value, String> {
         let _guard = self.lock.acquire()?;
-        let (assets, mut issues) = catalog::inventory(&self.root)?;
+        let (mut assets, mut issues) = catalog::inventory(&self.root)?;
+        let order = match self.config.order() {
+            Ok(o) => o,
+            Err(e) => {
+                issues.push(e);
+                config::order::GlobalOrder::default()
+            }
+        };
+        order.sort_assets(&mut assets);
         let tags = match catalog::list_tags(&self.root, Some(&assets)) {
             Ok(t) => t,
             Err(e) => {
@@ -204,6 +215,7 @@ impl Hub {
             "defaults": defaults_json,
             "project_dirs": project_dirs,
             "default_project_dirs": default_pdirs,
+            "order": order,
             "targets": targets,
             "assets": assets,
             "tags": tags,
@@ -820,6 +832,18 @@ impl Operations {
                 let _: EmptyReq = parse_req(data)?;
                 let _guard = self.hub.lock.acquire()?;
                 usage::hooks::clear_events(&self.hub)
+            }
+            "order_status" => {
+                let _: EmptyReq = parse_req(data)?;
+                let _guard = self.hub.lock.acquire()?;
+                let ord = self.hub.config.order()?;
+                serde_json::to_value(ord).map_err(|e| e.to_string())
+            }
+            "order_save" => {
+                let req: config::order::OrderSaveInput = parse_req(data)?;
+                let _guard = self.hub.lock.acquire()?;
+                let ord = self.hub.config.save_order(req)?;
+                serde_json::to_value(ord).map_err(|e| e.to_string())
             }
             "prompts_status" => {
                 let req: ScopedTargetReq = parse_req(data)?;
@@ -1511,7 +1535,16 @@ pub fn operation_schema(name: &str) -> Result<Value, String> {
         return Err("未知操作。使用 schema 列出所有操作".into());
     }
     let props = match name {
-        "workspace" | "git_status" | "git_fetch" | "git_pull" | "hooks_status" | "hooks_unbind_all" | "hooks_clear_events" => json!({}),
+        "workspace" | "git_status" | "git_fetch" | "git_pull" | "hooks_status" | "hooks_unbind_all" | "hooks_clear_events" | "order_status" => json!({}),
+        "order_save" => json!({
+            "tools": { "type": ["array", "null"], "items": { "type": "string" } },
+            "hidden_tools": { "type": ["array", "null"], "items": { "type": "string" } },
+            "groups": { "type": ["array", "null"], "items": { "type": "string" } },
+            "assets": { "type": ["array", "null"], "items": { "type": "string" } },
+            "mcp": { "type": ["array", "null"], "items": { "type": "string" } },
+            "plugins": { "type": ["array", "null"], "items": { "type": "string" } },
+            "reset": { "type": ["string", "null"] }
+        }),
         "usage" => json!({ "refresh": { "type": "boolean", "default": false } }),
         "hooks_bind" | "hooks_unbind" => json!({ "tool": { "type": "string" } }),
         "hooks_settings" => json!({

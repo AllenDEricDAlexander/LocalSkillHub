@@ -345,7 +345,14 @@ pub fn status(hub: &Hub, target_id: &str) -> Result<Value, String> {
     let mut outdated_count = 0usize;
     let mut disk_only_count = 0usize;
 
-    for tool in TOOLS {
+    let ordered_tools = hub
+        .config
+        .order()
+        .map(|o| o.tools)
+        .unwrap_or_else(|_| TOOLS.iter().map(|t| (*t).to_string()).collect());
+
+    for tool_str in &ordered_tools {
+        let tool = tool_str.as_str();
         let (hub_file, hub_rel) = hub_prompt_file(&hub.root, &target.id, tool)?;
         let (disk_opt, disp_path, file_name) = resolved_paths.remove(tool).unwrap();
         let path_key = if cfg!(windows) {

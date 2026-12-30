@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::catalog::{self, is_link, Asset};
-use crate::config::tool_profiles::{expand_tilde, is_valid_tool, label, user_home_dir, TOOLS};
+use crate::config::tool_profiles::{expand_tilde, is_valid_tool, label, user_home_dir};
 use crate::ops::{
     operation_schema, Operations, ALL_OPERATIONS, READ_ONLY_OPERATIONS,
 };
@@ -214,6 +214,11 @@ enum Commands {
         #[command(subcommand)]
         action: PluginAction,
     },
+    /// 查看或设置全局生效的工具、资源、分组、MCP 与 Plugin 自定义排序
+    Order {
+        #[command(subcommand)]
+        action: OrderAction,
+    },
     /// 执行已登记的桌面操作，输入为 JSON 对象
     Call {
         operation: String,
@@ -406,6 +411,53 @@ enum PluginAction {
         slug: String,
         #[arg(long)]
         yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum OrderAction {
+    /// 查看当前全局自定义排序状态
+    Status,
+    /// 设置工具的全局显示顺序（未列出的工具自动排在末尾）
+    Tools {
+        #[arg(required = true)]
+        tools: Vec<String>,
+    },
+    /// 隐藏指定的不常用工具（全局生效，至少保留 1 个可见工具）
+    Hide {
+        #[arg(required = true)]
+        tools: Vec<String>,
+    },
+    /// 取消隐藏指定的工具（传 --all 可恢复显示全部工具）
+    Show {
+        tools: Vec<String>,
+        #[arg(long)]
+        all: bool,
+    },
+    /// 设置 Skill / Subagent 的全局优先顺序
+    Assets {
+        #[arg(required = true)]
+        ids: Vec<String>,
+    },
+    /// 设置资源分组的全局优先顺序
+    Groups {
+        #[arg(required = true)]
+        keys: Vec<String>,
+    },
+    /// 设置 MCP 服务的全局显示与同步顺序
+    Mcp {
+        #[arg(required = true)]
+        slugs: Vec<String>,
+    },
+    /// 设置 Plugin 的全局显示顺序
+    Plugins {
+        #[arg(required = true)]
+        slugs: Vec<String>,
+    },
+    /// 重置全局排序为默认顺序
+    Reset {
+        #[arg(long, default_value = "all", value_parser = ["all", "tools", "hidden_tools", "assets", "groups", "mcp", "plugins"])]
+        scope: String,
     },
 }
 
@@ -753,13 +805,20 @@ fn execute_cli(cli: Cli, app_identifier: &str) -> Result<Value, String> {
     // `tools` and `schema` do not even require a workspace on disk if none is configured,
     // unless `root` was explicitly supplied and invalid; keep parity by resolving root for workspace ops.
     if let Commands::Tools = &cli.command {
-        let tools_json: Vec<Value> = TOOLS
+        let ord = resolve_root(cli.root.as_deref(), app_identifier)
+            .ok()
+            .and_then(|r| crate::config::order::read_order(&r).ok())
+            .unwrap_or_default();
+        let hidden_set: BTreeSet<&str> = ord.hidden_tools.iter().map(String::as_str).collect();
+        let tools_json: Vec<Value> = ord
+            .tools
             .iter()
             .map(|t| {
                 json!({
                     "id": t,
                     "name": label(t),
-                    "kinds": if *t == "codex" { vec!["skill", "subagent"] } else { vec!["skill"] },
+                    "hidden": hidden_set.contains(t.as_str()),
+                    "kinds": if t == "codex" { vec!["skill", "subagent"] } else { vec!["skill"] },
                 })
             })
             .collect();
@@ -799,8 +858,13 @@ fn execute_cli(cli: Cli, app_identifier: &str) -> Result<Value, String> {
         Commands::Groups => {
             let _guard = ops.hub.lock.acquire()?;
             let (assets, issues) = catalog::inventory(&ops.hub.root)?;
+            let ord = ops.hub.config.order().unwrap_or_default();
+            let mut groups = compute_groups(&assets);
+            if !ord.groups.is_empty() {
+                ord.sort_by_slug(&mut groups, &ord.groups, |g| g.key.as_str());
+            }
             Ok(json!({
-                "groups": compute_groups(&assets),
+                "groups": groups,
                 "issues": issues,
             }))
         }
@@ -813,6 +877,8 @@ fn execute_cli(cli: Cli, app_identifier: &str) -> Result<Value, String> {
         } => {
             let _guard = ops.hub.lock.acquire()?;
             let (mut assets, issues) = catalog::inventory(&ops.hub.root)?;
+            let ord = ops.hub.config.order().unwrap_or_default();
+            ord.sort_assets(&mut assets);
             if let Some(ref g) = group {
                 assets = group_members(&assets, g)?;
             }
@@ -820,7 +886,13 @@ fn execute_cli(cli: Cli, app_identifier: &str) -> Result<Value, String> {
                 Some(ref k) => Some(normalize_kind(k)?),
                 None => None,
             };
-            let mut rows: Vec<(String, String, String, Value)> = Vec::new();
+            let asset_rank: std::collections::HashMap<&str, usize> = ord
+                .assets
+                .iter()
+                .enumerate()
+                .map(|(i, id)| (id.as_str(), i))
+                .collect();
+            let mut rows: Vec<(usize, String, String, String, Value)> = Vec::new();
             for asset in &assets {
                 if let Some(kf) = kind_filter {
                     if asset.kind != kf {
@@ -852,19 +924,25 @@ fn execute_cli(cli: Cli, app_identifier: &str) -> Result<Value, String> {
                     "origin": source,
                 });
                 rows.push((
+                    asset_rank.get(asset.id.as_str()).copied().unwrap_or(usize::MAX),
                     asset.kind.clone(),
                     asset.name.to_lowercase(),
                     asset.id.clone(),
                     val,
                 ));
             }
-            rows.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)).then_with(|| a.2.cmp(&b.2)));
+            rows.sort_by(|a, b| {
+                a.0.cmp(&b.0)
+                    .then_with(|| a.1.cmp(&b.1))
+                    .then_with(|| a.2.cmp(&b.2))
+                    .then_with(|| a.3.cmp(&b.3))
+            });
             if ids_only {
-                let ids: Vec<String> = rows.into_iter().map(|r| r.2).collect();
+                let ids: Vec<String> = rows.into_iter().map(|r| r.3).collect();
                 let count = ids.len();
                 Ok(json!({ "ids": ids, "count": count, "issues": issues }))
             } else {
-                let list: Vec<Value> = rows.into_iter().map(|r| r.3).collect();
+                let list: Vec<Value> = rows.into_iter().map(|r| r.4).collect();
                 let count = list.len();
                 Ok(json!({ "assets": list, "count": count, "issues": issues }))
             }
@@ -1533,6 +1611,64 @@ fn execute_cli(cli: Cli, app_identifier: &str) -> Result<Value, String> {
                 }
                 ops.dispatch("plugin_remove", json!({ "slug": slug }))
             }
+        },
+        Commands::Order { action } => match action {
+            OrderAction::Status => ops.dispatch("order_status", json!({})),
+            OrderAction::Tools { tools } => {
+                for t in &tools {
+                    if !is_valid_tool(t.trim()) {
+                        return Err(format!("未知工具：{t}"));
+                    }
+                }
+                ops.dispatch("order_save", json!({ "tools": tools }))
+            }
+            OrderAction::Hide { tools } => {
+                for t in &tools {
+                    if !is_valid_tool(t.trim()) {
+                        return Err(format!("未知工具：{t}"));
+                    }
+                }
+                let cur = ops.hub.config.order().unwrap_or_default();
+                let mut set: BTreeSet<String> = cur.hidden_tools.into_iter().collect();
+                for t in tools {
+                    set.insert(t.trim().to_string());
+                }
+                let list: Vec<String> = set.into_iter().collect();
+                ops.dispatch("order_save", json!({ "hidden_tools": list }))
+            }
+            OrderAction::Show { tools, all } => {
+                if all {
+                    return ops.dispatch("order_save", json!({ "reset": "hidden_tools" }));
+                }
+                if tools.is_empty() {
+                    return Err("请指定要恢复显示的工具 ID，或添加 --all 显示全部工具".into());
+                }
+                for t in &tools {
+                    if !is_valid_tool(t.trim()) {
+                        return Err(format!("未知工具：{t}"));
+                    }
+                }
+                let remove_set: BTreeSet<String> =
+                    tools.into_iter().map(|t| t.trim().to_string()).collect();
+                let cur = ops.hub.config.order().unwrap_or_default();
+                let list: Vec<String> = cur
+                    .hidden_tools
+                    .into_iter()
+                    .filter(|t| !remove_set.contains(t))
+                    .collect();
+                ops.dispatch("order_save", json!({ "hidden_tools": list }))
+            }
+            OrderAction::Assets { ids } => {
+                let mut norm = Vec::with_capacity(ids.len());
+                for raw in &ids {
+                    norm.push(normalize_asset_id(raw)?);
+                }
+                ops.dispatch("order_save", json!({ "assets": norm }))
+            }
+            OrderAction::Groups { keys } => ops.dispatch("order_save", json!({ "groups": keys })),
+            OrderAction::Mcp { slugs } => ops.dispatch("order_save", json!({ "mcp": slugs })),
+            OrderAction::Plugins { slugs } => ops.dispatch("order_save", json!({ "plugins": slugs })),
+            OrderAction::Reset { scope } => ops.dispatch("order_save", json!({ "reset": scope })),
         },
         Commands::Call {
             operation,
