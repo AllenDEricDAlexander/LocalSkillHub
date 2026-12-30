@@ -3,6 +3,7 @@ import { Check, Filter, LoaderCircle, Pencil, Plus, Search, Tag, Trash2 } from '
 import { hub, type Asset } from '../platform/api'
 import { sourceLabel } from './catalog'
 import { useHub } from '../app/state'
+import { useT } from '../i18n'
 import { Alert, Modal, ResourceIcon, SearchBox, useTask } from '../components/ui'
 
 export function allWorkspaceTags(data: { assets: Asset[]; tags?: string[] }): string[] {
@@ -20,11 +21,11 @@ export function allWorkspaceTags(data: { assets: Asset[]; tags?: string[] }): st
   return [...unique].sort((a, b) => a.localeCompare(b, 'zh'))
 }
 
-function validateTagName(raw: string): { name: string; error?: string } {
+function validateTagName(raw: string, translate: (s: string) => string): { name: string; error?: string } {
   const name = raw.trim()
-  if (!name) return { name: '', error: '请输入标签名称。' }
-  if (/[,，]/.test(name)) return { name, error: '标签名称不能包含逗号。' }
-  if (name.length > 64) return { name, error: '标签名称不能超过 64 个字符。' }
+  if (!name) return { name: '', error: translate('请输入标签名称。') }
+  if (/[,，]/.test(name)) return { name, error: translate('标签名称不能包含逗号。') }
+  if (name.length > 64) return { name, error: translate('标签名称不能超过 64 个字符。') }
   return { name }
 }
 
@@ -42,6 +43,7 @@ type Props = {
 }
 
 export function TagManagerModal({ initialTag = '', activeFilterTag = '', onFilterTag, close }: Props) {
+  const t = useT()
   const { data, refresh } = useHub()
   const { busy, error, run, setError } = useTask()
 
@@ -50,8 +52,8 @@ export function TagManagerModal({ initialTag = '', activeFilterTag = '', onFilte
     const counts = new Map<string, number>()
     for (const name of allTags) counts.set(name, 0)
     for (const asset of data.assets) {
-      for (const t of asset.tags) {
-        counts.set(t, (counts.get(t) || 0) + 1)
+      for (const itemTag of asset.tags) {
+        counts.set(itemTag, (counts.get(itemTag) || 0) + 1)
       }
     }
     return counts
@@ -147,7 +149,7 @@ export function TagManagerModal({ initialTag = '', activeFilterTag = '', onFilte
   function handleCreate(event: React.FormEvent) {
     event.preventDefault()
     if (busy) return
-    const { name, error: validationError } = validateTagName(newTagInput)
+    const { name, error: validationError } = validateTagName(newTagInput, t)
     if (validationError) {
       setError(validationError)
       return
@@ -155,12 +157,12 @@ export function TagManagerModal({ initialTag = '', activeFilterTag = '', onFilte
     if (allTags.includes(name)) {
       setSelectedTag(name)
       setMemberTab((tagCounts.get(name) || 0) > 0 ? 'bound' : 'all')
-      setError(`标签「${name}」已存在，已定位到该标签。`)
+      setError(t('标签「{name}」已存在，已定位到该标签。', { name }))
       return
     }
     void run(async () => {
       await hub('tag_create', { name })
-      await refresh(`已新建标签「${name}」`)
+      await refresh(t('已新建标签「{name}」', { name }))
       setNewTagInput('')
       setTagQuery('')
       setSelectedTag(name)
@@ -173,7 +175,7 @@ export function TagManagerModal({ initialTag = '', activeFilterTag = '', onFilte
   function handleRename(event: React.FormEvent) {
     event.preventDefault()
     if (busy || !selectedTag) return
-    const { name, error: validationError } = validateTagName(renameInput)
+    const { name, error: validationError } = validateTagName(renameInput, t)
     if (validationError) {
       setError(validationError)
       return
@@ -184,13 +186,13 @@ export function TagManagerModal({ initialTag = '', activeFilterTag = '', onFilte
       return
     }
     if (allTags.includes(name)) {
-      setError(`标签「${name}」已存在，请使用其他名称。`)
+      setError(t('标签「{name}」已存在，请使用其他名称。', { name }))
       return
     }
     void run(async () => {
       const previous = selectedTag
       await hub('tag_rename', { old_name: previous, new_name: name })
-      await refresh(`已将标签「${previous}」重命名为「${name}」`)
+      await refresh(t('已将标签「{previous}」重命名为「{name}」', { previous, name }))
       if (activeFilterTag === previous) onFilterTag(name, false)
       setSelectedTag(name)
       setRenaming(false)
@@ -203,7 +205,7 @@ export function TagManagerModal({ initialTag = '', activeFilterTag = '', onFilte
     const remaining = allTags.filter((item) => item !== target)
     void run(async () => {
       await hub('tag_delete', { name: target })
-      await refresh(`已删除标签「${target}」`)
+      await refresh(t('已删除标签「{target}」', { target }))
       if (activeFilterTag === target) onFilterTag('', false)
       setConfirmDelete(false)
       setRenaming(false)
@@ -238,14 +240,19 @@ export function TagManagerModal({ initialTag = '', activeFilterTag = '', onFilte
     void run(async () => {
       const assetIds = [...draftIds]
       await hub('tag_set_assets', { name: selectedTag, asset_ids: assetIds })
-      await refresh(`已保存标签「${selectedTag}」的关联资源（${assetIds.length} 项）`)
+      await refresh(
+        t('已保存标签「{name}」的关联资源（{count} 项）', {
+          name: selectedTag,
+          count: assetIds.length,
+        }),
+      )
     })
   }
 
   return (
-    <Modal wide title="标签管理" close={close} locked={busy}>
+    <Modal wide title={t('标签管理')} close={close} locked={busy}>
       <div className="tag-manager">
-        <aside className="tag-manager-sidebar" aria-label="全部标签列表">
+        <aside className="tag-manager-sidebar" aria-label={t('全部标签列表')}>
           <form className="tag-create-form" onSubmit={handleCreate}>
             <input
               type="text"
@@ -253,12 +260,12 @@ export function TagManagerModal({ initialTag = '', activeFilterTag = '', onFilte
               disabled={busy}
               value={newTagInput}
               onChange={(e) => setNewTagInput(e.target.value)}
-              aria-label="新建标签名称"
-              placeholder="新建标签名称…"
+              aria-label={t('新建标签名称')}
+              placeholder={t('新建标签名称…')}
             />
             <button type="submit" className="primary" disabled={busy || !newTagInput.trim()}>
               <Plus />
-              <span>新建</span>
+              <span>{t('新建')}</span>
             </button>
           </form>
 
@@ -270,13 +277,13 @@ export function TagManagerModal({ initialTag = '', activeFilterTag = '', onFilte
                 autoComplete="off"
                 value={tagQuery}
                 onChange={(e) => setTagQuery(e.target.value)}
-                aria-label="筛选标签"
-                placeholder="筛选标签…"
+                aria-label={t('筛选标签')}
+                placeholder={t('筛选标签…')}
               />
             </div>
           )}
 
-          <div className="tag-manager-list" role="listbox" aria-label="标签目录">
+          <div className="tag-manager-list" role="listbox" aria-label={t('标签目录')}>
             {visibleTags.map((name) => {
               const count = tagCounts.get(name) || 0
               const active = name === selectedTag
@@ -299,19 +306,19 @@ export function TagManagerModal({ initialTag = '', activeFilterTag = '', onFilte
               )
             })}
             {!allTags.length && (
-              <p className="tag-sidebar-empty">暂无标签，在上方输入名称即可新建第一个标签。</p>
+              <p className="tag-sidebar-empty">{t('暂无标签，在上方输入名称即可新建第一个标签。')}</p>
             )}
             {allTags.length > 0 && !visibleTags.length && (
-              <p className="tag-sidebar-empty">没有匹配的标签</p>
+              <p className="tag-sidebar-empty">{t('没有匹配的标签')}</p>
             )}
           </div>
 
           <div className="tag-sidebar-footer">
-            <span>共 {allTags.length} 个标签</span>
+            <span>{t('共 {count} 个标签', { count: allTags.length })}</span>
           </div>
         </aside>
 
-        <section className="tag-manager-main" aria-label="标签详情与关联资源">
+        <section className="tag-manager-main" aria-label={t('标签详情与关联资源')}>
           {selectedTag ? (
             <>
               <header className="tag-inspector-header">
@@ -332,8 +339,8 @@ export function TagManagerModal({ initialTag = '', activeFilterTag = '', onFilte
                           setError('')
                         }
                       }}
-                      aria-label="重命名标签"
-                      placeholder="输入新标签名称"
+                      aria-label={t('重命名标签')}
+                      placeholder={t('输入新标签名称')}
                     />
                     <button
                       type="submit"
@@ -341,7 +348,7 @@ export function TagManagerModal({ initialTag = '', activeFilterTag = '', onFilte
                       disabled={busy || !renameInput.trim()}
                     >
                       <Check />
-                      <span>保存</span>
+                      <span>{t('保存')}</span>
                     </button>
                     <button
                       type="button"
@@ -351,14 +358,14 @@ export function TagManagerModal({ initialTag = '', activeFilterTag = '', onFilte
                         setError('')
                       }}
                     >
-                      取消
+                      {t('取消')}
                     </button>
                   </form>
                 ) : (
                   <div className="tag-inspector-title">
                     <Tag />
                     <strong>{selectedTag}</strong>
-                    <code>{boundIds.size} 项已绑定</code>
+                    <code>{t('{count} 项已绑定', { count: boundIds.size })}</code>
                     <button
                       type="button"
                       className="tag-inline-btn"
@@ -371,7 +378,7 @@ export function TagManagerModal({ initialTag = '', activeFilterTag = '', onFilte
                       }}
                     >
                       <Pencil />
-                      <span>重命名</span>
+                      <span>{t('重命名')}</span>
                     </button>
                   </div>
                 )}
@@ -387,14 +394,14 @@ export function TagManagerModal({ initialTag = '', activeFilterTag = '', onFilte
                           onClick={handleDelete}
                         >
                           {busy && <LoaderCircle className="spin" />}
-                          <span>确认删除（将从 {boundIds.size} 项资源移除）</span>
+                          <span>{t('确认删除（将从 {count} 项资源移除）', { count: boundIds.size })}</span>
                         </button>
                         <button
                           type="button"
                           disabled={busy}
                           onClick={() => setConfirmDelete(false)}
                         >
-                          取消
+                          {t('取消')}
                         </button>
                       </>
                     ) : (
@@ -402,11 +409,11 @@ export function TagManagerModal({ initialTag = '', activeFilterTag = '', onFilte
                         <button
                           type="button"
                           disabled={busy}
-                          title={`在资源库中按标签「${selectedTag}」筛选`}
+                          title={t('在资源库中按标签「{tag}」筛选', { tag: selectedTag })}
                           onClick={() => onFilterTag(selectedTag, true)}
                         >
                           <Filter />
-                          <span>在资源库筛选</span>
+                          <span>{t('在资源库筛选')}</span>
                         </button>
                         <button
                           type="button"
@@ -415,7 +422,7 @@ export function TagManagerModal({ initialTag = '', activeFilterTag = '', onFilte
                           onClick={() => setConfirmDelete(true)}
                         >
                           <Trash2 />
-                          <span>删除标签</span>
+                          <span>{t('删除标签')}</span>
                         </button>
                       </>
                     )}
@@ -427,22 +434,22 @@ export function TagManagerModal({ initialTag = '', activeFilterTag = '', onFilte
                 <SearchBox
                   value={memberQuery}
                   set={setMemberQuery}
-                  placeholder="搜索要绑定/解绑的资源…"
+                  placeholder={t('搜索要绑定/解绑的资源…')}
                 />
-                <div className="segments tag-member-tabs" role="group" aria-label="资源范围">
+                <div className="segments tag-member-tabs" role="group" aria-label={t('资源范围')}>
                   <button
                     type="button"
                     aria-pressed={memberTab === 'bound'}
                     onClick={() => setMemberTab('bound')}
                   >
-                    已绑定 <span>{draftIds.size}</span>
+                    {t('已绑定')} <span>{draftIds.size}</span>
                   </button>
                   <button
                     type="button"
                     aria-pressed={memberTab === 'all'}
                     onClick={() => setMemberTab('all')}
                   >
-                    全部资源 <span>{data.assets.length}</span>
+                    {t('全部资源')} <span>{data.assets.length}</span>
                   </button>
                 </div>
               </div>
@@ -463,10 +470,13 @@ export function TagManagerModal({ initialTag = '', activeFilterTag = '', onFilte
                       onChange={(e) => toggleAllVisible(e.target.checked)}
                     />
                     <span>
-                      全选当前列表 ({checkedVisibleCount}/{filteredAssets.length})
+                      {t('全选当前列表 ({checked}/{total})', {
+                        checked: checkedVisibleCount,
+                        total: filteredAssets.length,
+                      })}
                     </span>
                   </label>
-                  {isDirty && <span className="tag-dirty-pill">有未保存的关联变更</span>}
+                  {isDirty && <span className="tag-dirty-pill">{t('有未保存的关联变更')}</span>}
                 </div>
               )}
 
@@ -494,10 +504,10 @@ export function TagManagerModal({ initialTag = '', activeFilterTag = '', onFilte
                           {asset.kind === 'subagent' && (
                             <span className="resource-kind-tag">Agent</span>
                           )}
-                          <code>{asset.category || '未分类'}</code>
+                          <code>{t(asset.category || '未分类')}</code>
                         </span>
                         <small>
-                          {sourceLabel(asset)}
+                          {t(sourceLabel(asset))}
                           {originDetail ? ' · ' + originDetail : ''} · {asset.id}
                         </small>
                       </span>
@@ -508,13 +518,13 @@ export function TagManagerModal({ initialTag = '', activeFilterTag = '', onFilte
                   <div className="tag-members-empty">
                     {memberTab === 'bound' && !memberQuery.trim() ? (
                       <>
-                        <p>当前标签尚未关联任何资源。</p>
+                        <p>{t('当前标签尚未关联任何资源。')}</p>
                         <button type="button" onClick={() => setMemberTab('all')}>
-                          切换到全部资源进行绑定
+                          {t('切换到全部资源进行绑定')}
                         </button>
                       </>
                     ) : (
-                      <p>没有匹配的资源。</p>
+                      <p>{t('没有匹配的资源。')}</p>
                     )}
                   </div>
                 )}
@@ -529,8 +539,11 @@ export function TagManagerModal({ initialTag = '', activeFilterTag = '', onFilte
               <footer className="tag-inspector-footer">
                 <span className="tag-footer-summary">
                   {isDirty
-                    ? `待保存：已选 ${draftIds.size} 项（原 ${boundIds.size} 项）`
-                    : `当前已关联 ${boundIds.size} 项资源`}
+                    ? t('待保存：已选 {draft} 项（原 {bound} 项）', {
+                        draft: draftIds.size,
+                        bound: boundIds.size,
+                      })
+                    : t('当前已关联 {count} 项资源', { count: boundIds.size })}
                 </span>
                 <div className="tag-footer-buttons">
                   {isDirty && (
@@ -539,11 +552,11 @@ export function TagManagerModal({ initialTag = '', activeFilterTag = '', onFilte
                       disabled={busy}
                       onClick={() => setDraftIds(new Set(boundIds))}
                     >
-                      还原更改
+                      {t('还原更改')}
                     </button>
                   )}
                   <button type="button" disabled={busy} onClick={close}>
-                    关闭
+                    {t('关闭')}
                   </button>
                   <button
                     type="button"
@@ -552,7 +565,7 @@ export function TagManagerModal({ initialTag = '', activeFilterTag = '', onFilte
                     onClick={saveMembers}
                   >
                     {busy && <LoaderCircle className="spin" />}
-                    <span>保存关联资源</span>
+                    <span>{t('保存关联资源')}</span>
                   </button>
                 </div>
               </footer>
@@ -561,15 +574,15 @@ export function TagManagerModal({ initialTag = '', activeFilterTag = '', onFilte
             <div className="tag-inspector-blank">
               <div className="tag-inspector-blank-body">
                 <Tag />
-                <h3>创建或选择标签</h3>
-                <p>在左侧新建标签后，可在此重命名、删除或批量勾选要关联的 Skill 与 Subagent。</p>
+                <h3>{t('创建或选择标签')}</h3>
+                <p>{t('在左侧新建标签后，可在此重命名、删除或批量勾选要关联的 Skill 与 Subagent。')}</p>
                 {error && <Alert>{error}</Alert>}
               </div>
               <footer className="tag-inspector-footer">
-                <span className="tag-footer-summary">尚未创建标签</span>
+                <span className="tag-footer-summary">{t('尚未创建标签')}</span>
                 <div className="tag-footer-buttons">
                   <button type="button" disabled={busy} onClick={close}>
-                    关闭
+                    {t('关闭')}
                   </button>
                 </div>
               </footer>

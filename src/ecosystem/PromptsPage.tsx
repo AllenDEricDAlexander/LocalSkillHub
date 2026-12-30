@@ -25,6 +25,7 @@ import {
   type Tool,
 } from '../platform/api'
 import { useHub } from '../app/state'
+import { useT } from '../i18n'
 import { ToolOrderModal } from '../components/OrderModals'
 import { Alert, CopyPath, Loading, Modal, Select } from '../components/ui'
 
@@ -62,6 +63,7 @@ function parentDir(filePath: string) {
 }
 
 export function PromptsPage() {
+  const t = useT()
   const { data, notify, refresh: refreshWorkspace } = useHub()
   const hiddenSet = useMemo(() => hiddenToolsSet(data.order), [data.order])
   const allOrderedTools = useMemo(() => orderedTools(data.order), [data.order])
@@ -100,13 +102,13 @@ export function PromptsPage() {
 
   const visiblePromptTools = useMemo(() => {
     if (!status) return []
-    const filtered = status.tools.filter((t) => !hiddenSet.has(t.tool))
+    const filtered = status.tools.filter((item) => !hiddenSet.has(item.tool))
     return filtered.length ? filtered : status.tools
   }, [status, hiddenSet])
 
   const current: PromptToolItem | undefined = useMemo(
     () =>
-      visiblePromptTools.find((t) => t.tool === activeTool) ??
+      visiblePromptTools.find((item) => item.tool === activeTool) ??
       visiblePromptTools[0] ??
       status?.tools[0],
     [visiblePromptTools, status, activeTool],
@@ -141,8 +143,8 @@ export function PromptsPage() {
       })
       notify(
         syncToDisk && status.bound
-          ? `已保存并同步 ${current.name} 默认提示词`
-          : `已保存 ${current.name} 提示词到资源库`,
+          ? t('已保存并同步 {name} 默认提示词', { name: current.name })
+          : t('已保存 {name} 提示词到资源库', { name: current.name }),
       )
       void refreshWorkspace()
     } catch (err) {
@@ -177,7 +179,7 @@ export function PromptsPage() {
       })
       setStatus(next)
       setDrafts({})
-      notify(`已从本机导入 ${next.imported ?? 0} 个工具的默认提示词`)
+      notify(t('已从本机导入 {count} 个工具的默认提示词', { count: next.imported ?? 0 }))
       void refreshWorkspace()
     } catch (err) {
       setError(errorText(err))
@@ -195,7 +197,7 @@ export function PromptsPage() {
         target_id: status.target_id,
       })
       setStatus(next)
-      notify(`已向本机同步 ${next.synced ?? 0} 个工具的默认提示词`)
+      notify(t('已向本机同步 {count} 个工具的默认提示词', { count: next.synced ?? 0 }))
     } catch (err) {
       setError(errorText(err))
     } finally {
@@ -219,7 +221,12 @@ export function PromptsPage() {
         delete copy[current.tool]
         return copy
       })
-      notify(`已从本机导入 ${current.name} 的 ${current.file_name}`)
+      notify(
+        t('已从本机导入 {name} 的 {fileName}', {
+          name: current.name,
+          fileName: current.file_name,
+        }),
+      )
       void refreshWorkspace()
     } catch (err) {
       setError(errorText(err))
@@ -245,7 +252,7 @@ export function PromptsPage() {
         return copy
       })
       setRemoveModal({ open: false, removeDisk: false })
-      notify(`已移除 ${current.name} 的托管提示词`)
+      notify(t('已移除 {name} 的托管提示词', { name: current.name }))
       void refreshWorkspace()
     } catch (err) {
       setError(errorText(err))
@@ -261,24 +268,24 @@ export function PromptsPage() {
     <div className="eco-workbench">
       <header className="mgmt-topbar">
         <div className="mgmt-topbar-left">
-          <h1>默认提示词</h1>
+          <h1>{t('默认提示词')}</h1>
           {status && (
-            <div className="mgmt-topbar-metrics" aria-label="默认提示词概览">
+            <div className="mgmt-topbar-metrics" aria-label={t('默认提示词概览')}>
               <span>
-                已托管{' '}
+                {t('已托管')}{' '}
                 <strong>
-                  {visiblePromptTools.filter((t) => t.hub_exists).length}/{visiblePromptTools.length}
+                  {visiblePromptTools.filter((item) => item.hub_exists).length}/{visiblePromptTools.length}
                 </strong>
               </span>
               <i aria-hidden="true" />
               <span>
-                已同步 <strong>{status.synced_count}</strong>
+                {t('已同步')} <strong>{status.synced_count}</strong>
               </span>
               {status.outdated_count > 0 && (
                 <>
                   <i aria-hidden="true" />
                   <span className="metric-active">
-                    待写入 <strong>{status.outdated_count}</strong>
+                    {t('待写入')} <strong>{status.outdated_count}</strong>
                   </span>
                 </>
               )}
@@ -286,7 +293,7 @@ export function PromptsPage() {
                 <>
                   <i aria-hidden="true" />
                   <span>
-                    本机可导入 <strong>{status.disk_only_count}</strong>
+                    {t('本机可导入')} <strong>{status.disk_only_count}</strong>
                   </span>
                 </>
               )}
@@ -298,16 +305,18 @@ export function PromptsPage() {
           {status && (
             <div className="eco-scope-select">
               <Select
-                label="提示词作用域"
+                label={t('提示词作用域')}
                 value={targetId}
                 disabled={disabledAll}
                 onChange={(next) => setTargetId(next)}
               >
-                {status.targets.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.id === 'global'
-                      ? '全局默认提示词'
-                      : `项目 · ${t.name}${t.bound ? '' : ' (未绑定)'}`}
+                {status.targets.map((target) => (
+                  <option key={target.id} value={target.id}>
+                    {target.id === 'global'
+                      ? t('全局默认提示词')
+                      : target.bound
+                        ? t('项目 · {name}', { name: target.name })
+                        : t('项目 · {name} (未绑定)', { name: target.name })}
                   </option>
                 ))}
               </Select>
@@ -322,7 +331,7 @@ export function PromptsPage() {
               onClick={() => void importAllDisk()}
             >
               <FolderInput size={14} />
-              <span>导入本机现有 ({status.disk_only_count})</span>
+              <span>{t('导入本机现有 ({count})', { count: status.disk_only_count })}</span>
             </button>
           )}
 
@@ -334,7 +343,7 @@ export function PromptsPage() {
               onClick={() => void syncAllToDisk()}
             >
               <ArrowUpFromLine size={14} />
-              <span>全部写入本机 ({status.outdated_count})</span>
+              <span>{t('全部写入本机 ({count})', { count: status.outdated_count })}</span>
             </button>
           )}
 
@@ -345,7 +354,7 @@ export function PromptsPage() {
             onClick={() => void load(targetId)}
           >
             {busy ? <LoaderCircle size={14} className="spin" /> : <RefreshCw size={14} />}
-            <span>刷新</span>
+            <span>{t('刷新')}</span>
           </button>
         </div>
       </header>
@@ -356,23 +365,23 @@ export function PromptsPage() {
         </div>
       ) : !status ? (
         <div className="eco-main">
-          <Alert>{error || '无法读取默认提示词状态'}</Alert>
+          <Alert>{error || t('无法读取默认提示词状态')}</Alert>
         </div>
       ) : (
         <div className="eco-body">
-          <aside className="eco-rail" aria-label="15 工具默认提示词列表">
-            <div className="eco-rail-group" role="group" aria-label="按工具独立编辑">
+          <aside className="eco-rail" aria-label={t('15 工具默认提示词列表')}>
+            <div className="eco-rail-group" role="group" aria-label={t('按工具独立编辑')}>
               <div className="eco-rail-heading">
-                <span>各工具提示词 ({visiblePromptTools.length})</span>
+                <span>{t('各工具提示词 ({count})', { count: visiblePromptTools.length })}</span>
                 <button
                   type="button"
                   className="link"
                   style={{ fontSize: 11.5, minHeight: 0, padding: 0 }}
                   onClick={() => setToolOrderOpen(true)}
-                  title="管理全局工具排序与显示/隐藏"
+                  title={t('管理全局工具排序与显示/隐藏')}
                 >
                   <ArrowUpDown size={11.5} />{' '}
-                  {hiddenSet.size > 0 ? `管理 (已藏 ${hiddenSet.size})` : '排序/隐藏'}
+                  {hiddenSet.size > 0 ? t('管理 (已藏 {count})', { count: hiddenSet.size }) : t('排序/隐藏')}
                 </button>
               </div>
               {visiblePromptTools.map((item, idx) => {
@@ -397,19 +406,19 @@ export function PromptsPage() {
                       e.preventDefault()
                       if (dragToolIdx !== null && dragToolIdx !== idx) {
                         const reorderedVisible = moveArrayItem(
-                          visiblePromptTools.map((t) => t.tool),
+                          visiblePromptTools.map((toolItem) => toolItem.tool),
                           dragToolIdx,
                           idx,
                         )
                         const hiddenRest = allOrderedTools.filter(
-                          (t) => !reorderedVisible.includes(t),
+                          (tool) => !reorderedVisible.includes(tool),
                         )
                         const nextTools = [...reorderedVisible, ...hiddenRest]
                         void (async () => {
                           await hub('order_save', { tools: nextTools })
                           await refreshWorkspace()
                           await load(targetId)
-                          notify('已更新全局工具顺序')
+                          notify(t('已更新全局工具顺序'))
                         })()
                       }
                       setDragToolIdx(null)
@@ -421,7 +430,7 @@ export function PromptsPage() {
                       (overToolIdx === idx && dragToolIdx !== idx ? ' is-drag-over' : '')
                     }
                     aria-pressed={current?.tool === item.tool}
-                    title="点击编辑提示词，或上下拖拽调整全局工具顺序"
+                    title={t('点击编辑提示词，或上下拖拽调整全局工具顺序')}
                     onClick={() => setActiveTool(item.tool)}
                   >
                     <span className="eco-rail-title">
@@ -436,7 +445,7 @@ export function PromptsPage() {
                         className={`status-dot ${dirty ? 'info' : stateDot(item.state)}`}
                         aria-hidden="true"
                       />
-                      {dirty ? '未保存' : stateLabels[item.state]}
+                      {dirty ? t('未保存') : t(stateLabels[item.state])}
                     </small>
                   </button>
                 )
@@ -451,13 +460,13 @@ export function PromptsPage() {
               {!status.bound && (
                 <div className="eco-banner-warn" role="status">
                   <span>
-                    当前项目尚未在本机绑定目录：你仍可在资源库中独立编辑各工具的项目提示词，绑定项目路径后即可一键写入本机。
+                    {t('当前项目尚未在本机绑定目录：你仍可在资源库中独立编辑各工具的项目提示词，绑定项目路径后即可一键写入本机。')}
                   </span>
                 </div>
               )}
 
               {current && (
-                <section className="swiss-section" aria-label={`${current.name} 默认提示词编辑`}>
+                <section className="swiss-section" aria-label={t('{name} 默认提示词编辑', { name: current.name })}>
                   <div className="swiss-section-head">
                     <div className="hooks-head-title">
                       <h2>
@@ -468,7 +477,7 @@ export function PromptsPage() {
                           className={`status-dot ${isDirty ? 'info' : stateDot(current.state)}`}
                           aria-hidden="true"
                         />
-                        {isDirty ? '编辑中未保存' : stateLabels[current.state]}
+                        {isDirty ? t('编辑中未保存') : t(stateLabels[current.state])}
                       </span>
                     </div>
 
@@ -478,11 +487,11 @@ export function PromptsPage() {
                           type="button"
                           className="mgmt-compact-btn"
                           disabled={disabledAll}
-                          title="将本机当前提示词文件内容导入到资源库"
+                          title={t('将本机当前提示词文件内容导入到资源库')}
                           onClick={() => void importSingleFromDisk()}
                         >
                           <ArrowDownToLine size={14} />
-                          <span>从本机导入纳管</span>
+                          <span>{t('从本机导入纳管')}</span>
                         </button>
                       )}
 
@@ -494,7 +503,7 @@ export function PromptsPage() {
                           onClick={() => setRemoveModal({ open: true, removeDisk: false })}
                         >
                           <Trash2 size={14} />
-                          <span>移除托管</span>
+                          <span>{t('移除托管')}</span>
                         </button>
                       )}
 
@@ -505,7 +514,7 @@ export function PromptsPage() {
                         onClick={() => void saveCurrent(false)}
                       >
                         <FileText size={14} />
-                        <span>仅存资源库</span>
+                        <span>{t('仅存资源库')}</span>
                       </button>
 
                       {status.bound && (
@@ -516,7 +525,7 @@ export function PromptsPage() {
                           onClick={() => void saveCurrent(true)}
                         >
                           {acting ? <LoaderCircle size={14} className="spin" /> : <Save size={14} />}
-                          <span>保存并同步到本机</span>
+                          <span>{t('保存并同步到本机')}</span>
                         </button>
                       )}
                     </div>
@@ -527,15 +536,16 @@ export function PromptsPage() {
                   {current.shared_with.length > 0 && (
                     <div className="eco-banner-info">
                       <span>
-                        提示：在当前项目目录下，<code>{current.file_name}</code> 与{' '}
-                        {current.shared_with.map((t) => toolNames[t]).join('、')} 指向同一项目文件；全局默认提示词则各工具完全独立。
+                        {t('提示：在当前项目目录下，')}<code>{current.file_name}</code> {t('与')}{' '}
+                        {current.shared_with.map((tool) => toolNames[tool]).join('、')}{' '}
+                        {t('指向同一项目文件；全局默认提示词则各工具完全独立。')}
                       </span>
                     </div>
                   )}
 
                   <dl className="swiss-kv-list">
                     <div className="swiss-kv-row">
-                      <dt>本机目标文件</dt>
+                      <dt>{t('本机目标文件')}</dt>
                       <dd>
                         <CopyPath
                           text={current.target_path}
@@ -544,11 +554,11 @@ export function PromptsPage() {
                       </dd>
                     </div>
                     <div className="swiss-kv-row">
-                      <dt>资源库持久化路径</dt>
+                      <dt>{t('资源库持久化路径')}</dt>
                       <dd>
                         <code>{current.hub_path}</code>
                         <small className="swiss-device-note">
-                          随 Git 同步或通过 ZIP 迁移包跨设备导入导出；覆盖本机旧文件前自动备份至 .local/prompt-backups/。
+                          {t('随 Git 同步或通过 ZIP 迁移包跨设备导入导出；覆盖本机旧文件前自动备份至 .local/prompt-backups/。')}
                         </small>
                       </dd>
                     </div>
@@ -557,10 +567,12 @@ export function PromptsPage() {
                   {current.state === 'outdated' && current.disk_exists && (
                     <details className="issues">
                       <summary>
-                        本机文件与资源库版本不一致（点击查看本机当前 {current.file_name} 内容）
+                        {t('本机文件与资源库版本不一致（点击查看本机当前 {fileName} 内容）', {
+                          fileName: current.file_name,
+                        })}
                       </summary>
                       <pre className="hooks-code">
-                        <code>{current.disk_content || '(空文件)'}</code>
+                        <code>{current.disk_content || t('(空文件)')}</code>
                       </pre>
                     </details>
                   )}
@@ -568,17 +580,24 @@ export function PromptsPage() {
                   <div className="eco-editor-wrap">
                     <div className="eco-editor-toolbar">
                       <small>
-                        独立编辑 {current.name} 的 Markdown 默认提示词（支持快捷键 ⌘S / Ctrl+S 保存）
+                        {t('独立编辑 {name} 的 Markdown 默认提示词（支持快捷键 ⌘S / Ctrl+S 保存）', {
+                          name: current.name,
+                        })}
                       </small>
                       <small className="tabular">
-                        {lineCount} 行 · {editorValue.length} 字符
+                        {t('{lines} 行 · {chars} 字符', {
+                          lines: lineCount,
+                          chars: editorValue.length,
+                        })}
                       </small>
                     </div>
                     <textarea
                       className="eco-textarea"
                       spellCheck={false}
                       disabled={disabledAll}
-                      placeholder={`在此输入 ${current.name} 的默认系统提示词（例如代码规范、语言偏好、安全约束与常用工具约定）...`}
+                      placeholder={t('在此输入 {name} 的默认系统提示词（例如代码规范、语言偏好、安全约束与常用工具约定）...', {
+                        name: current.name,
+                      })}
                       value={editorValue}
                       onChange={(e) =>
                         setDrafts((prev) => ({
@@ -597,14 +616,14 @@ export function PromptsPage() {
 
       {removeModal.open && current && (
         <Modal
-          title={`移除 ${current.name} 的托管提示词`}
+          title={t('移除 {name} 的托管提示词', { name: current.name })}
           close={() => setRemoveModal({ open: false, removeDisk: false })}
           locked={acting}
         >
           <div className="modal-body">
             <p>
-              确定从资源库移除 <strong>{current.name}</strong> 的托管提示词（
-              <code>{current.hub_path}</code>）吗？
+              {t('确定从资源库移除')} <strong>{current.name}</strong> {t('的托管提示词（')}
+              <code>{current.hub_path}</code>{t('）吗？')}
             </p>
             {status?.bound && current.disk_exists && (
               <label>
@@ -615,7 +634,7 @@ export function PromptsPage() {
                     setRemoveModal((prev) => ({ ...prev, removeDisk: e.target.checked }))
                   }
                 />
-                同时清理本机目标文件（清理前将自动备份到 .local/prompt-backups/）
+                {t('同时清理本机目标文件（清理前将自动备份到 .local/prompt-backups/）')}
               </label>
             )}
           </div>
@@ -625,7 +644,7 @@ export function PromptsPage() {
               disabled={acting}
               onClick={() => setRemoveModal({ open: false, removeDisk: false })}
             >
-              取消
+              {t('取消')}
             </button>
             <button
               type="button"
@@ -633,7 +652,7 @@ export function PromptsPage() {
               disabled={acting}
               onClick={() => void confirmRemove()}
             >
-              确认移除
+              {t('确认移除')}
             </button>
           </footer>
         </Modal>

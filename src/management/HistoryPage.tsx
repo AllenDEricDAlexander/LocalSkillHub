@@ -4,6 +4,7 @@ import { copyText, hub, actionLabels, errorText, time, linkedToolNames, linkTool
 import { globalResourcePath } from '../platform/toolPaths'
 import { storageGet, storageSet, useHub } from '../app/state'
 import { Alert, CopyPath, Empty, Loading, Modal, PaginationBar, SearchBox, Select, useTask } from '../components/ui'
+import { t as translate, translateBackendText, useLocale, useT } from '../i18n'
 
 const actionText = (key: string) =>
   ({ rollback: '历史回滚', merge: '合并资源' })[key as 'rollback' | 'merge'] ||
@@ -57,7 +58,7 @@ function buildEventAIRecord(
   const primaryToolName = row.tool ? toolNames[row.tool] || row.tool : ''
   const sharedToolsSuffix =
     row.tools && row.tools.length > 1
-      ? ` [共用目录: ${row.tools.map((t) => `${t} (${toolNames[t] || t})`).join(', ')}]`
+      ? ` [${translate('共用目录')}: ${row.tools.map((t) => `${t} (${toolNames[t] || t})`).join(', ')}]`
       : ''
   const toolLabel = row.tool ? `${row.tool} (${primaryToolName})${sharedToolsSuffix}` : ''
 
@@ -75,7 +76,7 @@ function buildEventAIRecord(
     workspace_root: root,
     event_id: row.id,
     time: row.created_at,
-    action: `${row.action} (${actionText(row.action)})`,
+    action: `${row.action} (${translate(actionText(row.action))})`,
     status: row.status,
     asset_id: row.asset_id,
     target: targetLabel,
@@ -97,25 +98,25 @@ function reverseOperationHint(
   hasBackup: boolean,
 ): string {
   if (row.status === 'error') {
-    return '该操作执行失败，请结合 message、source 与 destination 排查目标路径是否存在非软连接冲突、权限限制或源目录缺失。'
+    return translate('该操作执行失败，请结合 message、source 与 destination 排查目标路径是否存在非软连接冲突、权限限制或源目录缺失。')
   }
   if (row.action === 'create') {
-    return '如需撤销此次创建链接：先确认 destination 当前是指向 source 的软连接，再仅移除软连接 destination（切勿删除 source 资源库原目录）。'
+    return translate('如需撤销此次创建链接：先确认 destination 当前是指向 source 的软连接，再仅移除软连接 destination（切勿删除 source 资源库原目录）。')
   }
   if (row.action === 'remove') {
-    return '如需恢复此次移除的链接：确认 source 存在且 destination 未被占用后，重新创建从 destination 指向 source 的软连接。'
+    return translate('如需恢复此次移除的链接：确认 source 存在且 destination 未被占用后，重新创建从 destination 指向 source 的软连接。')
   }
   if (row.action === 'relink') {
     return hasBeforeSource
-      ? '如需撤销此次重建链接：确认 before_source 存在后，将 destination 软连接重新切回指向 before_source。'
-      : '如需撤销此次重建链接：请先核对变更前源路径，再调整 destination 软连接指向。'
+      ? translate('如需撤销此次重建链接：确认 before_source 存在后，将 destination 软连接重新切回指向 before_source。')
+      : translate('如需撤销此次重建链接：请先核对变更前源路径，再调整 destination 软连接指向。')
   }
   if (row.action === 'adopt') {
     return hasBackup
-      ? '如需撤销此次接管原件：确认 backup_path 备份完整后，移除 destination 软连接并将 backup_path 还原回 destination。'
-      : '如需撤销此次接管原件：请先确认原件备份路径，移除 destination 软连接后再还原原件。'
+      ? translate('如需撤销此次接管原件：确认 backup_path 备份完整后，移除 destination 软连接并将 backup_path 还原回 destination。')
+      : translate('如需撤销此次接管原件：请先确认原件备份路径，移除 destination 软连接后再还原原件。')
   }
-  return '请先核对磁盘上 source 与 destination 的当前实际状态，再执行对应反向软连接操作。'
+  return translate('请先核对磁盘上 source 与 destination 的当前实际状态，再执行对应反向软连接操作。')
 }
 
 export function formatEventForAI(
@@ -127,8 +128,8 @@ export function formatEventForAI(
   const record = buildEventAIRecord(row, targetNames, root, extra)
   const hint = reverseOperationHint(row, Boolean(record.before_source), Boolean(record.backup_path))
   return [
-    `# LocalSkillHub 操作诊断记录 #${row.id}`,
-    `- AI 分析与反向操作提示: ${hint}`,
+    `# ${translate('LocalSkillHub 操作诊断记录 #{id}', { id: row.id })}`,
+    `- ${translate('AI 分析与反向操作提示')}: ${hint}`,
     '',
     '```json',
     JSON.stringify(record, null, 2),
@@ -194,6 +195,8 @@ function buildClientPage(
 
 export function HistoryPage() {
   const { data, notify } = useHub()
+  const locale = useLocale()
+  const t = useT()
   const { error, setError } = useTask()
   const [response, setResponse] = useState<HistoryPageResponse>()
   const [loading, setLoading] = useState(true)
@@ -261,10 +264,13 @@ export function HistoryPage() {
   const targetNames = useMemo(
     () =>
       new Map<string, string>([
-        ['global', '全局'],
-        ...data.targets.map((t): [string, string] => [t.id, t.id === 'global' ? '全局' : t.name]),
+        ['global', t('全局')],
+        ...data.targets.map((item): [string, string] => [
+          item.id,
+          item.id === 'global' ? t('全局') : item.name,
+        ]),
       ]),
-    [data.targets],
+    [data.targets, locale],
   )
   const assetById = useMemo(
     () => new Map(data.assets.map((a) => [a.id, a])),
@@ -361,11 +367,15 @@ export function HistoryPage() {
   function formatPageRowsForAI(rows: HistoryRow[]): string {
     const records = rows.map((r) => buildEventAIRecord(r, targetNames, data.root, rowAIExtra(r)))
     return [
-      `# LocalSkillHub 操作记录 AI 诊断上下文（当前页 ${rows.length} 条）`,
+      `# ${t('LocalSkillHub 操作记录 AI 诊断上下文（当前页 {count} 条）', { count: rows.length })}`,
       `- workspace_root: \`${data.root}\``,
       `- platform: \`${data.platform}\``,
-      `- 导出范围: 当前页 ${rows.length} 条记录（第 ${currentPage} 页 / 当前共 ${total} 条）`,
-      '- AI 反向操作参考: `create` → 确认后仅移除 `destination` 软连接（勿删 `source`）；`remove` → 将 `destination` 重新软连接到 `source`；`relink` → 将 `destination` 软连接切回 `before_source`；`adopt` → 移除 `destination` 软连接并将 `backup_path` 还原回 `destination`。执行前请先核对当前磁盘状态。',
+      `- ${t('导出范围: 当前页 {count} 条记录（第 {page} 页 / 当前共 {total} 条）', {
+        count: rows.length,
+        page: currentPage,
+        total,
+      })}`,
+      `- ${t('AI 反向操作参考: `create` → 确认后仅移除 `destination` 软连接（勿删 `source`）；`remove` → 将 `destination` 重新软连接到 `source`；`relink` → 将 `destination` 软连接切回 `before_source`；`adopt` → 移除 `destination` 软连接并将 `backup_path` 还原回 `destination`。执行前请先核对当前磁盘状态。')}`,
       '',
       '```json',
       JSON.stringify(records, null, 2),
@@ -441,24 +451,24 @@ export function HistoryPage() {
       {/* 1-Row Compact Topbar */}
       <header className="mgmt-topbar">
         <div className="mgmt-topbar-left">
-          <h1>操作记录</h1>
-          <div className="mgmt-topbar-metrics" aria-label="记录统计">
+          <h1>{t('操作记录')}</h1>
+          <div className="mgmt-topbar-metrics" aria-label={t('记录统计')}>
             <span>
-              共 <strong>{allTotal.toLocaleString()}</strong> 条
+              {t('共')} <strong>{allTotal.toLocaleString()}</strong> {t('条')}
             </span>
             <i aria-hidden="true" />
             <span>
-              成功 <strong>{successCount.toLocaleString()}</strong> 条
+              {t('成功')} <strong>{successCount.toLocaleString()}</strong> {t('条')}
             </span>
             <i aria-hidden="true" />
             <span className={errorCount > 0 ? 'metric-err' : undefined}>
-              失败 <strong>{errorCount.toLocaleString()}</strong> 条
+              {t('失败')} <strong>{errorCount.toLocaleString()}</strong> {t('条')}
             </span>
             {hasFilters && (
               <>
                 <i aria-hidden="true" />
                 <span className="metric-active">
-                  筛选 <strong>{total.toLocaleString()}</strong> 条
+                  {t('筛选')} <strong>{total.toLocaleString()}</strong> {t('条')}
                 </span>
               </>
             )}
@@ -470,20 +480,20 @@ export function HistoryPage() {
             type="button"
             className={'mgmt-compact-btn' + (copiedToken === 'page' ? ' is-copied' : '')}
             disabled={loading || pageItems.length === 0}
-            title="复制当前页记录的结构化路径与上下文，直接粘贴给 AI 分析或执行反向恢复"
+            title={t('复制当前页记录的结构化路径与上下文，直接粘贴给 AI 分析或执行反向恢复')}
             onClick={() =>
               void handleCopyForAi(
                 formatPageRowsForAI(pageItems),
                 'page',
-                `已复制 ${pageItems.length} 条记录`,
+                t('已复制 {count} 条记录', { count: pageItems.length }),
               )
             }
           >
             {copiedToken === 'page' ? <Check size={14} /> : <Copy size={14} />}
             <span>
               {copiedToken === 'page'
-                ? `已复制 ${pageItems.length} 条记录`
-                : '复制当前页给 AI 分析'}
+                ? t('已复制 {count} 条记录', { count: pageItems.length })
+                : t('复制当前页给 AI 分析')}
             </span>
           </button>
           <button
@@ -496,23 +506,23 @@ export function HistoryPage() {
             }}
           >
             <RefreshCw size={14} className={loading ? 'spin' : ''} />
-            <span>刷新</span>
+            <span>{t('刷新')}</span>
           </button>
         </div>
       </header>
 
       {/* 1-Row Multi-Dimensional Filter Bar */}
-      <div className="history-filter-bar" role="group" aria-label="操作记录筛选">
+      <div className="history-filter-bar" role="group" aria-label={t('操作记录筛选')}>
         <SearchBox
           value={query}
           set={(v) => {
             setQuery(v)
             setPage(1)
           }}
-          placeholder="搜索资源 ID、源/目标路径、说明…"
+          placeholder={t('搜索资源 ID、源/目标路径、说明…')}
         />
 
-        <div className="segments compact-seg" role="group" aria-label="记录状态筛选">
+        <div className="segments compact-seg" role="group" aria-label={t('记录状态筛选')}>
           <button
             type="button"
             aria-pressed={status === ''}
@@ -521,7 +531,7 @@ export function HistoryPage() {
               setPage(1)
             }}
           >
-            全部{facets ? ` (${allTotal})` : ''}
+            {t('全部')}{facets ? ` (${allTotal})` : ''}
           </button>
           <button
             type="button"
@@ -531,7 +541,7 @@ export function HistoryPage() {
               setPage(1)
             }}
           >
-            成功{facets ? ` (${successCount})` : ''}
+            {t('成功')}{facets ? ` (${successCount})` : ''}
           </button>
           <button
             type="button"
@@ -541,19 +551,19 @@ export function HistoryPage() {
               setPage(1)
             }}
           >
-            失败{facets ? ` (${errorCount})` : ''}
+            {t('失败')}{facets ? ` (${errorCount})` : ''}
           </button>
         </div>
 
         <Select
-          label="按目标筛选"
+          label={t('按目标筛选')}
           value={targetId}
           onChange={(v) => {
             setTargetId(v)
             setPage(1)
           }}
         >
-          <option value="">全部目标</option>
+          <option value="">{t('全部目标')}</option>
           {targetOptions.map(([id, cnt]) => (
             <option key={id} value={id}>
               {targetNames.get(id) || id} ({cnt})
@@ -562,14 +572,14 @@ export function HistoryPage() {
         </Select>
 
         <Select
-          label="按工具筛选"
+          label={t('按工具筛选')}
           value={tool}
           onChange={(v) => {
             setTool(v)
             setPage(1)
           }}
         >
-          <option value="">全部工具</option>
+          <option value="">{t('全部工具')}</option>
           {toolOptions.map((item) => (
             <option key={item.tool} value={item.tool}>
               {item.name} ({item.count})
@@ -578,31 +588,31 @@ export function HistoryPage() {
         </Select>
 
         <Select
-          label="按动作筛选"
+          label={t('按动作筛选')}
           value={action}
           onChange={(v) => {
             setAction(v)
             setPage(1)
           }}
         >
-          <option value="">全部动作</option>
+          <option value="">{t('全部动作')}</option>
           {actionOptions.map(([act, cnt]) => (
             <option key={act} value={act}>
-              {actionText(act)} ({cnt})
+              {t(actionText(act))} ({cnt})
             </option>
           ))}
         </Select>
 
         {hasFilters && (
           <button type="button" className="link history-reset-btn" onClick={resetFilters}>
-            重置
+            {t('重置')}
           </button>
         )}
       </div>
 
       {!selected && error && (
         <div className="mgmt-alert-strip">
-          <Alert>{error}</Alert>
+          <Alert>{translateBackendText(error, locale)}</Alert>
         </div>
       )}
 
@@ -613,16 +623,16 @@ export function HistoryPage() {
         ) : response && !response.items.length ? (
           <Empty
             icon={<FileClock />}
-            title={hasFilters ? '没有符合筛选条件的操作记录' : '暂无操作记录'}
+            title={hasFilters ? t('没有符合筛选条件的操作记录') : t('暂无操作记录')}
             description={
               hasFilters
-                ? '可调整状态、目标、工具或搜索关键词查看其他审计记录。'
-                : '在全局分配或项目管理中执行链接同步后，本机软连接创建、重建、接管与移除记录会显示在此处，可一键复制给 AI 分析或反向恢复。'
+                ? t('可调整状态、目标、工具或搜索关键词查看其他审计记录。')
+                : t('在全局分配或项目管理中执行链接同步后，本机软连接创建、重建、接管与移除记录会显示在此处，可一键复制给 AI 分析或反向恢复。')
             }
           >
             {hasFilters && (
               <button type="button" onClick={resetFilters}>
-                重置筛选条件
+                {t('重置筛选条件')}
               </button>
             )}
           </Empty>
@@ -632,22 +642,22 @@ export function HistoryPage() {
               <thead>
                 <tr>
                   <th scope="col" className="col-time">
-                    时间
+                    {t('时间')}
                   </th>
                   <th scope="col" className="col-action">
-                    动作与状态
+                    {t('动作与状态')}
                   </th>
                   <th scope="col" className="col-asset">
-                    资源 ID
+                    {t('资源 ID')}
                   </th>
                   <th scope="col" className="col-scope">
-                    作用域
+                    {t('作用域')}
                   </th>
                   <th scope="col" className="col-path">
-                    路径变更（源 → 目标软连接）
+                    {t('路径变更（源 → 目标软连接）')}
                   </th>
                   <th scope="col" className="col-op">
-                    复制
+                    {t('复制')}
                   </th>
                 </tr>
               </thead>
@@ -657,16 +667,17 @@ export function HistoryPage() {
                   const scope = formatHistoryScope(r)
                   const rowSource = resolveRowSource(r)
                   const rowBackup = resolveRowBackup(r)
+                  const displayMsg = translateBackendText(r.message, locale)
                   const dotTone = actionDotTone(r.action, r.status)
                   const destDisplay = r.destination
                     ? truncateMiddlePath(r.destination, 58)
-                    : r.message || '—'
+                    : displayMsg || '—'
                   const rowToken = 'row:' + r.id
                   const rowCopied = copiedToken === rowToken
 
                   let subInfo = ''
                   if (r.status === 'error' && r.message) {
-                    subInfo = `错误: ${r.message}`
+                    subInfo = t('错误: {message}', { message: displayMsg })
                   } else if (r.before_source) {
                     const shortRepoSource = (p: string) => {
                       const idx = p.lastIndexOf('/library/')
@@ -677,23 +688,29 @@ export function HistoryPage() {
                       }
                       return truncateMiddlePath(p, 32)
                     }
-                    subInfo = `变更源: ${truncateMiddlePath(shortRepoSource(r.before_source), 34)} → ${truncateMiddlePath(shortRepoSource(rowSource || '当前源'), 34)}`
+                    subInfo = t('变更源: {before} → {after}', {
+                      before: truncateMiddlePath(shortRepoSource(r.before_source), 34),
+                      after: truncateMiddlePath(shortRepoSource(rowSource || t('当前源')), 34),
+                    })
                   } else if (rowBackup) {
                     subInfo = rowSource
-                      ? `源: ${truncateMiddlePath(rowSource, 28)} · 备份: ${truncateMiddlePath(rowBackup, 24)}`
-                      : `原件备份: ${truncateMiddlePath(rowBackup, 48)}`
+                      ? t('源: {source} · 备份: {backup}', {
+                          source: truncateMiddlePath(rowSource, 28),
+                          backup: truncateMiddlePath(rowBackup, 24),
+                        })
+                      : t('原件备份: {backup}', { backup: truncateMiddlePath(rowBackup, 48) })
                   } else if (rowSource) {
-                    subInfo = `源: ${truncateMiddlePath(rowSource, 52)}`
+                    subInfo = t('源: {source}', { source: truncateMiddlePath(rowSource, 52) })
                   } else if (r.message) {
-                    subInfo = r.message
+                    subInfo = displayMsg
                   }
 
                   const pathTooltip = [
-                    r.destination ? `目标软连接: ${r.destination}` : '',
-                    rowSource ? `源路径: ${rowSource}` : '',
-                    r.before_source ? `变更前源路径: ${r.before_source}` : '',
-                    rowBackup ? `备份路径: ${rowBackup}` : '',
-                    r.message && r.message !== rowBackup ? `说明: ${r.message}` : '',
+                    r.destination ? t('目标软连接: {path}', { path: r.destination }) : '',
+                    rowSource ? t('源路径: {path}', { path: rowSource }) : '',
+                    r.before_source ? t('变更前源路径: {path}', { path: r.before_source }) : '',
+                    rowBackup ? t('备份路径: {path}', { path: rowBackup }) : '',
+                    r.message && r.message !== rowBackup ? t('说明: {message}', { message: displayMsg }) : '',
                   ]
                     .filter(Boolean)
                     .join('\n')
@@ -721,8 +738,8 @@ export function HistoryPage() {
                       <td className="col-action">
                         <span className="audit-action-cell">
                           <i className={`status-dot ${dotTone}`} aria-hidden="true" />
-                          <span>{actionText(r.action)}</span>
-                          {r.status === 'error' && <em className="audit-err-tag">失败</em>}
+                          <span>{t(actionText(r.action))}</span>
+                          {r.status === 'error' && <em className="audit-err-tag">{t('失败')}</em>}
                         </span>
                       </td>
                       <td
@@ -747,7 +764,7 @@ export function HistoryPage() {
                           {r.destination ? (
                             <code className="audit-path-code">{destDisplay}</code>
                           ) : (
-                            <span className="audit-note-text">{r.message || '—'}</span>
+                            <span className="audit-note-text">{displayMsg || '—'}</span>
                           )}
                           {subInfo && (
                             <small
@@ -764,15 +781,15 @@ export function HistoryPage() {
                         <button
                           type="button"
                           className={'audit-op-btn copy' + (rowCopied ? ' is-copied' : '')}
-                          aria-label={`复制记录 #${r.id} 给 AI 分析`}
-                          title="复制此条操作的完整路径与上下文给 AI 分析"
+                          aria-label={t('复制记录 #{id} 给 AI 分析', { id: r.id })}
+                          title={t('复制此条操作的完整路径与上下文给 AI 分析')}
                           onClick={(e) => {
                             e.stopPropagation()
                             void handleCopyForAi(formatSingleRowForAI(r), rowToken)
                           }}
                         >
                           {rowCopied ? <Check size={12} /> : <Copy size={12} />}
-                          <span>{rowCopied ? '已复制' : '复制'}</span>
+                          <span>{rowCopied ? t('已复制') : t('复制')}</span>
                         </button>
                       </td>
                     </tr>
@@ -791,7 +808,7 @@ export function HistoryPage() {
           page={currentPage}
           pageSize={pageSize}
           pageSizes={[10, 15, 30, 50, 100]}
-          unit="条"
+          unit={t('条')}
           disabled={loading}
           onPageChange={setPage}
           onPageSizeChange={(nextSize) => {
@@ -803,7 +820,7 @@ export function HistoryPage() {
       )}
 
       {selected && (
-        <Modal title="操作诊断详情（供 AI 分析）" close={() => setSelected(undefined)} wide>
+        <Modal title={t('操作诊断详情（供 AI 分析）')} close={() => setSelected(undefined)} wide>
           <div className="modal-body audit-detail-modal">
             <div className="audit-modal-toolbar">
               <div className="audit-modal-summary">
@@ -811,13 +828,13 @@ export function HistoryPage() {
                   className={`status-dot ${actionDotTone(selected.action, selected.status)}`}
                   aria-hidden="true"
                 />
-                <strong>{actionText(selected.action)}</strong>
+                <strong>{t(actionText(selected.action))}</strong>
                 <code className="muted-code">#{selected.id}</code>
                 <span className="kv-sep">·</span>
                 <span>{auditTime(selected.created_at, true)}</span>
                 <span className="kv-sep">·</span>
                 <span className={selected.status === 'error' ? 'audit-status-err' : undefined}>
-                  {selected.status === 'success' ? '执行成功' : '执行失败'}
+                  {selected.status === 'success' ? t('执行成功') : t('执行失败')}
                 </span>
               </div>
               <button
@@ -829,20 +846,22 @@ export function HistoryPage() {
                   void handleCopyForAi(
                     selectedAiBlock,
                     'modal',
-                    `已复制事件 #${selected.id} 完整 AI 诊断信息`,
+                    t('已复制事件 #{id} 完整 AI 诊断信息', { id: selected.id }),
                   )
                 }
               >
                 {copiedToken === 'modal' ? <Check size={14} /> : <Copy size={14} />}
                 <span>
-                  {copiedToken === 'modal' ? '已复制完整 AI 诊断信息' : '复制完整 AI 诊断信息'}
+                  {copiedToken === 'modal'
+                    ? t('已复制完整 AI 诊断信息')
+                    : t('复制完整 AI 诊断信息')}
                 </span>
               </button>
             </div>
 
             <dl className="audit-detail-grid">
               <div>
-                <dt>资源 ID</dt>
+                <dt>{t('资源 ID')}</dt>
                 <dd>
                   <code>{selected.asset_id}</code>
                   {assetById.get(selected.asset_id)?.name &&
@@ -854,7 +873,7 @@ export function HistoryPage() {
                 </dd>
               </div>
               <div>
-                <dt>作用域与工具</dt>
+                <dt>{t('作用域与工具')}</dt>
                 <dd>
                   {selectedScope?.primary}
                   {selected.tool && (
@@ -869,35 +888,35 @@ export function HistoryPage() {
 
             {selected.destination && (
               <div className="audit-detail-block">
-                <small>目标软连接路径</small>
+                <small>{t('目标软连接路径')}</small>
                 <CopyPath text={selected.destination} />
               </div>
             )}
 
             {selectedSource && (
               <div className="audit-detail-block">
-                <small>资源源路径</small>
+                <small>{t('资源源路径')}</small>
                 <CopyPath text={selectedSource} />
               </div>
             )}
 
             {selected.before_source && (
               <div className="audit-detail-block">
-                <small>变更前源路径</small>
+                <small>{t('变更前源路径')}</small>
                 <CopyPath text={selected.before_source} />
               </div>
             )}
 
             {selectedBackup && (
               <div className="audit-detail-block">
-                <small>原件备份路径</small>
+                <small>{t('原件备份路径')}</small>
                 <CopyPath text={selectedBackup} />
               </div>
             )}
 
             {selected.message && selected.message !== selectedBackup && (
               <div className="audit-detail-block">
-                <small>{selected.status === 'error' ? '错误诊断信息' : '执行说明'}</small>
+                <small>{selected.status === 'error' ? t('错误诊断信息') : t('执行说明')}</small>
                 {isAbsoluteFilePath(selected.message) ? (
                   <CopyPath text={selected.message} />
                 ) : (
@@ -906,7 +925,7 @@ export function HistoryPage() {
                       'audit-msg-box' + (selected.status === 'error' ? ' is-error' : '')
                     }
                   >
-                    {selected.message}
+                    {translateBackendText(selected.message, locale)}
                   </div>
                 )}
               </div>
@@ -914,18 +933,18 @@ export function HistoryPage() {
 
             <div className="audit-detail-block">
               <div className="audit-ai-head">
-                <small>AI 诊断与反向恢复上下文预览（Markdown / JSON）</small>
+                <small>{t('AI 诊断与反向恢复上下文预览（Markdown / JSON）')}</small>
               </div>
               <pre className="audit-ai-pre">
                 <code>{selectedAiBlock}</code>
               </pre>
             </div>
 
-            <Alert>{error}</Alert>
+            <Alert>{translateBackendText(error, locale)}</Alert>
           </div>
           <footer className="actions">
             <button type="button" onClick={() => setSelected(undefined)}>
-              关闭
+              {t('关闭')}
             </button>
           </footer>
         </Modal>

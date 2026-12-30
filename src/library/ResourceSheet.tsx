@@ -29,6 +29,7 @@ import {
 } from '../platform/api'
 import { importedScope, sourceLabel, type Filters } from './catalog'
 import { useHub } from '../app/state'
+import { useT } from '../i18n'
 import { Alert, CopyPath, DialogButtons, Loading, Modal, ResourceIcon, useTask } from '../components/ui'
 import { ResourceGroupDialog } from './ResourceGroupDialog'
 import { UpdateBadge, type LibraryUpstream } from '../sources/Sources'
@@ -52,6 +53,7 @@ function Overview({
   editLabels,
   filter,
 }: Pick<Props, 'asset' | 'assigned' | 'manager' | 'editLabels' | 'filter'>) {
+  const t = useT()
   const refs = assigned.get(asset.id) || []
   const from = importedScope(asset)
   const upstream = asset.upstream
@@ -61,7 +63,7 @@ function Overview({
     <div className="resource-overview">
       <section className="distribution">
         <h3>
-          分配位置 <code>{refs.length}</code>
+          {t('分配位置')} <code>{refs.length}</code>
         </h3>
         {refs.length ? (
           <div className="location-list">
@@ -77,23 +79,26 @@ function Overview({
                     .join('、')}
                 </span>
                 {ref.id !== 'global' && !ref.path && (
-                  <small title="应用链接前需在项目管理绑定本机目录">待绑定目录</small>
+                  <small title={t('应用链接前需在项目管理绑定本机目录')}>{t('待绑定目录')}</small>
                 )}
               </div>
             ))}
           </div>
         ) : (
-          <p className="location-empty">未分配{from && ' · 导入自 ' + from}</p>
+          <p className="location-empty">
+            {t('未分配')}
+            {from && t(' · 导入自 {from}', { from })}
+          </p>
         )}
       </section>
       <section className="resource-facts">
-        <h3>资源信息</h3>
+        <h3>{t('资源信息')}</h3>
         <dl>
           <div>
-            <dt>来源</dt>
+            <dt>{t('来源')}</dt>
             <dd>
               {upstream ? <FolderGit2 /> : <Package />}
-              <span>{sourceLabel(asset)}</span>
+              <span>{t(sourceLabel(asset))}</span>
               {upstream ? <code>{upstream.repo}</code> : asset.group && <span>{asset.group}</span>}
               {upstream ? (
                 <button
@@ -102,7 +107,7 @@ function Overview({
                   disabled={manager.locked}
                   onClick={() => manager.previewGroup([asset], true)}
                 >
-                  查找上游新增资源
+                  {t('查找上游新增资源')}
                 </button>
               ) : (
                 <button
@@ -111,31 +116,31 @@ function Overview({
                   disabled={manager.locked}
                   onClick={() => manager.add(asset.kind, asset)}
                 >
-                  关联来源
+                  {t('关联来源')}
                 </button>
               )}
             </dd>
           </div>
           {upstream && (
             <div>
-              <dt>上游版本</dt>
+              <dt>{t('上游版本')}</dt>
               <dd>
                 {upstream.ref && <code>{upstream.ref}</code>}
-                <code title={upstream.revision}>{upstream.revision?.slice(0, 12) || '尚未拉取'}</code>
+                <code title={upstream.revision}>{upstream.revision?.slice(0, 12) || t('尚未拉取')}</code>
                 <UpdateBadge check={manager.checks.get(asset.id)} />
               </dd>
             </div>
           )}
           {upstream && (
             <div>
-              <dt>上游路径</dt>
+              <dt>{t('上游路径')}</dt>
               <dd>
                 <code>{upstream.path || '/'}</code>
               </dd>
             </div>
           )}
           <div>
-            <dt>场景标签</dt>
+            <dt>{t('场景标签')}</dt>
             <dd>
               {asset.tags.length > 0 ? (
                 <div className="sheet-fact-tags">
@@ -145,35 +150,35 @@ function Overview({
                       key={tag}
                       className="sheet-tag-pill"
                       onClick={() => filter({ tag })}
-                      title={'在资源库筛选标签「' + tag + '」'}
+                      title={t('在资源库筛选标签「{tag}」', { tag })}
                     >
                       {tag}
                     </button>
                   ))}
                 </div>
               ) : (
-                <span className="sheet-tag-empty">未设置标签</span>
+                <span className="sheet-tag-empty">{t('未设置标签')}</span>
               )}
               <button type="button" className="link" onClick={editLabels}>
-                {asset.tags.length > 0 ? '编辑标签' : '添加标签'}
+                {asset.tags.length > 0 ? t('编辑标签') : t('添加标签')}
               </button>
             </dd>
           </div>
           <div>
-            <dt>资源 ID</dt>
+            <dt>{t('资源 ID')}</dt>
             <dd>
               <code>{asset.id}</code>
             </dd>
           </div>
           <div>
-            <dt>仓库路径</dt>
+            <dt>{t('仓库路径')}</dt>
             <dd>
               <CopyPath text={asset.source} directory={directory} />
             </dd>
           </div>
           {asset.updated_at && (
             <div>
-              <dt>更新时间</dt>
+              <dt>{t('更新时间')}</dt>
               <dd className="tabular">{time(asset.updated_at)}</dd>
             </div>
           )}
@@ -184,6 +189,7 @@ function Overview({
 }
 
 export function ResourceSheet(props: Props) {
+  const t = useT()
   const { asset, multi, edit, editLabels, assign, removed, filter } = props
   const { refresh } = useHub()
   const intro = useRef<HTMLDivElement>(null)
@@ -229,7 +235,7 @@ export function ResourceSheet(props: Props) {
   }, [asset.id])
 
   return (
-    <article className="resource-sheet" aria-label="资源详情">
+    <article className="resource-sheet" aria-label={t('资源详情')}>
       <div className="sheet-intro" ref={intro}>
         <div className="sheet-heading">
           <div className="sheet-breadcrumb">
@@ -238,9 +244,9 @@ export function ResourceSheet(props: Props) {
             <button
               type="button"
               onClick={() => filter({ category: asset.category, tag: '' })}
-              title={'筛选分类 ' + asset.category}
+              title={t('筛选分类 {category}', { category: t(asset.category) })}
             >
-              {asset.category || '未分类'}
+              {t(asset.category || '未分类')}
             </button>
             {asset.tags.map((tag) => (
               <button
@@ -248,7 +254,7 @@ export function ResourceSheet(props: Props) {
                 key={tag}
                 className="sheet-tag"
                 onClick={() => filter({ tag })}
-                title={'筛选标签 ' + tag}
+                title={t('筛选标签 {tag}', { tag })}
               >
                 {tag}
               </button>
@@ -268,7 +274,7 @@ export function ResourceSheet(props: Props) {
           <div className="sheet-actions">
             <button type="button" className={multi ? undefined : 'primary'} onClick={assign}>
               <Link2 />
-              {multi ? '分配此项' : '分配资源'}
+              {multi ? t('分配此项') : t('分配资源')}
             </button>
             {upstream ? (
               <>
@@ -276,10 +282,10 @@ export function ResourceSheet(props: Props) {
                   type="button"
                   onClick={() => props.manager.previewGroup([asset])}
                   disabled={props.manager.locked}
-                  title="查看上游分组的差异并选择要拉取的资源"
+                  title={t('查看上游分组的差异并选择要拉取的资源')}
                 >
                   <CloudDownload />
-                  预览更新
+                  {t('预览更新')}
                 </button>
                 <button
                   type="button"
@@ -287,60 +293,60 @@ export function ResourceSheet(props: Props) {
                   disabled={external.busy}
                   title={
                     upstream.provider === 'github'
-                      ? '在 GitHub 查看源文件，修改请向上游提交 PR'
-                      : '查看上游技能包'
+                      ? t('在 GitHub 查看源文件，修改请向上游提交 PR')
+                      : t('查看上游技能包')
                   }
                 >
                   <ExternalLink />
-                  前往上游
+                  {t('前往上游')}
                 </button>
               </>
             ) : (
               <button type="button" onClick={() => detail && edit(detail)} disabled={!detail}>
                 <Pencil />
-                编辑原文
+                {t('编辑原文')}
               </button>
             )}
             <button
               type="button"
               onClick={editLabels}
-              title="编辑用途与标签"
-              aria-label="编辑用途与标签"
+              title={t('编辑用途与标签')}
+              aria-label={t('编辑用途与标签')}
             >
               <Tags />
-              标签
+              {t('标签')}
             </button>
             <button
               type="button"
               onClick={() => setManage(true)}
-              title="管理分组与来源"
-              aria-label="管理分组与来源"
+              title={t('管理分组与来源')}
+              aria-label={t('管理分组与来源')}
             >
               <FolderCog />
-              分组
+              {t('分组')}
             </button>
             <button
               type="button"
               className="icon-btn remove-resource"
               onClick={() => setConfirm(true)}
-              title="删除资源"
-              aria-label="删除资源"
+              title={t('删除资源')}
+              aria-label={t('删除资源')}
             >
               <Trash2 />
             </button>
           </div>
         </div>
       </div>
-      <div className="sheet-tabs" role="group" aria-label="资源内容">
+      <div className="sheet-tabs" role="group" aria-label={t('资源内容')}>
         <button type="button" aria-pressed={tab === 'info'} onClick={() => changeTab('info')}>
-          概览
+          {t('概览')}
         </button>
         <button type="button" aria-pressed={tab === 'source'} onClick={() => changeTab('source')}>
           <FileCode2 />
           {asset.kind === 'skill' ? 'SKILL.md' : 'Subagent TOML'}
         </button>
         <button type="button" aria-pressed={tab === 'files'} onClick={() => changeTab('files')}>
-          文件清单 <code>{asset.files}</code>
+          {t('文件清单')} <code>{asset.files}</code>
         </button>
       </div>
       <div className="sheet-body">
@@ -356,7 +362,7 @@ export function ResourceSheet(props: Props) {
                 load.run(async () => setDetail(await hub<Detail>('asset_detail', { asset_id: asset.id })))
               }
             >
-              重试
+              {t('重试')}
             </button>
           </Alert>
         )}
@@ -381,13 +387,13 @@ export function ResourceSheet(props: Props) {
       </div>
       {manage && <ResourceGroupDialog assets={[asset]} close={() => setManage(false)} />}
       {confirm && (
-        <Modal title="删除资源" close={() => setConfirm(false)} locked={busy}>
+        <Modal title={t('删除资源')} close={() => setConfirm(false)} locked={busy}>
           <form
             onSubmit={(e) => {
               e.preventDefault()
               void run(async () => {
                 await hub('asset_remove', { asset_id: asset.id })
-                await refresh('已移至本机回收目录')
+                await refresh(t('已移至本机回收目录'))
                 removed()
               })
             }}
@@ -395,10 +401,10 @@ export function ResourceSheet(props: Props) {
             <div className="modal-body">
               <strong>{asset.name}</strong>
               <code>{asset.id}</code>
-              <p>资源会移入本机 .local/trash。发布后其他设备也会看到删除变更。</p>
+              <p>{t('资源会移入本机 .local/trash。发布后其他设备也会看到删除变更。')}</p>
               <Alert>{error}</Alert>
             </div>
-            <DialogButtons close={() => setConfirm(false)} busy={busy} action="确认移除" danger />
+            <DialogButtons close={() => setConfirm(false)} busy={busy} action={t('确认移除')} danger />
           </form>
         </Modal>
       )}

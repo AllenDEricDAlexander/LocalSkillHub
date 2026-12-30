@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { Check, Plus, X } from 'lucide-react'
 import { hub, errorText, kindNames, type Asset, type Detail, type Kind } from '../platform/api'
 import { useHub } from '../app/state'
+import { useT } from '../i18n'
 import { autoSyncSubscribedAssets } from '../assignments/assignmentModel'
 import { assignments, scopeDetails, sourceLabel } from './catalog'
 import { Alert, DialogButtons, Modal, ResourceIcon, useTask } from '../components/ui'
@@ -32,6 +33,7 @@ export function MetaFields({
   setTags: (s: string) => void
   disabled?: boolean
 }) {
+  const t = useT()
   const { data } = useHub()
   const categories = useId()
   const allTags = allWorkspaceTags(data)
@@ -50,12 +52,12 @@ export function MetaFields({
   return (
     <div className="fields">
       <label>
-        用途分类
+        {t('用途分类')}
         <input
           list={categories}
           disabled={disabled}
           maxLength={128}
-          placeholder="未分类"
+          placeholder={t('未分类')}
           value={category}
           onChange={(e) => setCategory(e.target.value)}
         />
@@ -66,31 +68,31 @@ export function MetaFields({
         ))}
       </datalist>
       <label>
-        场景标签
+        {t('场景标签')}
         <input
-          placeholder="输入新标签（逗号分隔）或点击下方标签"
+          placeholder={t('输入新标签（逗号分隔）或点击下方标签')}
           disabled={disabled}
           value={tags}
           onChange={(e) => setTags(e.target.value)}
         />
       </label>
       {pillTags.length > 0 && (
-        <div className="tag-picker-group" role="group" aria-label="点击切换已有标签">
-          <span className="tag-picker-hint">已有标签（点击切换）：</span>
+        <div className="tag-picker-group" role="group" aria-label={t('点击切换已有标签')}>
+          <span className="tag-picker-hint">{t('已有标签（点击切换）：')}</span>
           <div className="tag-picker-pills">
-            {pillTags.map((t) => {
-              const active = activeSet.has(t)
+            {pillTags.map((tagItem) => {
+              const active = activeSet.has(tagItem)
               return (
                 <button
                   type="button"
-                  key={t}
+                  key={tagItem}
                   disabled={disabled}
                   aria-pressed={active}
                   className={'tag-pill-toggle' + (active ? ' is-active' : '')}
-                  onClick={() => toggleTag(t)}
+                  onClick={() => toggleTag(tagItem)}
                 >
                   {active ? <Check /> : <Plus />}
-                  <span>{t}</span>
+                  <span>{tagItem}</span>
                 </button>
               )
             })}
@@ -112,21 +114,25 @@ export function GroupField({
   required?: boolean
   disabled?: boolean
 }) {
+  const t = useT()
   const { data } = useHub()
   const list = useId()
   const names = new Set(data.assets.flatMap((a) => (!a.upstream && a.group ? [a.group] : [])))
   return (
     <label>
-      <span>本地分组{required && <span className="field-required"> *</span>}</span>
+      <span>
+        {t('本地分组')}
+        {required && <span className="field-required"> *</span>}
+      </span>
       <input
         list={list}
-        aria-label="本地分组"
+        aria-label={t('本地分组')}
         value={value}
         maxLength={64}
         required={required}
         disabled={disabled}
         onChange={(e) => set(e.target.value)}
-        placeholder={required ? '输入新组名或选择已有分组' : '输入或选择分组，留空按用途归组'}
+        placeholder={required ? t('输入新组名或选择已有分组') : t('输入或选择分组，留空按用途归组')}
       />
       <datalist id={list}>
         {Array.from(names).map((name) => (
@@ -185,6 +191,7 @@ export function LocalEditorModal({
   onCreated?: (ids: string[]) => void
   close: () => void
 }) {
+  const t = useT()
   const { refresh } = useHub()
   const { busy, error, run, setError } = useTask()
   const [members, setMembers] = useState(() => [newDraft(0, initial, existing)])
@@ -243,7 +250,7 @@ export function LocalEditorModal({
 
   function save() {
     if (batch && !group.trim()) {
-      setError('请填写整组资源的本地分组名称。')
+      setError(t('请填写整组资源的本地分组名称。'))
       return
     }
     const ids = new Set<string>()
@@ -251,17 +258,19 @@ export function LocalEditorModal({
       const id = `${member.kind}/${member.slug}`.toLowerCase()
       if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(member.slug) || member.slug.endsWith('.')) {
         focusMember(member)
-        setError(`第 ${index + 1} 个成员的资源 ID 无效，请检查后再保存。`)
+        setError(t('第 {index} 个成员的资源 ID 无效，请检查后再保存。', { index: index + 1 }))
         return
       }
       if (ids.has(id)) {
         focusMember(member)
-        setError(`同一批次包含重复的资源 ID ${id}，请使用不同的 ID。`)
+        setError(t('同一批次包含重复的资源 ID {id}，请使用不同的 ID。', { id }))
         return
       }
       if (!member.contents[member.kind].trim()) {
         focusMember(member, 'content')
-        setError(`第 ${index + 1} 个成员 ${member.slug} 的正文不能为空。`)
+        setError(
+          t('第 {index} 个成员 {slug} 的正文不能为空。', { index: index + 1, slug: member.slug }),
+        )
         return
       }
       ids.add(id)
@@ -295,16 +304,16 @@ export function LocalEditorModal({
         created = [result]
       }
       const baseMsg = existing
-        ? '已更新仓库资源'
+        ? t('已更新仓库资源')
         : batch
-          ? `已创建 ${members.length} 项本地资源`
-          : '已添加到资源库'
+          ? t('已创建 {count} 项本地资源', { count: members.length })
+          : t('已添加到资源库')
       const latest = await refresh(baseMsg)
       if (!existing) {
         const createdIds = created.map((asset) => asset.id)
         const autoLinked = await autoSyncSubscribedAssets(latest, createdIds)
         if (autoLinked > 0) {
-          await refresh(`${baseMsg}，并自动纳入同步 ${autoLinked} 项本机链接`)
+          await refresh(t('{baseMsg}，并自动纳入同步 {count} 项本机链接', { baseMsg, count: autoLinked }))
         }
         onCreated?.(createdIds)
       }
@@ -312,7 +321,12 @@ export function LocalEditorModal({
     })
   }
   return (
-    <Modal wide title={existing ? '编辑资源' : batch ? '新建资源组' : '新建资源'} close={close} locked={busy}>
+    <Modal
+      wide
+      title={existing ? t('编辑资源') : batch ? t('新建资源组') : t('新建资源')}
+      close={close}
+      locked={busy}
+    >
       <form
         className="local-resource-editor"
         data-batch={batch}
@@ -326,18 +340,18 @@ export function LocalEditorModal({
             <GroupField value={group} set={setGroup} required={batch} disabled={busy} />
             <button type="button" onClick={addMember} disabled={busy}>
               <Plus />
-              添加成员
+              {t('添加成员')}
             </button>
           </div>
         )}
         <div className="local-editor-workspace">
           {batch && (
-            <aside className="local-editor-members" aria-label="资源组成员">
+            <aside className="local-editor-members" aria-label={t('资源组成员')}>
               <header>
-                <strong>成员</strong>
-                <small>{members.length} 项</small>
+                <strong>{t('成员')}</strong>
+                <small>{t('{count} 项', { count: members.length })}</small>
               </header>
-              <div className="local-member-list" role="group" aria-label="选择要编辑的成员">
+              <div className="local-member-list" role="group" aria-label={t('选择要编辑的成员')}>
                 {members.map((member, index) => (
                   <button
                     className="local-member"
@@ -347,11 +361,15 @@ export function LocalEditorModal({
                     disabled={busy}
                     aria-pressed={member.key === active.key}
                     onClick={() => setActiveKey(member.key)}
-                    title={member.slug ? `${member.kind}/${member.slug}` : `未命名 ${kindNames[member.kind]}`}
+                    title={
+                      member.slug
+                        ? `${member.kind}/${member.slug}`
+                        : t('未命名 {kind}', { kind: kindNames[member.kind] })
+                    }
                   >
                     <ResourceIcon kind={member.kind} category={member.category} />
                     <span className="local-member-name">
-                      <strong>{member.slug || `未命名成员 ${index + 1}`}</strong>
+                      <strong>{member.slug || t('未命名成员 {index}', { index: index + 1 })}</strong>
                       <small>{kindNames[member.kind]}</small>
                     </span>
                   </button>
@@ -359,7 +377,7 @@ export function LocalEditorModal({
               </div>
               <button type="button" className="local-member-remove" disabled={busy} onClick={removeMember}>
                 <X />
-                移除当前成员
+                {t('移除当前成员')}
               </button>
             </aside>
           )}
@@ -367,8 +385,8 @@ export function LocalEditorModal({
             <div className="local-editor-identity">
               {!existing && (
                 <div className="local-editor-kind">
-                  <span>资源类型</span>
-                  <div className="segments" role="group" aria-label="资源类型">
+                  <span>{t('资源类型')}</span>
+                  <div className="segments" role="group" aria-label={t('资源类型')}>
                     {(['skill', 'subagent'] as const).map((key) => (
                       <button
                         type="button"
@@ -384,17 +402,20 @@ export function LocalEditorModal({
                 </div>
               )}
               <label>
-                <span>资源 ID{!existing && <span className="field-required"> *</span>}</span>
+                <span>
+                  {t('资源 ID')}
+                  {!existing && <span className="field-required"> *</span>}
+                </span>
                 <div className="prefix-input">
                   <code aria-hidden="true">{kind}/</code>
                   <input
                     ref={slugInput}
-                    aria-label="资源 ID"
+                    aria-label={t('资源 ID')}
                     required
                     autoFocus={!existing}
                     maxLength={64}
                     pattern="[a-zA-Z0-9][a-zA-Z0-9._\-]*"
-                    title="使用字母、数字、点、下划线或短横线"
+                    title={t('使用字母、数字、点、下划线或短横线')}
                     disabled={!!existing || busy}
                     placeholder={kind === 'skill' ? 'my-skill' : 'my-agent'}
                     value={slug}
@@ -445,10 +466,10 @@ export function LocalEditorModal({
             </label>
             <span className="form-hint">
               {existing
-                ? '保存会更新仓库原文件，已有链接会立即读取新内容。'
+                ? t('保存会更新仓库原文件，已有链接会立即读取新内容。')
                 : batch
-                  ? '所有成员使用上方本地分组，一次保存到仓库。'
-                  : '资源保存到仓库，分配并应用链接后才会启用。'}
+                  ? t('所有成员使用上方本地分组，一次保存到仓库。')
+                  : t('资源保存到仓库，分配并应用链接后才会启用。')}
             </span>
           </div>
         </div>
@@ -460,7 +481,13 @@ export function LocalEditorModal({
         <DialogButtons
           close={close}
           busy={busy}
-          action={existing ? '保存修改' : batch ? `创建 ${members.length} 项资源` : '创建资源'}
+          action={
+            existing
+              ? t('保存修改')
+              : batch
+                ? t('创建 {count} 项资源', { count: members.length })
+                : t('创建资源')
+          }
         />
       </form>
     </Modal>
@@ -468,13 +495,14 @@ export function LocalEditorModal({
 }
 
 export function LabelEditor({ asset, close }: { asset: Asset; close: () => void }) {
+  const t = useT()
   const { data, refresh } = useHub()
   const { busy, error, run } = useTask()
   const [category, setCategory] = useState(asset.category)
   const [tags, setTags] = useState(asset.tags.join('，'))
   const [summary, setSummary] = useState(asset.summary || '')
   return (
-    <Modal title="编辑用途与标签" close={close} locked={busy}>
+    <Modal title={t('编辑用途与标签')} close={close} locked={busy}>
       <form
         onSubmit={(event) => {
           event.preventDefault()
@@ -486,10 +514,12 @@ export function LabelEditor({ asset, close }: { asset: Asset; close: () => void 
               summary: summary.trim(),
               updated_at: asset.updated_at,
             })
-            const latest = await refresh('已保存用途与标签')
+            const latest = await refresh(t('已保存用途与标签'))
             const autoLinked = await autoSyncSubscribedAssets(latest, [asset.id])
             if (autoLinked > 0) {
-              await refresh(`已保存用途与标签，并自动纳入同步 ${autoLinked} 项本机链接`)
+              await refresh(
+                t('已保存用途与标签，并自动纳入同步 {count} 项本机链接', { count: autoLinked }),
+              )
             }
             close()
           })
@@ -501,29 +531,29 @@ export function LabelEditor({ asset, close }: { asset: Asset; close: () => void 
             <div>
               <strong>{asset.name}</strong>
               <small>
-                {sourceLabel(asset)} · {asset.id}
+                {t(sourceLabel(asset))} · {asset.id}
               </small>
               <small>
-                作用域 ·{' '}
+                {t('作用域')} ·{' '}
                 {scopeDetails(asset, assignments([asset], data.targets).get(asset.id) || []).join('、')}
               </small>
             </div>
           </div>
           <MetaFields {...{ category, setCategory, tags, setTags, disabled: busy }} />
           <label>
-            用途简述
+            {t('用途简述')}
             <input
               maxLength={160}
               disabled={busy}
-              placeholder="用一句话说明它适合处理什么任务"
+              placeholder={t('用一句话说明它适合处理什么任务')}
               value={summary}
               onChange={(e) => setSummary(e.target.value)}
             />
           </label>
-          <small>仅更新 meta.toml，保留原文和来源信息。</small>
+          <small>{t('仅更新 meta.toml，保留原文和来源信息。')}</small>
           <Alert>{error}</Alert>
         </div>
-        <DialogButtons close={close} busy={busy} action="保存标签" />
+        <DialogButtons close={close} busy={busy} action={t('保存标签')} />
       </form>
     </Modal>
   )

@@ -11,6 +11,7 @@ import { storageGet, storageSet, useHub, usePersistedSet } from '../app/state'
 import { Alert, CopyPath, Empty, ResourceIcon, SearchBox, Select, useTask } from '../components/ui'
 import { Choice, saveDraft, toggleDraftAssetsForTools, toggleGroupSubscriptionForTools } from './draftHelpers'
 import { LinkSyncModal, linkDotTone, scopedPlanRows } from './LinkSyncModal'
+import { useT } from '../i18n'
 
 export function Assignments({
   project,
@@ -19,6 +20,7 @@ export function Assignments({
   project: Project
   edit?: () => void
 }) {
+  const t = useT()
   const { data, go, refresh, notify, preferredTool } = useHub()
   const global = project.id === 'global'
   const allOrderedTools = useMemo(() => orderedTools(data.order), [data.order])
@@ -115,7 +117,7 @@ export function Assignments({
     () =>
       global
         ? assignedIds(draft.groups, activeTool)
-        : [...new Set(scopeTools.flatMap((t) => assignedIds(draft.groups, t)))],
+        : [...new Set(scopeTools.flatMap((tool) => assignedIds(draft.groups, tool)))],
     [global, draft.groups, activeTool, scopeTools],
   )
 
@@ -137,19 +139,19 @@ export function Assignments({
       data.platform === 'Windows'
         ? currentDirGroup.dir.replace(/\//g, '\\')
         : currentDirGroup.dir
-    const rootPrefix = project.path ? project.path.replace(/[/\\]+$/, '') : '<项目目录>'
+    const rootPrefix = project.path ? project.path.replace(/[/\\]+$/, '') : t('<项目目录>')
     return rootPrefix + sep + rel
-  }, [global, currentDirGroup.dir, data.platform, project.path])
+  }, [global, currentDirGroup.dir, data.platform, project.path, t])
 
   // Check if a legacy project TOML only listed skills under some tools (e.g. codex) in a shared directory
   const hasUnsyncedPeersInDir = useMemo(() => {
     if (global || !currentDirGroup.isShared) return false
     const unionSkillIds = activeIds.filter((id) => !id.startsWith('subagent/'))
     if (!unionSkillIds.length && !subscribedGroupKeys.length) return false
-    return currentDirGroup.tools.some((t) => {
-      const toolSkills = assignedIds(value, t).filter((id) => !id.startsWith('subagent/'))
+    return currentDirGroup.tools.some((tool) => {
+      const toolSkills = assignedIds(value, tool).filter((id) => !id.startsWith('subagent/'))
       if (toolSkills.length !== unionSkillIds.length) return true
-      const toolGroups = assignedIds(draft.groups, t)
+      const toolGroups = assignedIds(draft.groups, tool)
       return toolGroups.length !== subscribedGroupKeys.length
     })
   }, [global, currentDirGroup, activeIds, subscribedGroupKeys, value, draft.groups])
@@ -173,7 +175,7 @@ export function Assignments({
     const map = new Map<string, LinkRow>()
     for (const row of scopeRows) {
       const rowTools = linkTools(row)
-      if (rowTools.some((t) => scopeTools.includes(t))) {
+      if (rowTools.some((tool) => scopeTools.includes(tool))) {
         map.set(row.asset_id, row)
       }
     }
@@ -207,7 +209,7 @@ export function Assignments({
     ),
   ]
   const forScopeTools = (targetTools: readonly Tool[], mode: string) => {
-    const allowsSubagent = targetTools.some((t) => supportsKind(t, 'subagent'))
+    const allowsSubagent = targetTools.some((tool) => supportsKind(tool, 'subagent'))
     return data.assets.filter(
       (a) =>
         (a.kind === 'skill' || allowsSubagent) &&
@@ -291,22 +293,22 @@ export function Assignments({
     if (global || !currentDirGroup.isShared) return
     const unionDirectSkills = [
       ...new Set(
-        currentDirGroup.tools.flatMap((t) =>
-          assignedIds(draft.direct, t).filter((id) => !id.startsWith('subagent/')),
+        currentDirGroup.tools.flatMap((tool) =>
+          assignedIds(draft.direct, tool).filter((id) => !id.startsWith('subagent/')),
         ),
       ),
     ]
     let next = draft
     for (const gKey of subscribedGroupKeys) {
-      for (const t of currentDirGroup.tools) {
-        if (!isGroupSubscribed(next, t, gKey)) {
-          next = toggleGroupSubscription(next, t, gKey, true, data.assets)
+      for (const tool of currentDirGroup.tools) {
+        if (!isGroupSubscribed(next, tool, gKey)) {
+          next = toggleGroupSubscription(next, tool, gKey, true, data.assets)
         }
       }
     }
     let nextDirect = next.direct
-    for (const t of currentDirGroup.tools) {
-      nextDirect = updateAssignment(nextDirect, t, unionDirectSkills, true)
+    for (const tool of currentDirGroup.tools) {
+      nextDirect = updateAssignment(nextDirect, tool, unionDirectSkills, true)
     }
     applyDraft({ ...next, direct: nextDirect })
   }
@@ -314,7 +316,7 @@ export function Assignments({
   const activeVisible = visible.filter((asset) => activeIds.includes(asset.id)).length
   const pendingToolCount = changedToolsList.length
   const pendingDirCount = useMemo(
-    () => dirGroups.filter((g) => g.tools.some((t) => changedToolsSet.has(t))).length,
+    () => dirGroups.filter((g) => g.tools.some((tool) => changedToolsSet.has(tool))).length,
     [dirGroups, changedToolsSet],
   )
 
@@ -358,19 +360,21 @@ export function Assignments({
         }
         await refresh(
           hasConflict
-            ? `已保存并同步 ${res.applied} 项链接（另有冲突项待检查）`
-            : `已保存分配并同步 ${res.applied} 项本机链接`,
+            ? t('已保存并同步 {applied} 项链接（另有冲突项待检查）', { applied: res.applied })
+            : t('已保存分配并同步 {applied} 项本机链接', { applied: res.applied }),
         )
         if (hasConflict) setLinkModal({ open: true })
         return
       }
       if (hasAdopt || hasConflict) {
-        await refresh('分配清单已保存，请确认本机链接同步')
+        await refresh(t('分配清单已保存，请确认本机链接同步'))
         setLinkModal({ open: true })
         return
       }
       await refresh(
-        !global && !project.path ? '分配清单已保存（绑定项目目录后即可同步链接）' : '分配清单已保存',
+        !global && !project.path
+          ? t('分配清单已保存（绑定项目目录后即可同步链接）')
+          : t('分配清单已保存'),
       )
     })
   }
@@ -392,7 +396,7 @@ export function Assignments({
         setLinkModal({ open: true, result: res })
         return
       }
-      await refresh(`已同步 ${res.applied} 项本机链接`)
+      await refresh(t('已同步 {count} 项本机链接', { count: res.applied }))
     })
   }
 
@@ -401,7 +405,7 @@ export function Assignments({
     if (
       pending &&
       typeof window !== 'undefined' &&
-      !window.confirm('当前有未保存的分配修改，确定放弃修改并返回项目列表？')
+      !window.confirm(t('当前有未保存的分配修改，确定放弃修改并返回项目列表？'))
     ) {
       return
     }
@@ -420,7 +424,7 @@ export function Assignments({
     const checked = activeIds.includes(asset.id)
     const wasChecked = baseActiveIds.includes(asset.id)
     const linkRow = !pending ? rowByAsset.get(asset.id) : undefined
-    const viaGroup = scopeTools.some((t) => isAssetViaGroup(draft, t, asset))
+    const viaGroup = scopeTools.some((tool) => isAssetViaGroup(draft, tool, asset))
     const otherDirsInProject = !global
       ? dirGroups
           .filter(
@@ -431,14 +435,14 @@ export function Assignments({
           .map((g) => g.dir || toolNames[g.primaryTool])
       : []
     const enabledInGlobal = !global
-      ? scopeTools.some((t) => assignedIds(data.targets[0].assignments, t).includes(asset.id))
+      ? scopeTools.some((tool) => assignedIds(data.targets[0].assignments, tool).includes(asset.id))
       : false
     const scopeSummary = global
       ? scopeDetails(asset, draftScopes.get(asset.id) || []).join('、')
       : otherDirsInProject.length > 0
-        ? `本项目亦启用 ${otherDirsInProject.join('、')}`
+        ? t('本项目亦启用 {dirs}', { dirs: otherDirsInProject.join('、') })
         : enabledInGlobal
-          ? '全局已启用'
+          ? t('全局已启用')
           : ''
 
     return (
@@ -451,7 +455,11 @@ export function Assignments({
           <label className="wb-resource-choice">
             <input
               type="checkbox"
-              aria-label={contextLabel + ' · 分配 ' + asset.name + ' · ' + asset.id}
+              aria-label={t('{context} · 分配 {name} · {id}', {
+                context: contextLabel,
+                name: asset.name,
+                id: asset.id,
+              })}
               checked={checked}
               disabled={busy}
               onChange={(event) => select([asset.id], event.target.checked)}
@@ -461,14 +469,14 @@ export function Assignments({
               <span className="wb-resource-title-line">
                 <strong className="wb-resource-name">{asset.name}</strong>
                 {asset.kind === 'subagent' && (
-                  <span className="wb-subtle-tag">{kindNames[asset.kind]}</span>
+                  <span className="wb-subtle-tag">{t(kindNames[asset.kind])}</span>
                 )}
-                {viaGroup && <span className="wb-subtle-tag is-auto">自动纳入</span>}
+                {viaGroup && <span className="wb-subtle-tag is-auto">{t('自动纳入')}</span>}
               </span>
               <small
                 className="wb-resource-meta"
                 title={[
-                  asset.category || '未分类',
+                  asset.category || t('未分类'),
                   sourceLabel(asset),
                   asset.summary || asset.description || asset.slug,
                 ]
@@ -476,7 +484,7 @@ export function Assignments({
                   .join(' · ')}
               >
                 {[
-                  asset.category || '未分类',
+                  asset.category || t('未分类'),
                   sourceLabel(asset),
                   asset.summary || (asset.slug !== asset.name ? asset.slug : ''),
                 ]
@@ -495,7 +503,7 @@ export function Assignments({
           {pending && checked !== wasChecked ? (
             <span className={'wb-status-badge ' + (checked ? 'create' : 'remove')}>
               <i className={'wb-dot ' + (checked ? 'blue' : 'red')} aria-hidden="true" />
-              {checked ? '待保存 · 新增' : '待保存 · 移除'}
+              {checked ? t('待保存 · 新增') : t('待保存 · 移除')}
             </span>
           ) : (
             linkRow && (
@@ -503,14 +511,14 @@ export function Assignments({
                 type="button"
                 className={'wb-status-badge ' + linkRow.action + ' is-clickable'}
                 title={
-                  [actionLabels[linkRow.action], linkRow.destination, linkRow.reason]
+                  [t(actionLabels[linkRow.action]), linkRow.destination, linkRow.reason]
                     .filter(Boolean)
                     .join(' · ')
                 }
                 onClick={() => setLinkModal({ open: true })}
               >
                 <i className={'wb-dot ' + linkDotTone(linkRow.action)} aria-hidden="true" />
-                {actionLabels[linkRow.action]}
+                {t(actionLabels[linkRow.action])}
               </button>
             )
           )}
@@ -536,18 +544,18 @@ export function Assignments({
               onClick={handleBack}
             >
               <ArrowLeft />
-              返回项目
+              {t('返回项目')}
             </button>
           )}
-          <h1>{global ? '全局分配' : project.name}</h1>
+          <h1>{global ? t('全局分配') : project.name}</h1>
           <span className="wb-topbar-stat">
-            共启用 {totalUniqueInProject} 项资源
+            {t('共启用 {count} 项资源', { count: totalUniqueInProject })}
             {global
               ? usedToolCount > 0
-                ? ` · ${usedToolCount} 个工具`
+                ? t(' · {count} 个工具', { count: usedToolCount })
                 : ''
               : usedDirGroupCount > 0
-                ? ` · ${usedDirGroupCount} 个生效目录`
+                ? t(' · {count} 个生效目录', { count: usedDirGroupCount })
                 : ''}
           </span>
           {!global && (
@@ -565,10 +573,10 @@ export function Assignments({
                   onClick={edit}
                 >
                   <Link2Off />
-                  未绑定目录 · 点击绑定
+                  {t('未绑定目录 · 点击绑定')}
                 </button>
               ) : (
-                <span className="wb-faint-dash">未绑定目录</span>
+                <span className="wb-faint-dash">{t('未绑定目录')}</span>
               )}
             </>
           )}
@@ -580,15 +588,15 @@ export function Assignments({
             className="compact"
             disabled={busy}
             onClick={() => setAssetOrderOpen(true)}
-            title="调整全局资源与分组排序（资源库与分配工作台同步生效）"
+            title={t('调整全局资源与分组排序（资源库与分配工作台同步生效）')}
           >
             <ArrowUpDown />
-            资源排序
+            {t('资源排序')}
           </button>
           {edit && (
             <button type="button" className="compact" onClick={edit} disabled={busy}>
               <Pencil />
-              {project.path ? '编辑项目' : '绑定目录'}
+              {project.path ? t('编辑项目') : t('绑定目录')}
             </button>
           )}
 
@@ -604,7 +612,7 @@ export function Assignments({
             }
             disabled={busy}
             onClick={() => setLinkModal({ open: true })}
-            title="查看本机软链接路径、冲突或接管详情"
+            title={t('查看本机软链接路径、冲突或接管详情')}
           >
             <i
               className={
@@ -620,12 +628,12 @@ export function Assignments({
               aria-hidden="true"
             />
             {conflictLinkCount > 0
-              ? `${conflictLinkCount} 项冲突`
+              ? t('{count} 项冲突', { count: conflictLinkCount })
               : pendingLinkCount > 0
-                ? `${pendingLinkCount} 项待同步`
+                ? t('{count} 项待同步', { count: pendingLinkCount })
                 : keptLinkCount > 0
-                  ? `已同步 ${keptLinkCount}`
-                  : '链接状态'}
+                  ? t('已同步 {count}', { count: keptLinkCount })
+                  : t('链接状态')}
           </button>
 
           {!pending && pendingLinkCount > 0 && (
@@ -637,8 +645,8 @@ export function Assignments({
             >
               {busy ? <LoaderCircle className="spin" /> : <RefreshCw />}
               {hasAdoptInScope
-                ? `确认并同步 (${pendingLinkCount})`
-                : `同步链接 (${pendingLinkCount})`}
+                ? t('确认并同步 ({count})', { count: pendingLinkCount })
+                : t('同步链接 ({count})', { count: pendingLinkCount })}
             </button>
           )}
 
@@ -646,8 +654,8 @@ export function Assignments({
             <div className="wb-draft-controls" role="status">
               <span className="wb-dirty-summary">
                 {global
-                  ? `${pendingToolCount} 个工具待保存`
-                  : `${pendingDirCount} 个生效目录待保存`}
+                  ? t('{count} 个工具待保存', { count: pendingToolCount })
+                  : t('{count} 个生效目录待保存', { count: pendingDirCount })}
               </span>
               <button
                 type="button"
@@ -655,7 +663,7 @@ export function Assignments({
                 disabled={busy}
                 onClick={() => setPending(undefined)}
               >
-                放弃
+                {t('放弃')}
               </button>
               <button
                 type="button"
@@ -664,7 +672,7 @@ export function Assignments({
                 onClick={handleSaveAndSync}
               >
                 {busy ? <LoaderCircle className="spin" /> : <Save />}
-                {!global && !project.path ? '保存分配' : '保存并同步'}
+                {!global && !project.path ? t('保存分配') : t('保存并同步')}
               </button>
             </div>
           )}
@@ -675,7 +683,7 @@ export function Assignments({
       <div className="wb-tool-strip">
         <div className="wb-tool-strip-main">
           <div className="wb-tool-strip-left">
-            <span className="wb-strip-label">{global ? '工具' : '生效目录'}</span>
+            <span className="wb-strip-label">{global ? t('工具') : t('生效目录')}</span>
             {global ? (
               <FlatToolBar
                 value={activeTool}
@@ -685,15 +693,15 @@ export function Assignments({
                 disabled={busy}
                 dirtyTools={changedToolsSet}
                 countOf={(tool) => assignedIds(value, tool).length}
-                ariaLabel="全局分配工具"
+                ariaLabel={t('全局分配工具')}
                 onOpenOrderModal={() => setToolOrderOpen(true)}
                 onReorderTools={(nextVisible) => {
-                  const hidden = allOrderedTools.filter((t) => !nextVisible.includes(t))
+                  const hidden = allOrderedTools.filter((tool) => !nextVisible.includes(tool))
                   const merged = [...nextVisible, ...hidden]
                   void run(async () => {
                     await hub('order_save', { tools: merged })
                     await refresh()
-                    notify('已更新全局工具顺序')
+                    notify(t('已更新全局工具顺序'))
                   })
                 }}
               />
@@ -705,17 +713,21 @@ export function Assignments({
                   change={(g) => changeTool(g.primaryTool)}
                   disabled={busy}
                   countOf={(g) => groupAssignedIds(value, g.tools).length}
-                  isDirtyGroup={(g) => g.tools.some((t) => changedToolsSet.has(t))}
+                  isDirtyGroup={(g) => g.tools.some((tool) => changedToolsSet.has(tool))}
                 />
                 <button
                   type="button"
                   className="wb-tool-chip wb-tool-sort-trigger"
                   disabled={busy}
                   onClick={() => setToolOrderOpen(true)}
-                  title="管理全局工具排序与显示/隐藏"
+                  title={t('管理全局工具排序与显示/隐藏')}
                 >
                   <ArrowUpDown size={12.5} />
-                  <span>{hiddenCount > 0 ? `工具管理 (已藏 ${hiddenCount})` : '工具排序 / 隐藏'}</span>
+                  <span>
+                    {hiddenCount > 0
+                      ? t('工具管理 (已藏 {count})', { count: hiddenCount })
+                      : t('工具排序 / 隐藏')}
+                  </span>
                 </button>
               </div>
             )}
@@ -730,11 +742,11 @@ export function Assignments({
                 className="wb-dir-compat-text"
                 title={
                   resolvedSubagentGlobalDir
-                    ? `Skill: ${resolvedToolDir} · Subagent: ${resolvedSubagentGlobalDir}`
+                    ? `${t(kindNames.skill)}: ${resolvedToolDir} · ${t(kindNames.subagent)}: ${resolvedSubagentGlobalDir}`
                     : resolvedToolDir
                 }
               >
-                <span>当前工具链接目录</span>
+                <span>{t('当前工具链接目录')}</span>
                 <code dir="ltr">
                   {resolvedToolDir}
                   {resolvedSubagentGlobalDir ? ' · agents' : ''}
@@ -742,43 +754,46 @@ export function Assignments({
               </span>
             ) : (
               <span className="wb-dir-compat-text">
-                <span>当前工具链接目录</span>
+                <span>{t('当前工具链接目录')}</span>
                 <button
                   type="button"
                   className="link"
                   disabled={busy}
                   onClick={() => go('settings')}
                 >
-                  待配置 {toolNames[activeTool]} 路径
+                  {t('待配置 {tool} 路径', { tool: toolNames[activeTool] })}
                 </button>
               </span>
             )
           ) : currentDirGroup.dir ? (
             <span
               className="wb-dir-compat-text"
-              title={`目标路径：${resolvedProjectFullDir} · 兼容工具：${currentDirGroup.fullToolsList}`}
+              title={t('目标路径：{dir} · 兼容工具：{tools}', {
+                dir: resolvedProjectFullDir,
+                tools: currentDirGroup.fullToolsList,
+              })}
             >
-              <span>软连接写入</span>
+              <span>{t('软连接写入')}</span>
               <code dir="ltr">{currentDirGroup.dir}</code>
               <span>
                 {currentDirGroup.isShared
-                  ? `— 对 ${currentDirGroup.compatSummary}同时生效` +
+                  ? t('— 对 {summary}同时生效', { summary: currentDirGroup.compatSummary }) +
                     (currentDirGroup.tools.includes('codex')
-                      ? '（Codex Subagent → .codex/agents）'
+                      ? t('（Codex Subagent → .codex/agents）')
                       : '')
-                  : `— 对 ${toolNames[currentDirGroup.primary]} 独立生效`}
+                  : t('— 对 {tool} 独立生效', { tool: toolNames[currentDirGroup.primary] })}
               </span>
             </span>
           ) : (
             <span className="wb-dir-compat-text">
-              <span>尚未配置 {toolNames[currentDirGroup.primary]} 的项目相对目录</span>
+              <span>{t('尚未配置 {tool} 的项目相对目录', { tool: toolNames[currentDirGroup.primary] })}</span>
               <button
                 type="button"
                 className="link"
                 disabled={busy}
                 onClick={() => go('settings')}
               >
-                前往本机设置
+                {t('前往本机设置')}
               </button>
             </span>
           )}
@@ -789,17 +804,19 @@ export function Assignments({
                 type="button"
                 className="link wb-align-peers-btn"
                 disabled={busy}
-                title={`将当前目录下的 Skill 清单同步写入全部 ${currentDirGroup.tools.length} 款同目录工具配置，方便在资源库按任一工具（如 Antigravity）筛选`}
+                title={t('将当前目录下的 Skill 清单同步写入全部 {count} 款同目录工具配置，方便在资源库按任一工具（如 Antigravity）筛选', {
+                  count: currentDirGroup.tools.length,
+                })}
                 onClick={alignSharedDirPeers}
               >
-                同步清单至全部 {currentDirGroup.tools.length} 款同目录工具
+                {t('同步清单至全部 {count} 款同目录工具', { count: currentDirGroup.tools.length })}
               </button>
             )}
             {subscribedGroupKeys.length > 0 ? (
               <div className="wb-subscribed-inline" role="status">
                 <span className="wb-subscribed-title">
                   <Sparkles />
-                  自动纳入 {subscribedGroupKeys.length} 组
+                  {t('自动纳入 {count} 组', { count: subscribedGroupKeys.length })}
                 </span>
                 {subscribedGroupKeys.map((gKey) => {
                   const info = describeGroupKey(gKey, data.assets)
@@ -809,7 +826,9 @@ export function Assignments({
                       type="button"
                       className="wb-subscribed-chip"
                       disabled={busy}
-                      title={`点击关闭「${info.title}」的自动纳入分组（新增成员自动同步）`}
+                      title={t('点击关闭「{title}」的自动纳入分组（新增成员自动同步）', {
+                        title: info.title,
+                      })}
                       onClick={() => toggleAutoInclude(gKey)}
                     >
                       <span>{info.title}</span>
@@ -819,7 +838,7 @@ export function Assignments({
                 })}
               </div>
             ) : (
-              <span className="wb-subscribed-quiet">未开启分组自动纳入</span>
+              <span className="wb-subscribed-quiet">{t('未开启分组自动纳入')}</span>
             )}
           </div>
         </div>
@@ -831,7 +850,7 @@ export function Assignments({
           <Alert>{error}</Alert>
           {missing.length > 0 && (
             <Alert>
-              清单引用了不存在的资源：{missing.join('、')}{' '}
+              {t('清单引用了不存在的资源：{ids}', { ids: missing.join('、') })}{' '}
               <button
                 type="button"
                 className="link"
@@ -847,7 +866,7 @@ export function Assignments({
                   applyDraft({ ...draft, direct: nextDirect })
                 }}
               >
-                清理失效引用
+                {t('清理失效引用')}
               </button>
             </Alert>
           )}
@@ -857,13 +876,13 @@ export function Assignments({
       {/* Row 3: 1-Row Filter & Grouping Toolbar */}
       {!!data.assets.length && (
         <div className="wb-filter-bar">
-          <div className="segments wb-scope-tabs" role="group" aria-label="查看范围">
+          <div className="segments wb-scope-tabs" role="group" aria-label={t('查看范围')}>
             <button
               type="button"
               aria-pressed={viewMode === 'active'}
               onClick={() => setViewMode('active')}
             >
-              {global ? '当前工具已选' : '本项目已用'}
+              {global ? t('当前工具已选') : t('本项目已用')}
               <span>{assignedCompatibleCount}</span>
             </button>
             <button
@@ -871,7 +890,7 @@ export function Assignments({
               aria-pressed={viewMode === 'all'}
               onClick={() => setViewMode('all')}
             >
-              全部资源
+              {t('全部资源')}
               <span>{allCompatible.length}</span>
             </button>
             <button
@@ -879,7 +898,7 @@ export function Assignments({
               aria-pressed={viewMode === 'unassigned'}
               onClick={() => setViewMode('unassigned')}
             >
-              未分配
+              {t('未分配')}
               <span>{unassignedCompatibleCount}</span>
             </button>
           </div>
@@ -887,17 +906,17 @@ export function Assignments({
           <div className="wb-filter-inputs">
             <SearchBox
               value={search}
-              placeholder="搜索名称、分类、分组或标签…"
+              placeholder={t('搜索名称、分类、分组或标签…')}
               set={setSearch}
             />
             {(workspaceHasRepos || upstream) && (
               <UpstreamFilter value={upstream} options={repos} onChange={setUpstream} />
             )}
-            <Select value={area} onChange={setArea} label="按分类筛选">
-              <option value="">全部分类</option>
+            <Select value={area} onChange={setArea} label={t('按分类筛选')}>
+              <option value="">{t('全部分类')}</option>
               {categories(candidates).map((c) => (
                 <option key={c} value={c}>
-                  {c}
+                  {c === '未分类' ? t(c) : c}
                 </option>
               ))}
             </Select>
@@ -905,16 +924,16 @@ export function Assignments({
               value={supportsSubagentInScope ? kindFilter : 'skill'}
               disabled={!supportsSubagentInScope}
               onChange={(v) => changeFilter(activeTool, v as '' | 'skill' | 'subagent')}
-              label="筛选资源类型"
+              label={t('筛选资源类型')}
             >
               {supportsSubagentInScope ? (
                 <>
-                  <option value="">全部类型</option>
-                  <option value="skill">仅 Skill</option>
-                  <option value="subagent">仅 Subagent</option>
+                  <option value="">{t('全部类型')}</option>
+                  <option value="skill">{t('仅 Skill')}</option>
+                  <option value="subagent">{t('仅 Subagent')}</option>
                 </>
               ) : (
-                <option value="skill">仅支持 Skill</option>
+                <option value="skill">{t('仅支持 Skill')}</option>
               )}
             </Select>
             {(search || area || upstream || kindFilter) && (
@@ -928,7 +947,7 @@ export function Assignments({
                   setKindFilter('')
                 }}
               >
-                清除筛选
+                {t('清除筛选')}
               </button>
             )}
           </div>
@@ -936,16 +955,16 @@ export function Assignments({
           <div className="wb-group-helpers">
             <Select
               value={groupBy}
-              label="分组方式"
+              label={t('分组方式')}
               onChange={(v) => {
                 const next = v as GroupBy
                 setGroupBy(next)
                 storageSet('lsh-assign-groupby', next)
               }}
             >
-              <option value="source">按来源</option>
-              <option value="category">按分类</option>
-              <option value="none">平铺</option>
+              <option value="source">{t('按来源')}</option>
+              <option value="category">{t('按分类')}</option>
+              <option value="none">{t('平铺')}</option>
             </Select>
             {!isFlat && (
               <>
@@ -955,7 +974,7 @@ export function Assignments({
                   disabled={!canCollapseUnselected}
                   onClick={() => toggleGroups(unselectedGroups.map((g) => g.key), true)}
                 >
-                  收起未选
+                  {t('收起未选')}
                 </button>
                 <button
                   type="button"
@@ -969,7 +988,7 @@ export function Assignments({
                   }
                 >
                   {allCollapsed ? <ChevronsUpDown /> : <ChevronsDownUp />}
-                  {allCollapsed ? '展开全部分组' : '收起全部分组'}
+                  {allCollapsed ? t('展开全部分组') : t('收起全部分组')}
                 </button>
               </>
             )}
@@ -980,9 +999,9 @@ export function Assignments({
       {/* Inner-Scrolling Resource List */}
       {!data.assets.length ? (
         <div className="wb-scroll wb-empty-wrap">
-          <Empty icon={<Link2 />} title="还没有可分配的资源" description="先在资源库导入或创建一个资源。">
+          <Empty icon={<Link2 />} title={t('还没有可分配的资源')} description={t('先在资源库导入或创建一个资源。')}>
             <button type="button" onClick={() => go('library')}>
-              前往资源库
+              {t('前往资源库')}
               <ArrowRight />
             </button>
           </Empty>
@@ -992,13 +1011,13 @@ export function Assignments({
           <div
             className="wb-resource-table"
             role="table"
-            aria-label={contextLabel + ' · 资源分配'}
+            aria-label={t('{context} · 资源分配', { context: contextLabel })}
           >
             <div className={'wb-list-head' + (isFlat ? ' is-sticky' : '')} role="row">
               <div className="wb-list-head-left" role="columnheader">
                 <Choice
-                  label="全选当前结果"
-                  accessibleLabel={contextLabel + ' · 全选当前结果'}
+                  label={t('全选当前结果')}
+                  accessibleLabel={t('{context} · 全选当前结果', { context: contextLabel })}
                   checked={activeVisible > 0 && activeVisible === visible.length}
                   partial={activeVisible > 0 && activeVisible < visible.length}
                   disabled={!visible.length || busy}
@@ -1010,14 +1029,20 @@ export function Assignments({
                   }
                 />
                 <span className="wb-list-count">
-                  已选 {activeVisible} / {visible.length} 项
+                  {t('已选 {selected} / {total} 项', {
+                    selected: activeVisible,
+                    total: visible.length,
+                  })}
                 </span>
               </div>
               <div className="wb-list-head-right" role="columnheader">
                 <span>
                   {!isFlat && grouped.length > 0
-                    ? `${grouped.length} 个分组 · 展开 ${grouped.filter((g) => !collapsed.has(g.key)).length}`
-                    : `${contextLabel} 分配与链接状态`}
+                    ? t('{total} 个分组 · 展开 {open}', {
+                        total: grouped.length,
+                        open: grouped.filter((g) => !collapsed.has(g.key)).length,
+                      })
+                    : t('{context} 分配与链接状态', { context: contextLabel })}
                 </span>
               </div>
             </div>
@@ -1027,17 +1052,17 @@ export function Assignments({
                 <div role="cell">
                   {viewMode === 'active' && assignedCompatibleCount === 0 ? (
                     <div className="wb-empty-state-inline">
-                      <p>{contextLabel} 当前尚未启用任何资源。</p>
+                      <p>{t('{context} 当前尚未启用任何资源。', { context: contextLabel })}</p>
                       <button type="button" onClick={() => setViewMode('all')}>
-                        浏览全部 {allCompatible.length} 项资源并勾选分配
+                        {t('浏览全部 {count} 项资源并勾选分配', { count: allCompatible.length })}
                       </button>
                     </div>
                   ) : (
                     <div className="wb-empty-state-inline">
-                      <p>当前筛选条件下没有匹配的资源。</p>
+                      <p>{t('当前筛选条件下没有匹配的资源。')}</p>
                       {viewMode !== 'all' && (
                         <button type="button" className="link" onClick={() => setViewMode('all')}>
-                          切换到全部资源 ({allCompatible.length})
+                          {t('切换到全部资源 ({count})', { count: allCompatible.length })}
                         </button>
                       )}
                     </div>
@@ -1045,7 +1070,7 @@ export function Assignments({
                 </div>
               </div>
             ) : isFlat ? (
-              <div className="wb-flat-rows" role="rowgroup" aria-label="平铺资源列表">
+              <div className="wb-flat-rows" role="rowgroup" aria-label={t('平铺资源列表')}>
                 {visible.map(renderResourceRow)}
               </div>
             ) : (
@@ -1053,8 +1078,8 @@ export function Assignments({
                 const ids = group.assets.map((asset) => asset.id)
                 const count = ids.filter((id) => activeIds.includes(id)).length
                 const closed = collapsed.has(group.key)
-                const subscribed = scopeTools.some((t) =>
-                  isGroupSubscribed(draft, t, group.key),
+                const subscribed = scopeTools.some((tool) =>
+                  isGroupSubscribed(draft, tool, group.key),
                 )
                 const name = resourceGroupLabel(group)
                 const groupId = 'assignment-group-' + encodeURIComponent(group.key)
@@ -1076,8 +1101,12 @@ export function Assignments({
                           className="wb-group-chevron"
                           aria-expanded={!closed}
                           aria-controls={groupId}
-                          aria-label={(closed ? '展开分组 ' : '收起分组 ') + name}
-                          title="展开/收起分组（按住 Alt/Option 点击仅展开此组）"
+                          aria-label={
+                            closed
+                              ? t('展开分组 {name}', { name })
+                              : t('收起分组 {name}', { name })
+                          }
+                          title={t('展开/收起分组（按住 Alt/Option 点击仅展开此组）')}
                           onClick={(e) =>
                             e.altKey ? soloGroup(group.key) : toggleGroups([group.key], !closed)
                           }
@@ -1086,10 +1115,12 @@ export function Assignments({
                         </button>
                         <Choice
                           accessibleLabel={
-                            contextLabel +
-                            ' · 选择分组 ' +
-                            name +
-                            (filtered ? '（当前筛选）' : '')
+                            filtered
+                              ? t('{context} · 选择分组 {name}（当前筛选）', {
+                                  context: contextLabel,
+                                  name,
+                                })
+                              : t('{context} · 选择分组 {name}', { context: contextLabel, name })
                           }
                           checked={ids.length > 0 && count === ids.length}
                           partial={count > 0 && count < ids.length}
@@ -1102,7 +1133,9 @@ export function Assignments({
                           aria-expanded={!closed}
                           aria-controls={groupId}
                           aria-describedby={groupId + '-count'}
-                          title={group.title + '（点击展开/收起，Alt+点击仅展开此组）'}
+                          title={t('{title}（点击展开/收起，Alt+点击仅展开此组）', {
+                            title: group.title,
+                          })}
                           onClick={(e) =>
                             e.altKey ? soloGroup(group.key) : toggleGroups([group.key], !closed)
                           }
@@ -1110,7 +1143,7 @@ export function Assignments({
                           <span className="wb-group-title">{group.title}</span>
                           {group.source && (
                             <small className="wb-group-source">
-                              {group.custom ? '自定义' : group.source}
+                              {group.custom ? t('自定义') : group.source}
                             </small>
                           )}
                         </button>
@@ -1120,26 +1153,26 @@ export function Assignments({
                             className={'wb-group-count' + (count > 0 ? ' has-active' : '')}
                             id={groupId + '-count'}
                           >
-                            已选 {count} / {ids.length} 项
+                            {t('已选 {count} / {total} 项', { count, total: ids.length })}
                           </span>
                           <button
                             type="button"
                             className={'auto-include-btn' + (subscribed ? ' active' : '')}
                             aria-pressed={subscribed}
                             disabled={busy}
-                            aria-label={'自动纳入分组（新增成员自动同步） · ' + name}
-                            title="自动纳入分组（新增成员自动同步）"
+                            aria-label={t('自动纳入分组（新增成员自动同步） · {name}', { name })}
+                            title={t('自动纳入分组（新增成员自动同步）')}
                             onClick={() => toggleAutoInclude(group.key)}
                           >
                             <Sparkles />
-                            <span>{subscribed ? '已自动纳入' : '自动纳入'}</span>
+                            <span>{subscribed ? t('已自动纳入') : t('自动纳入')}</span>
                           </button>
                           {grouped.length > 1 && (
                             <button
                               type="button"
                               className="icon-btn small wb-group-solo"
-                              title={`仅展开「${group.title}」`}
-                              aria-label={`仅展开 ${group.title}`}
+                              title={t('仅展开「{title}」', { title: group.title })}
+                              aria-label={t('仅展开 {title}', { title: group.title })}
                               onClick={() => soloGroup(group.key)}
                             >
                               <Focus />
@@ -1167,7 +1200,7 @@ export function Assignments({
       {linkModal.open && (
         <LinkSyncModal
           scopeMode={project.id}
-          title={(global ? '全局分配' : project.name) + ' · 链接状态与同步'}
+          title={t('{scope} · 链接状态与同步', { scope: global ? t('全局分配') : project.name })}
           initialResult={linkModal.result}
           close={() => setLinkModal({ open: false })}
         />

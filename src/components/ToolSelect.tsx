@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ArrowUpDown } from 'lucide-react'
 import { assignedIds, moveArrayItem, toolNames, tools, type Assignment, type Tool } from '../platform/api'
+import { t, useT } from '../i18n'
 import { Select } from './ui'
 
 const PRIORITY_TOOLS: readonly Tool[] = ['codex', 'agy', 'gemini', 'opencode', 'copilot', 'claude']
@@ -99,30 +100,40 @@ export function projectDirectoryGroups(
     if (!isShared) {
       shortToolsHint = toolNames[primary]
     } else if (ordered.length <= 3) {
-      shortToolsHint = `含 ${ordered.map((t) => toolNames[t]).join('、')}`
+      shortToolsHint = t('含 {tools}', { tools: ordered.map((item) => toolNames[item]).join('、') })
     } else {
-      shortToolsHint = `含 ${toolNames[ordered[0]]}、${toolNames[ordered[1]]} 等 ${ordered.length} 款`
+      shortToolsHint = t('含 {first}、{second} 等 {count} 款', {
+        first: toolNames[ordered[0]],
+        second: toolNames[ordered[1]],
+        count: ordered.length,
+      })
     }
 
     let compatSummary: string
     if (!isShared) {
       compatSummary = toolNames[primary]
     } else if (ordered.length <= 5) {
-      compatSummary = `${ordered.map((t) => toolNames[t]).join('、')} ${ordered.length} 款工具`
+      compatSummary = t('{tools} {count} 款工具', {
+        tools: ordered.map((item) => toolNames[item]).join('、'),
+        count: ordered.length,
+      })
     } else {
-      compatSummary = `${ordered
-        .slice(0, 5)
-        .map((t) => toolNames[t])
-        .join('、')} 等 ${ordered.length} 款工具`
+      compatSummary = t('{tools} 等 {count} 款工具', {
+        tools: ordered
+          .slice(0, 5)
+          .map((item) => toolNames[item])
+          .join('、'),
+        count: ordered.length,
+      })
     }
 
     const label = isShared
-      ? `${entry.dir} · 通用`
+      ? `${entry.dir} · ${t('通用')}`
       : `${entry.dir} · ${toolNames[primary]}`
 
     const compatDescription = isShared
-      ? `通用目录：同时支持 ${compatSummary}`
-      : `独立目录：供 ${toolNames[primary]} 使用`
+      ? t('通用目录：同时支持 {summary}', { summary: compatSummary })
+      : t('独立目录：供 {tool} 使用', { tool: toolNames[primary] })
 
     groups.push({
       key: 'dir:' + norm,
@@ -143,7 +154,7 @@ export function projectDirectoryGroups(
 
   for (const tool of unconfigured) {
     const name = toolNames[tool]
-    const label = `${name} · 待配置目录`
+    const label = `${name} · ${t('待配置目录')}`
     groups.push({
       key: 'unconfigured:' + tool,
       dir: '',
@@ -156,7 +167,7 @@ export function projectDirectoryGroups(
       shortLabel: label,
       shortToolsHint: name,
       compatSummary: name,
-      compatDescription: `${name} 尚未配置项目相对目录`,
+      compatDescription: t('{tool} 尚未配置项目相对目录', { tool: name }),
       fullToolsList: name,
     })
   }
@@ -204,8 +215,9 @@ export function ToolSelect({
   dirty?: (tool: Tool) => boolean
   disabled?: boolean
 }) {
+  const tr = useT()
   return (
-    <Select label={label} value={value} onChange={(next) => change(next as Tool)} disabled={disabled}>
+    <Select label={tr(label)} value={value} onChange={(next) => change(next as Tool)} disabled={disabled}>
       {available.map((tool) => (
         <option key={tool} value={tool}>
           {toolNames[tool]}
@@ -244,12 +256,13 @@ export function FlatToolBar({
   onReorderTools?: (next: Tool[]) => void
   onOpenOrderModal?: () => void
 }) {
+  const tr = useT()
   const [dragIdx, setDragIdx] = useState<number | null>(null)
   const [overIdx, setOverIdx] = useState<number | null>(null)
   const canDrag = Boolean(onReorderTools) && !disabled && available.length > 1
 
   return (
-    <div className="wb-flat-tool-bar" role="group" aria-label={ariaLabel}>
+    <div className="wb-flat-tool-bar" role="group" aria-label={tr(ariaLabel)}>
       {available.map((tool, idx) => {
         const count = countOf(tool)
         const isDirty = dirtyTools?.has(tool) ?? false
@@ -303,10 +316,10 @@ export function FlatToolBar({
             onClick={() => change(tool)}
             title={
               toolNames[tool] +
-              `（已选 ${count} 项` +
-              (isDirty ? '，有未保存修改' : '') +
-              (canDrag ? ' · 可直接拖拽排序' : '') +
-              '）'
+              ' · ' +
+              tr('已选 {count} 项', { count }) +
+              (isDirty ? ' · ' + tr('有未保存修改') : '') +
+              (canDrag ? ' · ' + tr('可直接拖拽排序') : '')
             }
           >
             {isDirty && <i className="wb-dirty-dot" aria-hidden="true" />}
@@ -321,11 +334,15 @@ export function FlatToolBar({
           className="wb-tool-chip wb-tool-sort-trigger"
           disabled={disabled}
           onClick={onOpenOrderModal}
-          title="管理全局工具排序与显示/隐藏（全站同步生效）"
-          aria-label="全局工具排序与显示"
+          title={tr('管理全局工具排序与显示/隐藏（全站同步生效）')}
+          aria-label={tr('全局工具排序与显示')}
         >
           <ArrowUpDown size={12.5} />
-          <span>{hiddenCount > 0 ? `工具管理 (已藏 ${hiddenCount})` : '工具排序 / 隐藏'}</span>
+          <span>
+            {hiddenCount > 0
+              ? tr('工具管理 (已藏 {count})', { count: hiddenCount })
+              : tr('工具排序 / 隐藏')}
+          </span>
         </button>
       )}
     </div>
@@ -350,8 +367,9 @@ export function ProjectDirBar({
   isDirtyGroup?: (group: ProjectDirGroup) => boolean
   disabled?: boolean
 }) {
+  const tr = useT()
   return (
-    <div className="wb-flat-tool-bar wb-dir-group-bar" role="group" aria-label="项目生效目录">
+    <div className="wb-flat-tool-bar wb-dir-group-bar" role="group" aria-label={tr('项目生效目录')}>
       {groups.map((group) => {
         const count = countOf(group)
         const isDirty = isDirtyGroup?.(group) ?? false
@@ -359,11 +377,12 @@ export function ProjectDirBar({
         const hasItems = count > 0 || isDirty
         const tooltip = group.dir
           ? group.isShared
-            ? `通用目录 ${group.dir}：同时支持 ${group.fullToolsList}` +
-              (group.tools.includes('codex') ? '（Subagent → .codex/agents）' : '') +
-              ` · 已选 ${count} 项`
-            : `${group.dir}：${group.fullToolsList} · 已选 ${count} 项`
-          : `${group.fullToolsList}：尚未配置项目相对目录 · 已选 ${count} 项`
+            ? tr('通用目录 {dir}：同时支持 {tools}', { dir: group.dir, tools: group.fullToolsList }) +
+              (group.tools.includes('codex') ? ' (Subagent → .codex/agents)' : '') +
+              ` · ${tr('已选 {count} 项', { count })}`
+            : `${group.dir}：${group.fullToolsList} · ${tr('已选 {count} 项', { count })}`
+          : tr('{tools}：尚未配置项目相对目录', { tools: group.fullToolsList }) +
+            ` · ${tr('已选 {count} 项', { count })}`
 
         return (
           <button
@@ -390,12 +409,14 @@ export function ProjectDirBar({
                 </span>
                 <span className="wb-tool-chip-name">
                   {group.isShared
-                    ? `通用 (${group.tools.length} 款)`
+                    ? tr('通用 ({count} 款)', { count: group.tools.length })
                     : toolNames[group.primary]}
                 </span>
               </>
             ) : (
-              <span className="wb-tool-chip-name">{toolNames[group.primary]} · 待配置</span>
+              <span className="wb-tool-chip-name">
+                {toolNames[group.primary]} · {tr('待配置')}
+              </span>
             )}
             {count > 0 && <span className="wb-tool-chip-count">{count}</span>}
           </button>

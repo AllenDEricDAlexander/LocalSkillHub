@@ -1,5 +1,6 @@
 import type { Asset, Kind, Upstream } from '../platform/api'
 import { repoKey } from '../library/catalog'
+import { t } from '../i18n'
 
 export type Coordinate = Pick<Upstream, 'provider' | 'repo' | 'channel' | 'ref'> & { kind: Kind }
 export type Group = { id: string; source: Coordinate; assets: Asset[]; revisions: string[] }
@@ -42,7 +43,7 @@ export function comparedItems(items: Candidate[], appliedKeys: Set<string>) {
             ...a,
             status: 'same' as const,
             sync_metadata: false,
-            reason: '文件内容与上游一致',
+            reason: t('文件内容与上游一致'),
             added: 0,
             removed: 0,
             changed: 0,
@@ -52,14 +53,14 @@ export function comparedItems(items: Candidate[], appliedKeys: Set<string>) {
 }
 
 export function statusText(info?: Comparison) {
-  if (!info) return '未检查'
-  if (info.error) return '检查失败'
+  if (!info) return t('未检查')
+  if (info.error) return t('检查失败')
   const differences = info.items.filter((a) => a.status === 'update').length
   const blocked = info.items.filter((a) => a.status === 'missing' || a.status === 'conflict').length
   const parts = []
-  if (differences) parts.push(differences + ' 项可更新')
-  if (blocked) parts.push(blocked + ' 项需处理')
-  return parts.join(' · ') || '内容一致'
+  if (differences) parts.push(t('{count} 项可更新', { count: differences }))
+  if (blocked) parts.push(t('{count} 项需处理', { count: blocked }))
+  return parts.join(' · ') || t('内容一致')
 }
 
 export function upstreamGroups(assets: Asset[]) {

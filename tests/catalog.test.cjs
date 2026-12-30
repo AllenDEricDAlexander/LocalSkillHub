@@ -38,6 +38,7 @@ function loadCatalog() {
         'src/usage/index.ts',
         'src/hooks/index.ts',
         'src/ecosystem/index.ts',
+        'src/i18n/index.ts',
       ],
       { cwd: frontend, stdio: 'inherit' },
     )
@@ -51,6 +52,14 @@ function loadCatalog() {
       ...require(join(directory, 'usage', 'index.js')),
       ...require(join(directory, 'hooks', 'index.js')),
       ...require(join(directory, 'ecosystem', 'index.js')),
+      ...require(join(directory, 'i18n', 'index.js')),
+      localeDictionaries: {
+        en: require(join(directory, 'i18n', 'locales', 'en.js')).en,
+        fr: require(join(directory, 'i18n', 'locales', 'fr.js')).fr,
+        ru: require(join(directory, 'i18n', 'locales', 'ru.js')).ru,
+        es: require(join(directory, 'i18n', 'locales', 'es.js')).es,
+        ar: require(join(directory, 'i18n', 'locales', 'ar.js')).ar,
+      },
     }
   } finally {
     rmSync(directory, { recursive: true, force: true })
@@ -117,6 +126,13 @@ const {
   HubContext,
   readStoredSet,
   writeStoredSet,
+  LOCALES,
+  getLocale,
+  setLocale,
+  localeMeta,
+  t,
+  translateBackendText,
+  localeDictionaries,
 } = loadCatalog()
 
 const antDesignRepo = { provider: 'github', repo: 'ant-design/antd-skill' }
@@ -986,4 +1002,119 @@ test('global custom ordering reorders tools, skills, resource groups, and SSR wo
   assert.ok(assignHtml.indexOf('value="agy"') < assignHtml.indexOf('value="codex"'))
   assert.ok(!assignHtml.includes('value="workbuddy"'))
   assert.ok(assignHtml.includes('工具管理 (已藏 3)'))
+})
+
+test('i18n supports all six locales with Arabic RTL, full dictionary parity, and SSR rendering', () => {
+  const React = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const noop = () => {}
+
+  // 1. Six supported locales, default zh, Arabic is RTL
+  assert.deepEqual(
+    LOCALES.map((l) => l.code),
+    ['zh', 'en', 'fr', 'ru', 'es', 'ar'],
+  )
+  assert.equal(getLocale(), 'zh')
+  assert.equal(localeMeta('zh').dir, 'ltr')
+  assert.equal(localeMeta('en').dir, 'ltr')
+  assert.equal(localeMeta('fr').dir, 'ltr')
+  assert.equal(localeMeta('ru').dir, 'ltr')
+  assert.equal(localeMeta('es').dir, 'ltr')
+  assert.equal(localeMeta('ar').dir, 'rtl')
+
+  // 2. Full key coverage, non-empty values, placeholder parity, and zero leftover CJK
+  const cjkRe = /[\u4e00-\u9fff]/
+  const phRe = /\{([a-zA-Z0-9_]+)\}/g
+  const phs = (str) => [...new Set([...String(str).matchAll(phRe)].map((m) => m[1]))].sort().join(',')
+  const enKeys = Object.keys(localeDictionaries.en)
+  assert.ok(enKeys.length >= 1350)
+  for (const code of ['en', 'fr', 'ru', 'es', 'ar']) {
+    const dict = localeDictionaries[code]
+    assert.equal(Object.keys(dict).length, enKeys.length, `key count mismatch for ${code}`)
+    for (const key of enKeys) {
+      assert.ok(Object.hasOwn(dict, key), `missing key in ${code}: ${key}`)
+      const value = dict[key]
+      assert.equal(typeof value, 'string')
+      assert.ok(value.trim().length > 0, `empty translation in ${code}: ${key}`)
+      assert.ok(!cjkRe.test(value), `leftover CJK in ${code} for "${key}": ${value}`)
+      assert.equal(phs(value), phs(key), `placeholder mismatch in ${code} for "${key}": ${value}`)
+    }
+  }
+
+  // 3. Runtime switching + interpolation + backend error translation + SSR across all 6 locales
+  const ws = {
+    root: '/tmp/i18n-hub',
+    platform: 'macOS',
+    homes: Object.fromEntries(tools.map((tool) => [tool, `/Users/demo/.${tool}`])),
+    defaults: Object.fromEntries(tools.map((tool) => [tool, `/Users/demo/.${tool}`])),
+    project_dirs: Object.fromEntries(tools.map((tool) => [tool, '.agents/skills'])),
+    default_project_dirs: Object.fromEntries(tools.map((tool) => [tool, '.agents/skills'])),
+    targets: [{ id: 'global', name: '全局', path: null, assignments: {} }],
+    assets: [skill('demo', 'demo', null)],
+    issues: [],
+    plan: [],
+    revision: 'rev-i18n',
+  }
+  const ctx = {
+    data: ws,
+    checked: new Set(),
+    setChecked: noop,
+    git: undefined,
+    gitError: '当前目录尚未初始化为独立 Git 仓库',
+    go: noop,
+    target: '',
+    refresh: async () => ws,
+    notify: noop,
+  }
+  try {
+    setLocale('en')
+    assert.equal(t('默认提示词'), 'Default Prompts')
+    assert.equal(t('已选 {count} 项', { count: 3 }), '3 selected')
+    assert.equal(
+      translateBackendText('当前目录尚未初始化为独立 Git 仓库'),
+      localeDictionaries.en['当前目录尚未初始化为独立 Git 仓库'],
+    )
+    const expectedTitles = {
+      en: 'Default Prompts',
+      fr: localeDictionaries.fr['默认提示词'],
+      ru: localeDictionaries.ru['默认提示词'],
+      es: localeDictionaries.es['默认提示词'],
+      ar: localeDictionaries.ar['默认提示词'],
+    }
+    for (const code of ['en', 'fr', 'ru', 'es', 'ar']) {
+      setLocale(code)
+      assert.equal(getLocale(), code)
+      const promptsHtml = renderToStaticMarkup(
+        React.createElement(HubContext.Provider, { value: ctx }, React.createElement(PromptsPage)),
+      )
+      assert.ok(promptsHtml.includes(expectedTitles[code]), `PromptsPage missing translated title for ${code}`)
+      const gitHtml = renderToStaticMarkup(
+        React.createElement(HubContext.Provider, { value: ctx }, React.createElement(GitPage)),
+      )
+      assert.ok(gitHtml.length > 0)
+      const settingsHtml = renderToStaticMarkup(
+        React.createElement(HubContext.Provider, { value: ctx }, React.createElement(Settings)),
+      )
+      assert.ok(
+        settingsHtml.includes(t('{total} 个工具', { total: tools.length })),
+        `SettingsPage missing translated tool count for ${code}`,
+      )
+      const mcpHtml = renderToStaticMarkup(
+        React.createElement(HubContext.Provider, { value: ctx }, React.createElement(McpPage)),
+      )
+      assert.ok(mcpHtml.includes(localeDictionaries[code]['MCP 管理']))
+      const pluginsHtml = renderToStaticMarkup(
+        React.createElement(HubContext.Provider, { value: ctx }, React.createElement(PluginsPage)),
+      )
+      assert.ok(pluginsHtml.includes(localeDictionaries[code]['Plugin 管理']))
+      const hooksHtml = renderToStaticMarkup(
+        React.createElement(HubContext.Provider, { value: ctx }, React.createElement(HooksPage)),
+      )
+      assert.ok(hooksHtml.includes(localeDictionaries[code]['Hook 绑定']))
+    }
+  } finally {
+    setLocale('zh')
+  }
+  assert.equal(getLocale(), 'zh')
+  assert.equal(t('默认提示词'), '默认提示词')
 })

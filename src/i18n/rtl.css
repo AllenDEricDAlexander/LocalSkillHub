@@ -1,0 +1,169 @@
+/* Multilingual Language Switcher & Arabic RTL Support */
+.lang-switcher {
+  display: inline-flex;
+  align-items: center;
+  flex-direction: row !important;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--side);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.lang-switcher:hover {
+  background: var(--hover);
+  border-color: var(--border);
+}
+
+.lang-switcher select {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  min-height: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: inherit;
+  box-shadow: none !important;
+  cursor: pointer;
+  appearance: none;
+  outline: none;
+}
+
+.lang-switcher.is-compact {
+  min-height: 28px;
+  padding: 0 7px;
+  gap: 4px;
+}
+
+.lang-switcher.is-compact select {
+  max-width: 48px;
+}
+
+/* Ensure file paths, slugs, commands, URLs, and code stay strictly LTR even inside Arabic RTL */
+[dir='rtl'] code,
+[dir='rtl'] pre,
+[dir='rtl'] .path,
+[dir='rtl'] .eco-command-preview,
+[dir='rtl'] .hooks-code,
+[dir='rtl'] textarea.editor,
+[dir='rtl'] .eco-textarea,
+[dir='rtl'] input[type='url'],
+[dir='rtl'] input[spellcheck='false'] {
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: left;
+}
+
+/* Keep Arabic prose & layout naturally RTL */
+[dir='rtl'] .app-tools {
+  margin-left: 0;
+  margin-right: auto;
+}
+
+[dir='rtl'] .mgmt-topbar-right {
+  margin-left: 0;
+  margin-right: auto;
+}
+
+[dir='rtl'] .mgmt-topbar-metrics {
+  padding-left: 0;
+  padding-right: 14px;
+  border-left: 0;
+  border-right: 1px solid var(--line);
+}
+
+[dir='rtl'] .hooks-rail,
+[dir='rtl'] .eco-rail,
+[dir='rtl'] .settings-rail {
+  border-right: 0;
+  border-left: 1px solid var(--line);
+}
+
+[dir='rtl'] .hooks-rail-group button,
+[dir='rtl'] .eco-rail-btn,
+[dir='rtl'] .tool-settings-list button,
+[dir='rtl'] .history-table,
+[dir='rtl'] .swiss-hairline-table,
+[dir='rtl'] .open-resource {
+  text-align: right;
+}
+
+[dir='rtl'] .select select {
+  padding: 0 10px 0 26px;
+}
+
+[dir='rtl'] .select svg {
+  right: auto;
+  left: 8px;
+}
+
+[dir='rtl'] .search input {
+  padding-left: 10px;
+  padding-right: 32px;
+}
+
+[dir='rtl'] .search svg {
+  left: auto;
+  right: 10px;
+}
+
+[dir='rtl'] .search kbd {
+  right: auto;
+  left: 8px;
+}
+
+[dir='rtl'] .resource-group-toggle svg,
+[dir='rtl'] .wb-group-toggle svg {
+  transform: rotate(180deg);
+}
+
+[dir='rtl'] .resource-group-toggle[aria-expanded='true'] svg,
+[dir='rtl'] .wb-group-toggle[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+
+[dir='rtl'] .wb-topbar-actions {
+  margin-left: 0;
+  margin-right: auto;
+}
+
+[dir='rtl'] .catalog-view-tools {
+  margin-left: 0;
+  margin-right: auto;
+}
+
+[dir='rtl'] .toast {
+  right: auto;
+  left: 20px;
+}
+
+@media (max-width: 860px) {
+  [dir='rtl'] .hooks-rail,
+  [dir='rtl'] .eco-rail,
+  [dir='rtl'] .settings-rail {
+    border-left: 0;
+  }
+}
+
+/* Arabic font fallback */
+:root[data-locale='ar'] {
+  font-family:
+    'SF Arabic', 'Geeza Pro', 'Noto Sans Arabic', 'Inter Variable', 'Segoe UI', system-ui,
+    sans-serif;
+}
+
+/* Start screen language switcher placement */
+.setup-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}

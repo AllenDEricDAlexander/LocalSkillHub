@@ -8,6 +8,7 @@ import { allToolPaths, sharedDirectory } from '../platform/toolPaths'
 import { useHub } from '../app/state'
 import { Alert, DialogButtons, Modal, ResourceIcon, useTask } from '../components/ui'
 import { Choice, saveDraft, toggleDraftAssetsForTools, toggleGroupSubscriptionForTools } from './draftHelpers'
+import { useT } from '../i18n'
 
 export function AssignPicker({
   ids,
@@ -18,6 +19,7 @@ export function AssignPicker({
   group?: ResourceGroup
   close: () => void
 }) {
+  const t = useT()
   const { data, refresh, setChecked } = useHub()
   const toolOrder = useMemo(() => {
     const vis = visibleTools(data.order)
@@ -30,20 +32,20 @@ export function AssignPicker({
   const { busy, run, error } = useTask()
   const [targets, setTargets] = useState(data.targets)
   const [activeTool, setActiveTool] = useState<Tool>(() => {
-    const firstCompat = toolOrder.find((t) =>
-      t === 'codex' ? ids.length > 0 : ids.some((id) => id.startsWith('skill/')),
+    const firstCompat = toolOrder.find((tool) =>
+      tool === 'codex' ? ids.length > 0 : ids.some((id) => id.startsWith('skill/')),
     )
     return firstCompat ?? 'codex'
   })
   const [draft, setDraft] = useState<Record<string, AssignmentDraft>>(() =>
-    Object.fromEntries(targets.map((t) => [t.id, initialDraft(t)])),
+    Object.fromEntries(targets.map((target) => [target.id, initialDraft(target)])),
   )
   const [pendingSync, setPendingSync] = useState<{ revision: string; rows: LinkRow[] }>()
 
   const resolvedByTarget = useMemo(
     () =>
       Object.fromEntries(
-        targets.map((t) => [t.id, resolveDraft(draft[t.id], data.assets)]),
+        targets.map((target) => [target.id, resolveDraft(draft[target.id], data.assets)]),
       ) as Record<string, Assignment>,
     [targets, draft, data.assets],
   )
@@ -63,10 +65,15 @@ export function AssignPicker({
     const ordered = prioritizeDisplayTools(projectPeerTools)
     const sample = ordered
       .slice(0, 2)
-      .map((t) => toolNames[t])
+      .map((tool) => toolNames[tool])
       .join('、')
-    return `项目内共用 ${activeProjectDir}（含 ${sample}${ordered.length > 2 ? ` 等 ${ordered.length} 款` : ''}）`
-  }, [activeProjectDir, sharedProjSiblings, projectPeerTools])
+    const suffix = ordered.length > 2 ? t(' 等 {count} 款', { count: ordered.length }) : ''
+    return t('项目内共用 {dir}（含 {sample}{suffix}）', {
+      dir: activeProjectDir,
+      sample,
+      suffix,
+    })
+  }, [activeProjectDir, sharedProjSiblings, projectPeerTools, t])
 
   const selectedAssets = data.assets.filter((a) => ids.includes(a.id))
   const assigned = assignments(selectedAssets, data.targets)
@@ -82,7 +89,9 @@ export function AssignPicker({
                 {sourceLabel(a)} · {a.id}
               </small>
             </div>
-            <small>作用域 · {scopeDetails(a, assigned.get(a.id) || []).join('、')}</small>
+            <small>
+              {t('作用域 · {scopes}', { scopes: scopeDetails(a, assigned.get(a.id) || []).join('、') })}
+            </small>
             {a.upstream && (
               <small>
                 {a.upstream.repo} · {a.upstream.channel}
@@ -94,7 +103,7 @@ export function AssignPicker({
       ))}
     </div>
   )
-  const changed = targets.filter((t) => !sameDraft(t, draft[t.id]))
+  const changed = targets.filter((target) => !sameDraft(target, draft[target.id]))
   const compatible = (tool: Tool) => (tool === 'codex' ? ids : ids.filter((id) => id.startsWith('skill/')))
   const allowed = compatible(activeTool)
   const availableTools = useMemo(
@@ -106,11 +115,11 @@ export function AssignPicker({
   const names = new Set(compatibleAssets.map(installName))
   const severalVersions = names.size < compatibleAssets.length
   const others = data.assets.filter((a) => !ids.includes(a.id) && names.has(installName(a)))
-  const existing = targets.map((t) => {
+  const existing = targets.map((target) => {
     const targetAssigned =
-      t.id === 'global'
-        ? assignedIds(resolvedByTarget[t.id], activeTool)
-        : groupAssignedIds(resolvedByTarget[t.id], projectPeerTools)
+      target.id === 'global'
+        ? assignedIds(resolvedByTarget[target.id], activeTool)
+        : groupAssignedIds(resolvedByTarget[target.id], projectPeerTools)
     return others.filter((a) => targetAssigned.includes(a.id))
   })
   const changedToolsSet = useMemo(
@@ -122,7 +131,7 @@ export function AssignPicker({
     const actionableRows = pendingSync.rows.filter(actionable)
     const conflictRows = pendingSync.rows.filter((r) => r.action === 'conflict')
     return (
-      <Modal wide title="确认接管并同步链接" close={close} locked={busy}>
+      <Modal wide title={t('确认接管并同步链接')} close={close} locked={busy}>
         <form
           onSubmit={(e) => {
             e.preventDefault()
@@ -133,22 +142,22 @@ export function AssignPicker({
                   keys: actionableRows.map((r) => r.key),
                 })
                 if (res.errors.length) throw new Error(res.errors.join('\n'))
-                await refresh(`已保存分配并同步 ${res.applied} 项本机链接`)
+                await refresh(t('已保存分配并同步 {count} 项本机链接', { count: res.applied }))
               }
               close()
             })
           }}
         >
           <div className="modal-body">
-            <p>分配清单已保存。以下位置包含需要接管的原件或路径提示：</p>
+            <p>{t('分配清单已保存。以下位置包含需要接管的原件或路径提示：')}</p>
             {actionableRows.some((r) => r.action === 'adopt') && (
-              <Alert>接管会把目标路径已有原件完整备份至 .local/backups/ 后创建软链接。</Alert>
+              <Alert>{t('接管会把目标路径已有原件完整备份至 .local/backups/ 后创建软链接。')}</Alert>
             )}
             <div className="confirm-list">
               {pendingSync.rows.map((r) => (
                 <div key={r.key}>
                   <strong>
-                    {actionLabels[r.action]} · {r.name}（{r.target_name}）
+                    {t(actionLabels[r.action])} · {r.name}（{r.target_name}）
                   </strong>
                   <small>
                     {linkedToolNames(r)} · {r.reason}
@@ -158,7 +167,7 @@ export function AssignPicker({
               ))}
             </div>
             {conflictRows.length > 0 && !actionableRows.length && (
-              <small>冲突项已保留原状，请到全局分配或项目管理中检查冲突路径。</small>
+              <small>{t('冲突项已保留原状，请到全局分配或项目管理中检查冲突路径。')}</small>
             )}
             <Alert>{error}</Alert>
           </div>
@@ -166,13 +175,13 @@ export function AssignPicker({
             <DialogButtons
               busy={busy}
               close={close}
-              action={`确认同步 (${actionableRows.length})`}
+              action={t('确认同步 ({count})', { count: actionableRows.length })}
               danger={actionableRows.some((r) => r.action === 'adopt')}
             />
           ) : (
             <footer className="actions">
               <button type="button" className="primary" onClick={close}>
-                我知道了
+                {t('我知道了')}
               </button>
             </footer>
           )}
@@ -182,20 +191,25 @@ export function AssignPicker({
   }
 
   return (
-    <Modal wide title={group ? `分配资源组 · ${group.title}` : '分配资源'} close={close} locked={busy}>
+    <Modal
+      wide
+      title={group ? t('分配资源组 · {title}', { title: group.title }) : t('分配资源')}
+      close={close}
+      locked={busy}
+    >
       <form
         onSubmit={(e) => {
           e.preventDefault()
           void run(async () => {
-            const changedIds = new Set(changed.map((t) => t.id))
+            const changedIds = new Set(changed.map((target) => target.id))
             let latest: Workspace | undefined
             try {
-              for (const t of changed) {
-                const nextDraft = draft[t.id]
-                await saveDraft(t, nextDraft)
+              for (const item of changed) {
+                const nextDraft = draft[item.id]
+                await saveDraft(item, nextDraft)
                 setTargets((previous) =>
                   previous.map((target) =>
-                    target.id === t.id
+                    target.id === item.id
                       ? {
                           ...target,
                           assignments: resolveDraft(nextDraft, data.assets),
@@ -226,7 +240,7 @@ export function AssignPicker({
                   keys: eligible.map((r) => r.key),
                 })
                 if (!res.errors.length && !hasConflict) {
-                  await refresh(`已保存分配并同步 ${res.applied} 项本机链接`)
+                  await refresh(t('已保存分配并同步 {count} 项本机链接', { count: res.applied }))
                   close()
                   return
                 }
@@ -242,7 +256,7 @@ export function AssignPicker({
                 }
               }
             }
-            await refresh('分配清单已保存')
+            await refresh(t('分配清单已保存'))
             close()
           })
         }}
@@ -252,7 +266,7 @@ export function AssignPicker({
             identity
           ) : (
             <details>
-              <summary>已选 {ids.length} 项资源，查看来源与作用域</summary>
+              <summary>{t('已选 {count} 项资源，查看来源与作用域', { count: ids.length })}</summary>
               {identity}
             </details>
           )}
@@ -263,7 +277,7 @@ export function AssignPicker({
               available={availableTools}
               disabled={busy}
               dirtyTools={changedToolsSet}
-              ariaLabel="选择分配工具"
+              ariaLabel={t('选择分配工具')}
               countOf={(tool) => {
                 const toolDir = (projectDirsMap[tool] ?? '').trim().replace(/[/\\]+$/, '')
                 const peers: Tool[] = toolDir
@@ -280,53 +294,59 @@ export function AssignPicker({
             />
             {changed.length > 0 && (
               <small role="status">
-                待保存 · {changed.length} 个作用域
+                {t('待保存 · {count} 个作用域', { count: changed.length })}
               </small>
             )}
           </div>
           {(severalVersions || existing.some((items) => items.length)) && (
             <div className="version-note" role="status">
-              {severalVersions ? '已选资源中有同名资源。' : '保存会保留已有的同名资源。'}
-              同名资源指向同一路径时会产生链接冲突。
+              {severalVersions
+                ? t('已选资源中有同名资源。')
+                : t('保存会保留已有的同名资源。')}
+              {t('同名资源指向同一路径时会产生链接冲突。')}
             </div>
           )}
-          <div className="table-panel picker-targets" tabIndex={0} role="region" aria-label="分配作用域">
+          <div className="table-panel picker-targets" tabIndex={0} role="region" aria-label={t('分配作用域')}>
             <div className="assign-row head">
-              <span>作用域 · 共 {targets.length} 个</span>
+              <span>{t('作用域 · 共 {count} 个', { count: targets.length })}</span>
               <span>
-                {toolNames[activeTool]} · {allowed.length} 项可分配
+                {t('{tool} · {count} 项可分配', {
+                  tool: toolNames[activeTool],
+                  count: allowed.length,
+                })}
               </span>
             </div>
-            {targets.map((t, index) => {
+            {targets.map((target, index) => {
               const targetTools: readonly Tool[] =
-                t.id === 'global' ? [activeTool] : projectPeerTools
+                target.id === 'global' ? [activeTool] : projectPeerTools
               const effectiveAssigned =
-                t.id === 'global'
-                  ? assignedIds(resolvedByTarget[t.id], activeTool)
-                  : groupAssignedIds(resolvedByTarget[t.id], targetTools)
+                target.id === 'global'
+                  ? assignedIds(resolvedByTarget[target.id], activeTool)
+                  : groupAssignedIds(resolvedByTarget[target.id], targetTools)
               const count = allowed.filter((id) => effectiveAssigned.includes(id)).length
               const subscribed = group
-                ? targetTools.some((tool) => isGroupSubscribed(draft[t.id], tool, group.key))
+                ? targetTools.some((tool) => isGroupSubscribed(draft[target.id], tool, group.key))
                 : false
               return (
-                <div className="assign-row" key={t.id}>
+                <div className="assign-row" key={target.id}>
                   <div className="identity">
-                    {t.id === 'global' ? <Globe2 /> : <Folder />}
+                    {target.id === 'global' ? <Globe2 /> : <Folder />}
                     <div className="row-wrap">
-                      <strong>{t.name}</strong>
-                      {t.id !== 'global' && !t.path && <small>待绑定</small>}
-                      {!(t.id === 'global' ? data.homes[activeTool] : data.project_dirs?.[activeTool]) && (
-                        <small>待配置工具路径</small>
+                      <strong>{target.name}</strong>
+                      {target.id !== 'global' && !target.path && <small>{t('待绑定')}</small>}
+                      {!(target.id === 'global' ? data.homes[activeTool] : data.project_dirs?.[activeTool]) && (
+                        <small>{t('待配置工具路径')}</small>
                       )}
-                      {t.id !== 'global' && sharedDirHint && allowed.some((id) => id.startsWith('skill/')) && (
+                      {target.id !== 'global' && sharedDirHint && allowed.some((id) => id.startsWith('skill/')) && (
                         <small className="picker-shared-dir-note">{sharedDirHint}</small>
                       )}
                       {existing[index].length > 0 && (
                         <small className="assigned-version">
-                          已有同名资源 ·{' '}
-                          {existing[index]
-                            .map((a) => (a.upstream ? a.upstream.channel + ' (' + a.slug + ')' : a.slug))
-                            .join('、')}
+                          {t('已有同名资源 · {items}', {
+                            items: existing[index]
+                              .map((a) => (a.upstream ? a.upstream.channel + ' (' + a.slug + ')' : a.slug))
+                              .join('、'),
+                          })}
                         </small>
                       )}
                     </div>
@@ -338,13 +358,13 @@ export function AssignPicker({
                         className={'auto-include-btn' + (subscribed ? ' active' : '')}
                         aria-pressed={subscribed}
                         disabled={!allowed.length || busy}
-                        aria-label={'自动纳入分组（新增成员自动同步） · ' + t.name}
-                        title="自动纳入分组（新增成员自动同步）"
+                        aria-label={t('自动纳入分组（新增成员自动同步） · {name}', { name: target.name })}
+                        title={t('自动纳入分组（新增成员自动同步）')}
                         onClick={() =>
                           setDraft((previous) => ({
                             ...previous,
-                            [t.id]: toggleGroupSubscriptionForTools(
-                              previous[t.id],
+                            [target.id]: toggleGroupSubscriptionForTools(
+                              previous[target.id],
                               targetTools,
                               group.key,
                               data.assets,
@@ -353,20 +373,23 @@ export function AssignPicker({
                         }
                       >
                         <Sparkles />
-                        {subscribed ? '已自动纳入' : '自动纳入'}
+                        {subscribed ? t('已自动纳入') : t('自动纳入')}
                       </button>
                     )}
                     <Choice
-                      label={count + ' / ' + allowed.length + ' 项'}
-                      accessibleLabel={toolNames[activeTool] + ' · 分配至' + t.name}
+                      label={t('{count} / {total} 项', { count, total: allowed.length })}
+                      accessibleLabel={t('{tool} · 分配至{target}', {
+                        tool: toolNames[activeTool],
+                        target: target.name,
+                      })}
                       disabled={!allowed.length || busy}
                       checked={count > 0 && count === allowed.length}
                       partial={count > 0 && count < allowed.length}
                       onChange={(v) =>
                         setDraft((previous) => ({
                           ...previous,
-                          [t.id]: toggleDraftAssetsForTools(
-                            previous[t.id],
+                          [target.id]: toggleDraftAssetsForTools(
+                            previous[target.id],
                             targetTools,
                             allowed,
                             v,
@@ -382,11 +405,11 @@ export function AssignPicker({
             })}
           </div>
           {ids.some((id) => id.startsWith('subagent/')) && (
-            <small>Subagent TOML 仅支持 Codex，其他工具仅分配所选 Skill。</small>
+            <small>{t('Subagent TOML 仅支持 Codex，其他工具仅分配所选 Skill。')}</small>
           )}
           <Alert>{error}</Alert>
         </div>
-        <DialogButtons busy={busy} close={close} action="保存并同步" disabled={!changed.length} />
+        <DialogButtons busy={busy} close={close} action={t('保存并同步')} disabled={!changed.length} />
       </form>
     </Modal>
   )

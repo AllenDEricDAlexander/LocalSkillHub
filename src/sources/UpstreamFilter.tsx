@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { Check, ChevronDown, FolderGit2 } from 'lucide-react'
 import { providerLabels } from '../platform/api'
 import type { UpstreamOption } from '../library/catalog'
+import { useT } from '../i18n'
 
 type Props = {
   value: string
@@ -10,6 +11,7 @@ type Props = {
 }
 
 export function UpstreamFilter({ value, options, onChange }: Props) {
+  const t = useT()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [cursor, setCursor] = useState(0)
@@ -20,7 +22,7 @@ export function UpstreamFilter({ value, options, onChange }: Props) {
   const search = query.trim().toLowerCase()
   const rows = search
     ? options.filter((o) => o.key.includes(search))
-    : [{ key: '', repo: '全部上游', provider: null, count: 0 }, ...options]
+    : [{ key: '', repo: t('全部上游'), provider: null, count: 0 }, ...options]
   const active = Math.max(0, Math.min(cursor, rows.length - 1))
 
   useEffect(() => {
@@ -46,8 +48,8 @@ export function UpstreamFilter({ value, options, onChange }: Props) {
         ref={trigger}
         type="button"
         className={'repo-trigger' + (selected ? ' has-repo' : '')}
-        title={selected?.repo || '按上游仓库或包名筛选'}
-        aria-label={'按上游筛选 · ' + (selected?.repo || '全部上游')}
+        title={selected?.repo || t('按上游仓库或包名筛选')}
+        aria-label={t('按上游筛选 · {repo}', { repo: selected?.repo || t('全部上游') })}
         aria-expanded={open}
         aria-haspopup="listbox"
         onClick={() => {
@@ -57,7 +59,7 @@ export function UpstreamFilter({ value, options, onChange }: Props) {
         }}
       >
         <FolderGit2 />
-        <span>{selected?.repo || '全部上游'}</span>
+        <span>{selected?.repo || t('全部上游')}</span>
         <ChevronDown />
       </button>
       {open && (
@@ -68,8 +70,8 @@ export function UpstreamFilter({ value, options, onChange }: Props) {
             role="combobox"
             autoComplete="off"
             spellCheck={false}
-            aria-label="搜索上游仓库或包名"
-            placeholder="搜索上游仓库或包名"
+            aria-label={t('搜索上游仓库或包名')}
+            placeholder={t('搜索上游仓库或包名')}
             aria-controls={listId}
             aria-expanded="true"
             aria-activedescendant={rows.length ? listId + '-' + active : undefined}
@@ -96,7 +98,7 @@ export function UpstreamFilter({ value, options, onChange }: Props) {
               }
             }}
           />
-          <div role="listbox" id={listId} aria-label="上游仓库与包">
+          <div role="listbox" id={listId} aria-label={t('上游仓库与包')}>
             {rows.map((row, i) => (
               <div
                 key={row.key}
@@ -114,7 +116,7 @@ export function UpstreamFilter({ value, options, onChange }: Props) {
               </div>
             ))}
           </div>
-          {!rows.length && <p role="status">没有匹配的上游</p>}
+          {!rows.length && <p role="status">{t('没有匹配的上游')}</p>}
         </div>
       )}
     </div>

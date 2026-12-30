@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import { intlLocale, t } from '../i18n'
 
 export type Provider = 'github' | 'skillhub'
 export const providerLabels: Record<Provider, string> = { github: 'GitHub', skillhub: 'SkillHub' }
@@ -530,7 +531,7 @@ export function actionable(row: LinkRow) {
   return ['create', 'remove', 'adopt', 'relink'].includes(row.action)
 }
 export function time(iso: string) {
-  return new Date(iso).toLocaleString('zh-CN', {
+  return new Date(iso).toLocaleString(intlLocale(), {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -542,7 +543,7 @@ export function time(iso: string) {
 export function errorText(err: unknown) {
   if (typeof err === 'string' && err.trim()) return err
   if (err instanceof Error && err.message) return err.message
-  return '操作失败，请重试'
+  return t('操作失败，请重试')
 }
 
 type HubOperation =

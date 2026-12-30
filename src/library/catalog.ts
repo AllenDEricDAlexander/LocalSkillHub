@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import {
   assignedIds,
   providerLabels,
@@ -136,14 +137,16 @@ export function scopeNames(asset: Asset, refs: Project[]) {
   return refs.map((ref) => {
     if (ref.id !== 'global') return ref.name
     const names = tools.filter((tool) => assignedIds(ref.assignments, tool).includes(asset.id))
-    return names.length === 1 ? toolNames[names[0]] + ' 全局' : '全局 · ' + names.length + ' 个工具'
+    return names.length === 1
+      ? t('{tool} 全局', { tool: toolNames[names[0]] })
+      : t('全局 · {count} 个工具', { count: names.length })
   })
 }
 
 export function scopeDetails(asset: Asset, refs: Project[]) {
   if (!refs.length) {
     const previous = importedScope(asset)
-    return previous ? [previous + '（导入时，未分配）'] : ['未分配']
+    return previous ? [t('{scope}（导入时，未分配）', { scope: previous })] : [t('未分配')]
   }
   return refs.map((ref) => {
     const matched = tools.filter((tool) => assignedIds(ref.assignments, tool).includes(asset.id))
@@ -155,15 +158,22 @@ export function scopeDetails(asset: Asset, refs: Project[]) {
           matched.includes('agy') ? toolNames.agy : '',
           ...names,
         ].filter((v, idx, arr) => v && arr.indexOf(v) === idx)
-        return `${ref.name} · 通用（含 ${preview.slice(0, 2).join('、')} 等 ${names.length} 款）`
+        return t('{name} · 通用（含 {tools} 等 {count} 款）', {
+          name: ref.name,
+          tools: preview.slice(0, 2).join('、'),
+          count: names.length,
+        })
       }
       return ref.name + ' · ' + names.join('、')
     }
     return names.length === 1
-      ? names[0] + ' 全局'
+      ? t('{tool} 全局', { tool: names[0] })
       : names.length > 4
-        ? `全局 · ${names.slice(0, 2).join('、')} 等 ${names.length} 款`
-        : '全局 · ' + names.join('、')
+        ? t('全局 · {tools} 等 {count} 款', {
+            tools: names.slice(0, 2).join('、'),
+            count: names.length,
+          })
+        : t('全局 · {tools}', { tools: names.join('、') })
   })
 }
 
@@ -330,7 +340,14 @@ export type ResourceGroup = {
 }
 
 export function resourceGroupLabel(group: ResourceGroup) {
-  return (group.custom ? '本地自定义分组' : group.source) + ' · ' + group.title
+  const source = group.custom ? t('本地自定义分组') : t(group.source)
+  const isUserTitle =
+    group.custom ||
+    group.key.startsWith('github:') ||
+    group.key.startsWith('skillhub:') ||
+    (group.key.startsWith('scope:') && group.key !== 'scope:global' && group.key !== 'scope:-none')
+  const title = isUserTitle ? group.title : t(group.title)
+  return source + ' · ' + title
 }
 
 export function primaryGroupKey(asset: Asset) {

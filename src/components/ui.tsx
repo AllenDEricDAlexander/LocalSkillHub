@@ -38,6 +38,7 @@ import {
   showFolder,
   type Kind,
 } from '../platform/api'
+import { useT } from '../i18n'
 
 const topics: Record<string, LucideIcon> = {
   前端: CodeXml,
@@ -74,9 +75,10 @@ export function Alert({ children }: { children: ReactNode }) {
   ) : null
 }
 export function Loading() {
+  const t = useT()
   return (
     <div className="loading" role="status">
-      <LoaderCircle className="spin" size={18} /> 载入中
+      <LoaderCircle className="spin" size={18} /> {t('载入中')}
     </div>
   )
 }
@@ -101,6 +103,7 @@ export function Empty({
   )
 }
 export function CopyPath({ text, directory }: { text: string; directory?: string }) {
+  const t = useT()
   const [done, setDone] = useState(false)
   const { busy, error, run } = useTask()
   return (
@@ -111,8 +114,8 @@ export function CopyPath({ text, directory }: { text: string; directory?: string
         </code>
         <button
           className="icon-btn small"
-          title={done ? '已复制' : '复制路径'}
-          aria-label={done ? '已复制路径' : '复制路径'}
+          title={done ? t('已复制') : t('复制路径')}
+          aria-label={done ? t('已复制路径') : t('复制路径')}
           type="button"
           disabled={busy}
           onClick={() =>
@@ -129,8 +132,8 @@ export function CopyPath({ text, directory }: { text: string; directory?: string
           <button
             className="icon-btn small"
             type="button"
-            aria-label="在文件管理器中打开目录"
-            title="在文件管理器中打开目录"
+            aria-label={t('在文件管理器中打开目录')}
+            title={t('在文件管理器中打开目录')}
             disabled={busy}
             onClick={() => run(() => showFolder(directory))}
           >
@@ -169,6 +172,7 @@ export function PathField({
   hint?: string
 }) {
   const id = useId()
+  const t = useT()
   const { run, error, busy } = useTask()
   function choose(kind: 'folder' | 'toml') {
     void run(async () => {
@@ -196,20 +200,20 @@ export function PathField({
           type="button"
           disabled={disabled || busy}
           onClick={() => choose('folder')}
-          aria-label={label + ' · 选择目录'}
+          aria-label={label + ' · ' + t('选择目录')}
         >
           <FolderOpen />
-          选择目录
+          {t('选择目录')}
         </button>
         {allowToml && (
           <button
             type="button"
             disabled={disabled || busy}
             onClick={() => choose('toml')}
-            aria-label={label + ' · 选择 TOML 文件'}
+            aria-label={label + ' · ' + t('选择 TOML 文件')}
           >
             <FileText />
-            选择 TOML
+            {t('选择 TOML')}
           </button>
         )}
       </div>
@@ -226,6 +230,7 @@ export function WorkspaceChooser({
   switching?: boolean
   disabled?: boolean
 }) {
+  const t = useT()
   const { run, busy, error } = useTask()
   return (
     <div className="workspace-picker">
@@ -237,25 +242,25 @@ export function WorkspaceChooser({
           onClick={() => run(selectWorkspace)}
         >
           {busy ? <LoaderCircle className="spin" /> : <FolderOpen />}
-          {switching ? '切换已有资源库' : '打开已有资源库'}
+          {switching ? t('切换已有资源库') : t('打开已有资源库')}
         </button>
         <button
           type="button"
           disabled={disabled || busy}
           onClick={() => run(createLocalWorkspace)}
-          title="在任意文件夹新建纯本地资源库（无需 GitHub 或 Git 仓库）"
+          title={t('在任意文件夹新建纯本地资源库（无需 GitHub 或 Git 仓库）')}
         >
           <FolderPlus />
-          新建本地资源库
+          {t('新建本地资源库')}
         </button>
         <button
           type="button"
           disabled={disabled || busy}
           onClick={() => run(restoreWorkspaceFromBundle)}
-          title="从导出的 .zip 迁移包一键恢复并初始化本地资源库"
+          title={t('从导出的 .zip 迁移包一键恢复并初始化本地资源库')}
         >
           <ArchiveRestore />
-          从迁移包 (.zip) 恢复
+          {t('从迁移包 (.zip) 恢复')}
         </button>
       </div>
       <Alert>{error}</Alert>
@@ -277,6 +282,7 @@ export function Modal({
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const id = useId()
+  const t = useT()
   useEffect(() => {
     const dialog = ref.current!
     dialog.showModal()
@@ -294,7 +300,7 @@ export function Modal({
     >
       <div className="modal-bar">
         <h2 id={id}>{title}</h2>
-        <button type="button" aria-label="关闭" className="icon-btn" disabled={locked} onClick={close}>
+        <button type="button" aria-label={t('关闭')} className="icon-btn" disabled={locked} onClick={close}>
           <X />
         </button>
       </div>
@@ -316,10 +322,11 @@ export function DialogButtons({
   disabled?: boolean
   danger?: boolean
 }) {
+  const t = useT()
   return (
     <footer className="actions">
       <button type="button" disabled={busy} onClick={close}>
-        取消
+        {t('取消')}
       </button>
       <button type="submit" className={danger ? 'danger' : 'primary'} disabled={busy || disabled}>
         {busy && <LoaderCircle className="spin" />}
@@ -340,6 +347,8 @@ export function SearchBox({
   placeholder?: string
   shortcut?: string
 }) {
+  const t = useT()
+  const label = t(placeholder)
   return (
     <div className="search">
       <Search />
@@ -348,8 +357,8 @@ export function SearchBox({
         autoComplete="off"
         value={value}
         onChange={(e) => set(e.target.value)}
-        aria-label={placeholder}
-        placeholder={placeholder}
+        aria-label={label}
+        placeholder={label}
       />
       {shortcut && !value && <kbd aria-hidden="true">{shortcut}</kbd>}
     </div>
@@ -409,23 +418,30 @@ export function PaginationBar({
   onPageChange: (next: number) => void
   onPageSizeChange: (size: number) => void
 }) {
+  const t = useT()
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
   const current = Math.min(Math.max(1, page), totalPages)
+  const unitLabel = t(unit)
   return (
-    <footer className="app-pagination" aria-label="分页导航">
+    <footer className="app-pagination" aria-label={t('分页导航')}>
       <div className="app-pagination-info">
         <span>
-          共 <strong>{total.toLocaleString()}</strong> {unit} · 第 <strong>{current}</strong> / {totalPages} 页
+          {t('共 {total} {unit} · 第 {current} / {totalPages} 页', {
+            total: total.toLocaleString(),
+            unit: unitLabel,
+            current,
+            totalPages,
+          })}
         </span>
         <Select
-          label="每页显示数量"
+          label={t('每页显示数量')}
           value={String(pageSize)}
           disabled={disabled}
           onChange={(v) => onPageSizeChange(Number(v))}
         >
           {pageSizes.map((size) => (
             <option key={size} value={String(size)}>
-              {size} {unit} / 页
+              {t('{size} {unit} / 页', { size, unit: unitLabel })}
             </option>
           ))}
         </Select>
@@ -435,8 +451,8 @@ export function PaginationBar({
           <button
             type="button"
             className="icon-btn"
-            aria-label="首页"
-            title="首页"
+            aria-label={t('首页')}
+            title={t('首页')}
             disabled={current <= 1 || disabled}
             onClick={() => onPageChange(1)}
           >
@@ -448,7 +464,7 @@ export function PaginationBar({
             onClick={() => onPageChange(current - 1)}
           >
             <ChevronLeft />
-            上一页
+            {t('上一页')}
           </button>
           <div className="app-pagination-numbers">
             {buildPageNumbers(current, totalPages).map((item, idx) =>
@@ -475,14 +491,14 @@ export function PaginationBar({
             disabled={current >= totalPages || disabled}
             onClick={() => onPageChange(current + 1)}
           >
-            下一页
+            {t('下一页')}
             <ChevronRight />
           </button>
           <button
             type="button"
             className="icon-btn"
-            aria-label="末页"
-            title="末页"
+            aria-label={t('末页')}
+            title={t('末页')}
             disabled={current >= totalPages || disabled}
             onClick={() => onPageChange(totalPages)}
           >

@@ -7,6 +7,7 @@ import { Alert, DialogButtons, Empty, Modal, PathField, SearchBox, useTask } fro
 import { LinkSyncModal, scopedPlanRows } from './LinkSyncModal'
 import { DeviceBindingsModal, formatOtherDeviceRef, getOtherDeviceProjectRefs } from './DeviceBindingsModal'
 import { Assignments } from './AssignmentsWorkbench'
+import { useT } from '../i18n'
 
 function ProjectForm({
   existing,
@@ -19,6 +20,7 @@ function ProjectForm({
   navigateOnSave?: boolean
   close: () => void
 }) {
+  const t = useT()
   const { refresh, go, data, target } = useHub()
   const [id, setId] = useState(existing?.id || '')
   const [name, setName] = useState(existing?.name || '')
@@ -33,14 +35,14 @@ function ProjectForm({
     [existing, data.devices, data.current_device?.id],
   )
   return (
-    <Modal title={confirm ? '移除项目' : existing ? '编辑项目' : '新建项目'} close={close} locked={busy}>
+    <Modal title={confirm ? t('移除项目') : existing ? t('编辑项目') : t('新建项目')} close={close} locked={busy}>
       <form
         onSubmit={(e) => {
           e.preventDefault()
           void run(async () => {
             if (confirm) {
               await hub('project_remove', { key: id })
-              await refresh('已移除项目配置')
+              await refresh(t('已移除项目配置'))
               close()
               if (target === id) go('projects')
             } else {
@@ -54,12 +56,16 @@ function ProjectForm({
                 },
               )
               if ((projRes?.applied || 0) > 0) {
-                await refresh(`项目配置已保存，并按本机 MAC 自动同步 ${projRes.applied} 条软连接`)
+                await refresh(
+                  t('项目配置已保存，并按本机 MAC 自动同步 {applied} 条软连接', {
+                    applied: projRes.applied || 0,
+                  }),
+                )
                 close()
                 if (!existing || navigateOnSave) go('projects', id)
                 return
               }
-              await refresh('项目配置已保存')
+              await refresh(t('项目配置已保存'))
               close()
               if (!existing || navigateOnSave) go('projects', id)
             }
@@ -69,13 +75,15 @@ function ProjectForm({
         <div className="modal-body">
           {confirm ? (
             <p>
-              移除「{existing?.name}」的分配配置与本机目录绑定（原项目目录内文件不受影响）。若仍有受管软链接，请先取消分配并同步清理。
+              {t('移除「{name}」的分配配置与本机目录绑定（原项目目录内文件不受影响）。若仍有受管软链接，请先取消分配并同步清理。', {
+                name: existing?.name || '',
+              })}
             </p>
           ) : (
             <>
               <div className="fields">
                 <label>
-                  项目 ID
+                  {t('项目 ID')}
                   <input
                     required
                     maxLength={64}
@@ -84,24 +92,27 @@ function ProjectForm({
                     value={id}
                     autoFocus={!existing}
                     onChange={(e) => setId(e.target.value)}
-                    placeholder="例如 my-project"
+                    placeholder={t('例如 my-project')}
                   />
                 </label>
                 <label>
-                  显示名称
+                  {t('显示名称')}
                   <input
                     value={name}
                     maxLength={128}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="默认使用项目 ID"
+                    placeholder={t('默认使用项目 ID')}
                   />
                 </label>
               </div>
               <PathField
                 label={
                   data.current_device
-                    ? `本机项目目录 · 当前设备 MAC (${data.current_device.mac} · ${data.current_device.platform})`
-                    : '本机项目目录'
+                    ? t('本机项目目录 · 当前设备 MAC ({mac} · {platform})', {
+                        mac: data.current_device.mac,
+                        platform: data.current_device.platform,
+                      })
+                    : t('本机项目目录')
                 }
                 value={path}
                 onChange={setPath}
@@ -111,8 +122,11 @@ function ProjectForm({
                 }
                 hint={
                   data.current_device
-                    ? `路径按当前设备 MAC (${data.current_device.mac} · ${data.current_device.platform}) 记录在 targets/devices.toml 并随 Git 同步；换设备后独立绑定本机路径并自动同步软连接。`
-                    : '路径仅保存在本机。绑定目录后，保存分配即可自动创建或清理工具软链接。'
+                    ? t('路径按当前设备 MAC ({mac} · {platform}) 记录在 targets/devices.toml 并随 Git 同步；换设备后独立绑定本机路径并自动同步软连接。', {
+                        mac: data.current_device.mac,
+                        platform: data.current_device.platform,
+                      })
+                    : t('路径仅保存在本机。绑定目录后，保存分配即可自动创建或清理工具软链接。')
                 }
               />
               {otherDeviceRefs.length > 0 && (
@@ -125,7 +139,7 @@ function ProjectForm({
               {existing && (
                 <button className="danger-text link" type="button" onClick={() => setConfirm(true)}>
                   <Trash2 />
-                  移除项目
+                  {t('移除项目')}
                 </button>
               )}
             </>
@@ -136,7 +150,7 @@ function ProjectForm({
           close={close}
           busy={busy}
           danger={confirm}
-          action={confirm ? '确认移除' : existing ? '保存修改' : '新建项目'}
+          action={confirm ? t('确认移除') : existing ? t('保存修改') : t('新建项目')}
         />
       </form>
     </Modal>
@@ -144,10 +158,11 @@ function ProjectForm({
 }
 
 export function Projects() {
+  const t = useT()
   const { data, go, target, refresh } = useHub()
   const { busy, error, run } = useTask()
   const projects = data.targets.slice(1)
-  const active = projects.find((t) => t.id === target)
+  const active = projects.find((project) => project.id === target)
   const [dialog, setDialog] = useState<{
     mode: 'create' | 'edit' | 'delete'
     project?: Project
@@ -156,9 +171,9 @@ export function Projects() {
   const [linkModal, setLinkModal] = useState<{
     open: boolean
     scope: string
-    title: string
+    projectName?: string
     result?: ActionResult
-  }>({ open: false, scope: 'projects', title: '项目链接状态与同步' })
+  }>({ open: false, scope: 'projects' })
   const [deviceModalOpen, setDeviceModalOpen] = useState(false)
   const [projectQuery, setProjectQuery] = useState('')
   const unboundCount = useMemo(() => projects.filter((p) => !p.path).length, [projects])
@@ -180,7 +195,7 @@ export function Projects() {
   const totalAssignedAcrossProjects = useMemo(
     () =>
       projects.reduce(
-        (sum, p) => sum + new Set(tools.flatMap((t) => assignedIds(p.assignments, t))).size,
+        (sum, p) => sum + new Set(tools.flatMap((tool) => assignedIds(p.assignments, tool))).size,
         0,
       ),
     [projects],
@@ -191,7 +206,7 @@ export function Projects() {
     const q = projectQuery.trim().toLowerCase()
     if (!q) return projects
     return projects.filter((p) => {
-      const ids = [...new Set(tools.flatMap((t) => assignedIds(p.assignments, t)))]
+      const ids = [...new Set(tools.flatMap((tool) => assignedIds(p.assignments, tool)))]
       const skillNames = ids.map((id) => assetById.get(id)?.name || id).join(' ')
       const activeGroupsSearch = dirGroups
         .filter((g) => groupAssignedIds(p.assignments, g.tools).length > 0)
@@ -206,7 +221,7 @@ export function Projects() {
   function quickSyncAllProjects() {
     if (!pendingAll.length) return
     if (pendingAll.some((r) => r.action === 'adopt')) {
-      setLinkModal({ open: true, scope: 'projects', title: '项目链接状态与同步' })
+      setLinkModal({ open: true, scope: 'projects' })
       return
     }
     void run(async () => {
@@ -216,10 +231,10 @@ export function Projects() {
       })
       if (res.errors.length) {
         await refresh()
-        setLinkModal({ open: true, scope: 'projects', title: '项目链接状态与同步', result: res })
+        setLinkModal({ open: true, scope: 'projects', result: res })
         return
       }
-      await refresh(`已同步 ${res.applied} 项项目链接`)
+      await refresh(t('已同步 {count} 项项目链接', { count: res.applied }))
     })
   }
 
@@ -249,11 +264,16 @@ export function Projects() {
         }
       }
       if (matchedCount === 0) {
-        await refresh('所选父目录下未找到同名项目文件夹，请单独绑定路径')
+        await refresh(t('所选父目录下未找到同名项目文件夹，请单独绑定路径'))
       } else if (synced > 0) {
-        await refresh(`已批量匹配 ${matchedCount} 个本机项目目录，并自动同步 ${synced} 条软连接`)
+        await refresh(
+          t('已批量匹配 {matched} 个本机项目目录，并自动同步 {synced} 条软连接', {
+            matched: matchedCount,
+            synced,
+          }),
+        )
       } else {
-        await refresh(`已批量匹配 ${matchedCount} 个本机项目目录`)
+        await refresh(t('已批量匹配 {matched} 个本机项目目录', { matched: matchedCount }))
       }
     })
   }
@@ -270,22 +290,22 @@ export function Projects() {
         <section className="wb-assignment-shell wb-projects-overview">
           <header className="wb-topbar">
             <div className="wb-topbar-main">
-              <h1>项目管理</h1>
-              <div className="wb-inline-metrics" aria-label="项目概览统计">
+              <h1>{t('项目管理')}</h1>
+              <div className="wb-inline-metrics" aria-label={t('项目概览统计')}>
                 <span>
-                  <strong>{projects.length}</strong> 个项目
+                  <strong>{projects.length}</strong> {t('个项目')}
                 </span>
                 <i className="wb-sep" aria-hidden="true">
                   ·
                 </i>
                 <span>
-                  已分配 <strong>{totalAssignedAcrossProjects}</strong> 项
+                  {t('已分配')} <strong>{totalAssignedAcrossProjects}</strong> {t('项')}
                 </span>
                 <i className="wb-sep" aria-hidden="true">
                   ·
                 </i>
                 <span className={pendingAll.length > 0 ? 'is-accent' : undefined}>
-                  待同步 <strong>{pendingAll.length}</strong> 项
+                  {t('待同步')} <strong>{pendingAll.length}</strong> {t('项')}
                 </span>
                 {conflictAll.length > 0 && (
                   <>
@@ -293,7 +313,7 @@ export function Projects() {
                       ·
                     </i>
                     <span className="is-danger">
-                      冲突 <strong>{conflictAll.length}</strong> 项
+                      {t('冲突')} <strong>{conflictAll.length}</strong> {t('项')}
                     </span>
                   </>
                 )}
@@ -304,10 +324,14 @@ export function Projects() {
                   className="wb-device-pill"
                   disabled={busy}
                   onClick={() => setDeviceModalOpen(true)}
-                  title={`点击管理多设备 MAC 路径绑定（当前设备 ${data.current_device.name} · ${data.current_device.platform} · MAC ${data.current_device.mac}，通过 targets/devices.toml 自动同步）`}
+                  title={t('点击管理多设备 MAC 路径绑定（当前设备 {name} · {platform} · MAC {mac}，通过 targets/devices.toml 自动同步）', {
+                    name: data.current_device.name,
+                    platform: data.current_device.platform,
+                    mac: data.current_device.mac,
+                  })}
                 >
                   <Cpu aria-hidden="true" />
-                  <span>本机 {data.current_device.name}</span>
+                  <span>{t('本机 {name}', { name: data.current_device.name })}</span>
                   <i className="wb-sep" aria-hidden="true">
                     ·
                   </i>
@@ -317,7 +341,7 @@ export function Projects() {
                       <i className="wb-sep" aria-hidden="true">
                         ·
                       </i>
-                      <span>{data.devices!.length} 台设备</span>
+                      <span>{t('{count} 台设备', { count: data.devices!.length })}</span>
                     </>
                   )}
                 </button>
@@ -328,7 +352,7 @@ export function Projects() {
                 <SearchBox
                   value={projectQuery}
                   set={setProjectQuery}
-                  placeholder="搜索项目、目录、兼容工具或资源…"
+                  placeholder={t('搜索项目、目录、兼容工具或资源…')}
                 />
               )}
               {unboundCount > 0 && (
@@ -337,10 +361,12 @@ export function Projects() {
                   className="compact wb-batch-match-btn"
                   disabled={busy}
                   onClick={batchMatchLocalDirectories}
-                  title={`选择公共父目录，自动匹配 ${unboundCount} 个未绑定项目的本机目录并自动同步软连接`}
+                  title={t('选择公共父目录，自动匹配 {count} 个未绑定项目的本机目录并自动同步软连接', {
+                    count: unboundCount,
+                  })}
                 >
                   {busy ? <LoaderCircle className="spin" /> : <FolderOpen />}
-                  批量匹配本机目录
+                  {t('批量匹配本机目录')}
                   <span className="wb-badge-num">{unboundCount}</span>
                 </button>
               )}
@@ -355,9 +381,7 @@ export function Projects() {
                       : '')
                 }
                 disabled={busy}
-                onClick={() =>
-                  setLinkModal({ open: true, scope: 'projects', title: '项目链接状态与同步' })
-                }
+                onClick={() => setLinkModal({ open: true, scope: 'projects' })}
               >
                 <i
                   className={
@@ -372,7 +396,7 @@ export function Projects() {
                   }
                   aria-hidden="true"
                 />
-                链接状态
+                {t('链接状态')}
                 {conflictAll.length > 0 ? (
                   <span className="wb-badge-num danger">{conflictAll.length}</span>
                 ) : pendingAll.length > 0 ? (
@@ -389,7 +413,7 @@ export function Projects() {
                   onClick={quickSyncAllProjects}
                 >
                   {busy ? <LoaderCircle className="spin" /> : <RefreshCw />}
-                  一键同步 ({pendingAll.length})
+                  {t('一键同步 ({count})', { count: pendingAll.length })}
                 </button>
               )}
               <button
@@ -398,7 +422,7 @@ export function Projects() {
                 onClick={() => setDialog({ mode: 'create' })}
               >
                 <Plus />
-                新建项目
+                {t('新建项目')}
               </button>
             </div>
           </header>
@@ -412,24 +436,24 @@ export function Projects() {
           <div className="wb-scroll">
             {projects.length ? (
               filteredProjects.length ? (
-                <div className="wb-proj-table" role="table" aria-label="项目列表">
+                <div className="wb-proj-table" role="table" aria-label={t('项目列表')}>
                   <div className="wb-proj-head" role="row">
-                    <span role="columnheader">项目名称</span>
-                    <span role="columnheader">本机目录</span>
-                    <span role="columnheader">生效目录与兼容工具</span>
+                    <span role="columnheader">{t('项目名称')}</span>
+                    <span role="columnheader">{t('本机目录')}</span>
+                    <span role="columnheader">{t('生效目录与兼容工具')}</span>
                     <span role="columnheader" className="num">
-                      已分配
+                      {t('已分配')}
                     </span>
-                    <span role="columnheader">链接状态</span>
+                    <span role="columnheader">{t('链接状态')}</span>
                     <span role="columnheader" className="act">
-                      操作
+                      {t('操作')}
                     </span>
                   </div>
-                  {filteredProjects.map((t) => {
+                  {filteredProjects.map((proj) => {
                     const uniqueIds = [
-                      ...new Set(tools.flatMap((key) => assignedIds(t.assignments, key))),
+                      ...new Set(tools.flatMap((key) => assignedIds(proj.assignments, key))),
                     ]
-                    const pRows = data.plan.filter((r) => r.target_id === t.id)
+                    const pRows = data.plan.filter((r) => r.target_id === proj.id)
                     const pPending = pRows.filter(actionable).length
                     const pConflict = pRows.filter((r) => r.action === 'conflict').length
                     const pKeep = pRows.filter(
@@ -437,7 +461,7 @@ export function Projects() {
                     ).length
                     const activeDirEntries = dirGroups
                       .map((group) => {
-                        const idsInGroup = groupAssignedIds(t.assignments, group.tools)
+                        const idsInGroup = groupAssignedIds(proj.assignments, group.tools)
                         const skillCount = idsInGroup.filter((id) => !id.startsWith('subagent/')).length
                         const subagentCount = idsInGroup.length - skillCount
                         return {
@@ -449,45 +473,49 @@ export function Projects() {
                       })
                       .filter((item) => item.count > 0)
                     const subGroupCount = new Set(
-                      tools.flatMap((key) => assignedIds(t.group_assignments || {}, key)),
+                      tools.flatMap((key) => assignedIds(proj.group_assignments || {}, key)),
                     ).size
-                    const otherDeviceRefs = !t.path
-                      ? getOtherDeviceProjectRefs(t.id, data.devices, data.current_device?.id)
+                    const otherDeviceRefs = !proj.path
+                      ? getOtherDeviceProjectRefs(proj.id, data.devices, data.current_device?.id)
                       : []
 
                     return (
                       <div
                         className="wb-proj-row"
                         role="row"
-                        key={t.id}
-                        onClick={() => go('projects', t.id)}
+                        key={proj.id}
+                        onClick={() => go('projects', proj.id)}
                       >
                         <div className="wb-proj-cell-name" role="cell">
                           <Folder className="wb-proj-icon" aria-hidden="true" />
                           <div className="wb-proj-name-text">
                             <a
-                              href={'#/projects/' + t.id}
+                              href={'#/projects/' + proj.id}
                               className="wb-proj-link"
                               onClick={(e) => e.stopPropagation()}
                             >
-                              {t.name}
+                              {proj.name}
                             </a>
-                            {t.name !== t.id && <code className="wb-proj-slug">{t.id}</code>}
+                            {proj.name !== proj.id && <code className="wb-proj-slug">{proj.id}</code>}
                           </div>
                         </div>
 
                         <div className="wb-proj-cell-path" role="cell">
-                          {t.path ? (
+                          {proj.path ? (
                             <code
                               className="wb-mono-path"
                               dir="ltr"
                               title={
                                 data.current_device
-                                  ? `${t.path}（当前设备 MAC: ${data.current_device.mac} · ${data.current_device.platform} · targets/devices.toml）`
-                                  : t.path
+                                  ? t('{path}（当前设备 MAC: {mac} · {platform} · targets/devices.toml）', {
+                                      path: proj.path,
+                                      mac: data.current_device.mac,
+                                      platform: data.current_device.platform,
+                                    })
+                                  : proj.path
                               }
                             >
-                              {t.path}
+                              {proj.path}
                             </code>
                           ) : (
                             <div className="wb-proj-unbound-stack">
@@ -496,11 +524,11 @@ export function Projects() {
                                 className="wb-bind-trigger"
                                 onClick={(e) => {
                                   e.stopPropagation()
-                                  setDialog({ mode: 'edit', project: t, stayInList: true })
+                                  setDialog({ mode: 'edit', project: proj, stayInList: true })
                                 }}
                               >
                                 <Link2Off />
-                                绑定目录
+                                {t('绑定目录')}
                               </button>
                               {otherDeviceRefs.length > 0 && (
                                 <small
@@ -521,17 +549,33 @@ export function Projects() {
                                 const onlySubagents = skillCount === 0 && subagentCount > 0
                                 const dirText = onlySubagents
                                   ? '.codex/agents'
-                                  : group.dir || '待配置目录'
+                                  : group.dir || t('待配置目录')
                                 const compatText = onlySubagents
-                                  ? `Codex Subagent · ${subagentCount} 项`
+                                  ? t('Codex Subagent · {count} 项', { count: subagentCount })
                                   : group.isShared
-                                    ? `通用（${group.shortToolsHint}）· ${count} 项`
-                                    : `${toolNames[group.primaryTool]} · ${count} 项`
+                                    ? t('通用（{tools}）· {count} 项', {
+                                        tools: group.shortToolsHint,
+                                        count,
+                                      })
+                                    : t('{tool} · {count} 项', {
+                                        tool: toolNames[group.primaryTool],
+                                        count,
+                                      })
                                 const hoverTitle = onlySubagents
-                                  ? `.codex/agents：Codex Subagent · ${subagentCount} 项`
+                                  ? t('.codex/agents：Codex Subagent · {count} 项', {
+                                      count: subagentCount,
+                                    })
                                   : group.isShared
-                                    ? `${dirText} 通用目录：同时兼容 ${group.fullToolsList} · 共 ${count} 项`
-                                    : `${dirText}：${group.fullToolsList} · ${count} 项`
+                                    ? t('{dir} 通用目录：同时兼容 {tools} · 共 {count} 项', {
+                                        dir: dirText,
+                                        tools: group.fullToolsList,
+                                        count,
+                                      })
+                                    : t('{dir}：{tools} · {count} 项', {
+                                        dir: dirText,
+                                        tools: group.fullToolsList,
+                                        count,
+                                      })
                                 return (
                                   <span
                                     key={group.key}
@@ -545,14 +589,16 @@ export function Projects() {
                               })}
                               {subGroupCount > 0 && (
                                 <span className="wb-subtle-tag is-auto">
-                                  +{subGroupCount} 组自动纳入
+                                  {t('+{count} 组自动纳入', { count: subGroupCount })}
                                 </span>
                               )}
                             </div>
                           ) : subGroupCount > 0 ? (
-                            <span className="wb-subtle-tag is-auto">自动纳入 {subGroupCount} 组</span>
+                            <span className="wb-subtle-tag is-auto">
+                              {t('自动纳入 {count} 组', { count: subGroupCount })}
+                            </span>
                           ) : (
-                            <span className="wb-faint-dash">未分配</span>
+                            <span className="wb-faint-dash">{t('未分配')}</span>
                           )}
                         </div>
 
@@ -560,7 +606,7 @@ export function Projects() {
                           <strong className={uniqueIds.length === 0 ? 'is-zero' : undefined}>
                             {uniqueIds.length}
                           </strong>
-                          <span>项</span>
+                          <span>{t('项')}</span>
                         </div>
 
                         <div className="wb-proj-cell-status" role="cell">
@@ -572,13 +618,13 @@ export function Projects() {
                                 e.stopPropagation()
                                 setLinkModal({
                                   open: true,
-                                  scope: t.id,
-                                  title: `${t.name} · 链接状态与同步`,
+                                  scope: proj.id,
+                                  projectName: proj.name,
                                 })
                               }}
                             >
                               <i className="wb-dot red" aria-hidden="true" />
-                              {pConflict} 项冲突
+                              {t('{count} 项冲突', { count: pConflict })}
                             </button>
                           ) : pPending > 0 ? (
                             <button
@@ -588,23 +634,23 @@ export function Projects() {
                                 e.stopPropagation()
                                 setLinkModal({
                                   open: true,
-                                  scope: t.id,
-                                  title: `${t.name} · 链接状态与同步`,
+                                  scope: proj.id,
+                                  projectName: proj.name,
                                 })
                               }}
                             >
                               <i className="wb-dot blue" aria-hidden="true" />
-                              {pPending} 项待同步
+                              {t('{count} 项待同步', { count: pPending })}
                             </button>
-                          ) : !t.path && uniqueIds.length > 0 ? (
+                          ) : !proj.path && uniqueIds.length > 0 ? (
                             <span className="wb-status-inline">
                               <i className="wb-dot gold" aria-hidden="true" />
-                              待绑定目录
+                              {t('待绑定目录')}
                             </span>
                           ) : pKeep > 0 ? (
                             <span className="wb-status-inline is-synced">
                               <i className="wb-dot green" aria-hidden="true" />
-                              已同步
+                              {t('已同步')}
                             </span>
                           ) : (
                             <span className="wb-faint-dash">—</span>
@@ -619,10 +665,10 @@ export function Projects() {
                           <button
                             type="button"
                             className="icon-btn small"
-                            title="编辑项目"
-                            aria-label={'编辑项目 ' + t.name}
+                            title={t('编辑项目')}
+                            aria-label={t('编辑项目 {name}', { name: proj.name })}
                             onClick={() =>
-                              setDialog({ mode: 'edit', project: t, stayInList: true })
+                              setDialog({ mode: 'edit', project: proj, stayInList: true })
                             }
                           >
                             <Pencil />
@@ -630,10 +676,10 @@ export function Projects() {
                           <button
                             type="button"
                             className="icon-btn small wb-icon-danger"
-                            title="移除项目"
-                            aria-label={'移除项目 ' + t.name}
+                            title={t('移除项目')}
+                            aria-label={t('移除项目 {name}', { name: proj.name })}
                             onClick={() =>
-                              setDialog({ mode: 'delete', project: t, stayInList: true })
+                              setDialog({ mode: 'delete', project: proj, stayInList: true })
                             }
                           >
                             <Trash2 />
@@ -646,19 +692,19 @@ export function Projects() {
               ) : (
                 <Empty
                   icon={<Folder />}
-                  title="没有匹配的项目"
-                  description="换个项目名称、目录路径、兼容工具（如 Antigravity / Codex）或已用资源关键词试试。"
+                  title={t('没有匹配的项目')}
+                  description={t('换个项目名称、目录路径、兼容工具（如 Antigravity / Codex）或已用资源关键词试试。')}
                 >
                   <button type="button" onClick={() => setProjectQuery('')}>
-                    清除搜索
+                    {t('清除搜索')}
                   </button>
                 </Empty>
               )
             ) : (
               <Empty
                 icon={<FolderPlus />}
-                title="还没有项目"
-                description="新建项目以按生效目录（如通用的 .agents/skills 或独立的 .claude/skills）管理项目级 Skill 与软链接。"
+                title={t('还没有项目')}
+                description={t('新建项目以按生效目录（如通用的 .agents/skills 或独立的 .claude/skills）管理项目级 Skill 与软链接。')}
               >
                 <button
                   type="button"
@@ -666,7 +712,7 @@ export function Projects() {
                   onClick={() => setDialog({ mode: 'create' })}
                 >
                   <Plus />
-                  新建项目
+                  {t('新建项目')}
                 </button>
               </Empty>
             )}
@@ -684,7 +730,11 @@ export function Projects() {
       {linkModal.open && (
         <LinkSyncModal
           scopeMode={linkModal.scope}
-          title={linkModal.title}
+          title={
+            linkModal.projectName
+              ? t('{name} · 链接状态与同步', { name: linkModal.projectName })
+              : t('项目链接状态与同步')
+          }
           initialResult={linkModal.result}
           close={() => setLinkModal((prev) => ({ ...prev, open: false }))}
         />

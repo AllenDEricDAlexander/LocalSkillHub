@@ -24,6 +24,7 @@ import {
 } from '../platform/api'
 import { groupResources, type ResourceGroup } from '../library/catalog'
 import { useHub } from '../app/state'
+import { useT } from '../i18n'
 import { Alert, DialogButtons, Modal, ResourceIcon, SearchBox } from './ui'
 
 export function ToolOrderModal({
@@ -34,6 +35,7 @@ export function ToolOrderModal({
   onSaved?: () => void | Promise<void>
 }) {
   const { data, refresh, notify } = useHub()
+  const t = useT()
   const [draft, setDraft] = useState<Tool[]>(() => orderedTools(data.order))
   const [hidden, setHidden] = useState<Set<Tool>>(() => hiddenToolsSet(data.order))
   const [dragIdx, setDragIdx] = useState<number | null>(null)
@@ -105,8 +107,11 @@ export function ToolOrderModal({
       await onSaved?.()
       notify(
         hiddenList.length > 0
-          ? `已更新全局工具设置（显示 ${draft.length - hiddenList.length} 款，隐藏 ${hiddenList.length} 款）`
-          : '全局工具顺序与显示设置已生效',
+          ? t('已更新全局工具设置（显示 {visible} 款，隐藏 {hidden} 款）', {
+              visible: draft.length - hiddenList.length,
+              hidden: hiddenList.length,
+            })
+          : t('全局工具顺序与显示设置已生效'),
       )
       close()
     } catch (err) {
@@ -119,13 +124,15 @@ export function ToolOrderModal({
   let visibleRank = 0
 
   return (
-    <Modal wide title="全局工具排序与显示管理（全站生效）" close={close} locked={busy}>
+    <Modal wide title={t('全局工具排序与显示管理（全站生效）')} close={close} locked={busy}>
       <form onSubmit={submit}>
         <div className="modal-body">
           <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
             <small>
-              当前显示 <strong>{visibleCount}</strong> 款工具，已隐藏{' '}
-              <strong>{hidden.size}</strong> 款。隐藏不会删除已有配置或软链接，可随时恢复显示。
+              {t('当前显示 {visible} 款工具，已隐藏 {hidden} 款。隐藏不会删除已有配置或软链接，可随时恢复显示。', {
+                visible: visibleCount,
+                hidden: hidden.size,
+              })}
             </small>
             <div className="buttons">
               <button
@@ -133,10 +140,10 @@ export function ToolOrderModal({
                 className="mgmt-compact-btn"
                 disabled={busy}
                 onClick={keepUsedOnly}
-                title="一键隐藏当前未分配任何 Skill 的工具，只保留在用工具"
+                title={t('一键隐藏当前未分配任何 Skill 的工具，只保留在用工具')}
               >
                 <Eye size={13} />
-                <span>仅显示已用工具</span>
+                <span>{t('仅显示已用工具')}</span>
               </button>
               {hidden.size > 0 && (
                 <button
@@ -145,7 +152,7 @@ export function ToolOrderModal({
                   disabled={busy}
                   onClick={() => setHidden(new Set())}
                 >
-                  全部显示
+                  {t('全部显示')}
                 </button>
               )}
               <button
@@ -153,10 +160,10 @@ export function ToolOrderModal({
                 className="mgmt-compact-btn"
                 disabled={busy}
                 onClick={sortActiveFirst}
-                title="按显示状态与已分配的 Skill 数量从高到低自动排列"
+                title={t('按显示状态与已分配的 Skill 数量从高到低自动排列')}
               >
                 <Sparkles size={13} />
-                <span>常用置前</span>
+                <span>{t('常用置前')}</span>
               </button>
               <button
                 type="button"
@@ -168,12 +175,12 @@ export function ToolOrderModal({
                 }}
               >
                 <RotateCcw size={13} />
-                <span>恢复默认</span>
+                <span>{t('恢复默认')}</span>
               </button>
             </div>
           </div>
 
-          <div className="sortable-list" role="list" aria-label="工具顺序与显示列表">
+          <div className="sortable-list" role="list" aria-label={t('工具顺序与显示列表')}>
             {draft.map((tool, idx) => {
               const count = usageCounts[tool]
               const isHidden = hidden.has(tool)
@@ -211,9 +218,11 @@ export function ToolOrderModal({
                     <span className="sortable-grip" aria-hidden="true">
                       <GripVertical size={14} />
                     </span>
-                    <code className="sortable-rank">{isHidden ? '隐藏' : `#${visibleRank}`}</code>
+                    <code className="sortable-rank">{isHidden ? t('隐藏') : `#${visibleRank}`}</code>
                     <strong>{toolNames[tool]}</strong>
-                    {count > 0 && <span className="chip blue">已分配 {count}</span>}
+                    {count > 0 && (
+                      <span className="chip blue">{t('已分配 {count}', { count })}</span>
+                    )}
                   </div>
                   <div className="sortable-row-actions">
                     <button
@@ -224,20 +233,20 @@ export function ToolOrderModal({
                       onClick={() => toggleHidden(tool)}
                       title={
                         isHidden
-                          ? `恢复显示 ${toolNames[tool]}`
+                          ? t('恢复显示 {tool}', { tool: toolNames[tool] })
                           : visibleCount <= 1
-                            ? '至少保留 1 个可见工具'
-                            : `在全站界面隐藏 ${toolNames[tool]}`
+                            ? t('至少保留 1 个可见工具')
+                            : t('在全站界面隐藏 {tool}', { tool: toolNames[tool] })
                       }
                     >
                       {isHidden ? <EyeOff size={12.5} /> : <Eye size={12.5} />}
-                      <span>{isHidden ? '已隐藏' : '显示中'}</span>
+                      <span>{isHidden ? t('已隐藏') : t('显示中')}</span>
                     </button>
                     <button
                       type="button"
                       className="icon-btn small"
-                      title="置顶"
-                      aria-label={`置顶 ${toolNames[tool]}`}
+                      title={t('置顶')}
+                      aria-label={t('置顶 {name}', { name: toolNames[tool] })}
                       disabled={busy || idx === 0}
                       onClick={() => setDraft((cur) => moveArrayItem(cur, idx, 0))}
                     >
@@ -246,8 +255,8 @@ export function ToolOrderModal({
                     <button
                       type="button"
                       className="icon-btn small"
-                      title="上移"
-                      aria-label={`上移 ${toolNames[tool]}`}
+                      title={t('上移')}
+                      aria-label={t('上移 {name}', { name: toolNames[tool] })}
                       disabled={busy || idx === 0}
                       onClick={() => setDraft((cur) => moveArrayItem(cur, idx, idx - 1))}
                     >
@@ -256,8 +265,8 @@ export function ToolOrderModal({
                     <button
                       type="button"
                       className="icon-btn small"
-                      title="下移"
-                      aria-label={`下移 ${toolNames[tool]}`}
+                      title={t('下移')}
+                      aria-label={t('下移 {name}', { name: toolNames[tool] })}
                       disabled={busy || idx === draft.length - 1}
                       onClick={() => setDraft((cur) => moveArrayItem(cur, idx, idx + 1))}
                     >
@@ -271,7 +280,7 @@ export function ToolOrderModal({
 
           <Alert>{error}</Alert>
         </div>
-        <DialogButtons close={close} busy={busy} action="保存工具排序与显示设置" />
+        <DialogButtons close={close} busy={busy} action={t('保存工具排序与显示设置')} />
       </form>
     </Modal>
   )
@@ -285,6 +294,7 @@ export function AssetOrderModal({
   onSaved?: () => void
 }) {
   const { data, refresh, notify } = useHub()
+  const t = useT()
   const [tab, setTab] = useState<'assets' | 'groups'>('assets')
   const [query, setQuery] = useState('')
   const [assetDraft, setAssetDraft] = useState<Asset[]>(() => [...data.assets])
@@ -327,7 +337,7 @@ export function AssetOrderModal({
       await hub('order_save', { reset: tab })
       await refresh()
       onSaved?.()
-      notify(tab === 'assets' ? '已恢复默认资源顺序' : '已恢复默认分组顺序')
+      notify(tab === 'assets' ? t('已恢复默认资源顺序') : t('已恢复默认分组顺序'))
       close()
     } catch (err) {
       setError(errorText(err))
@@ -347,7 +357,7 @@ export function AssetOrderModal({
       })
       await refresh()
       onSaved?.()
-      notify('全局资源与分组排序已保存生效')
+      notify(t('全局资源与分组排序已保存生效'))
       close()
     } catch (err) {
       setError(errorText(err))
@@ -359,7 +369,7 @@ export function AssetOrderModal({
   const searching = tab === 'assets' && query.trim() !== ''
 
   return (
-    <Modal wide title="全局资源与分组排序（全站生效）" close={close} locked={busy}>
+    <Modal wide title={t('全局资源与分组排序（全站生效）')} close={close} locked={busy}>
       <form onSubmit={submit}>
         <div className="modal-body">
           <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
@@ -384,7 +394,7 @@ export function AssetOrderModal({
                   setOverIdx(null)
                 }}
               >
-                资源分组 ({groupDraft.length})
+                {t('资源分组')} ({groupDraft.length})
               </button>
             </div>
 
@@ -396,7 +406,7 @@ export function AssetOrderModal({
                   disabled={busy}
                   onClick={sortAssetsByName}
                 >
-                  按名称 A–Z 重排
+                  {t('按名称 A–Z 重排')}
                 </button>
               )}
               <button
@@ -406,7 +416,7 @@ export function AssetOrderModal({
                 onClick={() => void resetCurrentTab()}
               >
                 <RotateCcw size={13} />
-                <span>重置当前项默认</span>
+                <span>{t('重置当前项默认')}</span>
               </button>
             </div>
           </div>
@@ -415,12 +425,12 @@ export function AssetOrderModal({
             <SearchBox
               value={query}
               set={setQuery}
-              placeholder="搜索资源名称或 ID（搜索时可直接点击「置顶」快速提权）"
+              placeholder={t('搜索资源名称或 ID（搜索时可直接点击「置顶」快速提权）')}
             />
           )}
 
           {tab === 'assets' ? (
-            <div className="sortable-list" role="list" aria-label="资源排序列表">
+            <div className="sortable-list" role="list" aria-label={t('资源排序列表')}>
               {filteredAssets.map(({ item, idx }) => (
                 <div
                   key={item.id}
@@ -463,13 +473,13 @@ export function AssetOrderModal({
                     {item.kind === 'subagent' && (
                       <span className="chip">{kindNames[item.kind]}</span>
                     )}
-                    <small>{item.category || '未分类'}</small>
+                    <small>{t(item.category || '未分类')}</small>
                   </div>
                   <div className="sortable-row-actions">
                     <button
                       type="button"
                       className="icon-btn small"
-                      title="置顶到第 1 位"
+                      title={t('置顶到第 1 位')}
                       disabled={busy || idx === 0}
                       onClick={() => setAssetDraft((cur) => moveArrayItem(cur, idx, 0))}
                     >
@@ -478,7 +488,7 @@ export function AssetOrderModal({
                     <button
                       type="button"
                       className="icon-btn small"
-                      title="上移"
+                      title={t('上移')}
                       disabled={busy || idx === 0}
                       onClick={() => setAssetDraft((cur) => moveArrayItem(cur, idx, idx - 1))}
                     >
@@ -487,7 +497,7 @@ export function AssetOrderModal({
                     <button
                       type="button"
                       className="icon-btn small"
-                      title="下移"
+                      title={t('下移')}
                       disabled={busy || idx === assetDraft.length - 1}
                       onClick={() => setAssetDraft((cur) => moveArrayItem(cur, idx, idx + 1))}
                     >
@@ -498,7 +508,7 @@ export function AssetOrderModal({
               ))}
             </div>
           ) : (
-            <div className="sortable-list" role="list" aria-label="分组排序列表">
+            <div className="sortable-list" role="list" aria-label={t('分组排序列表')}>
               {groupDraft.map((group, idx) => (
                 <div
                   key={group.key}
@@ -533,14 +543,14 @@ export function AssetOrderModal({
                     </span>
                     <code className="sortable-rank">#{idx + 1}</code>
                     <strong>{group.title}</strong>
-                    <span className="chip">{group.custom ? '本地分组' : group.source}</span>
-                    <small>{group.assets.length} 项</small>
+                    <span className="chip">{group.custom ? t('本地分组') : t(group.source)}</span>
+                    <small>{t('{count} 项', { count: group.assets.length })}</small>
                   </div>
                   <div className="sortable-row-actions">
                     <button
                       type="button"
                       className="icon-btn small"
-                      title="置顶"
+                      title={t('置顶')}
                       disabled={busy || idx === 0}
                       onClick={() => setGroupDraft((cur) => moveArrayItem(cur, idx, 0))}
                     >
@@ -549,7 +559,7 @@ export function AssetOrderModal({
                     <button
                       type="button"
                       className="icon-btn small"
-                      title="上移"
+                      title={t('上移')}
                       disabled={busy || idx === 0}
                       onClick={() => setGroupDraft((cur) => moveArrayItem(cur, idx, idx - 1))}
                     >
@@ -558,7 +568,7 @@ export function AssetOrderModal({
                     <button
                       type="button"
                       className="icon-btn small"
-                      title="下移"
+                      title={t('下移')}
                       disabled={busy || idx === groupDraft.length - 1}
                       onClick={() => setGroupDraft((cur) => moveArrayItem(cur, idx, idx + 1))}
                     >
@@ -572,7 +582,7 @@ export function AssetOrderModal({
 
           <Alert>{error}</Alert>
         </div>
-        <DialogButtons close={close} busy={busy} action="保存全局排序" />
+        <DialogButtons close={close} busy={busy} action={t('保存全局排序')} />
       </form>
     </Modal>
   )

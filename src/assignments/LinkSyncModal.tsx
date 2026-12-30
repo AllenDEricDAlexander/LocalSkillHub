@@ -3,6 +3,7 @@ import { AlertTriangle, ChevronDown, Link2, LoaderCircle, RefreshCw } from 'luci
 import { actionable, actionLabels, hub, linkedToolNames, linkTools, toolNames, tools, type ActionResult, type LinkRow, type Tool } from '../platform/api'
 import { useHub } from '../app/state'
 import { Alert, CopyPath, Empty, Modal, Select, useTask } from '../components/ui'
+import { useT } from '../i18n'
 
 export function scopedPlanRows(plan: LinkRow[], scopeMode: 'global' | 'projects' | string) {
   if (scopeMode === 'global') return plan.filter((row) => row.target_id === 'global')
@@ -28,6 +29,7 @@ export function LinkSyncModal({
   initialResult?: ActionResult
   close: () => void
 }) {
+  const t = useT()
   const { data, refresh } = useHub()
   const { busy, error, run } = useTask()
   const allRows = useMemo(() => scopedPlanRows(data.plan, scopeMode), [data.plan, scopeMode])
@@ -60,10 +62,10 @@ export function LinkSyncModal({
 
   const activeTools = useMemo(() => {
     return tools
-      .map((t) => ({
-        tool: t,
-        name: toolNames[t],
-        count: allRows.filter((r) => linkTools(r).includes(t)).length,
+      .map((tool) => ({
+        tool,
+        name: toolNames[tool],
+        count: allRows.filter((r) => linkTools(r).includes(tool)).length,
       }))
       .filter((item) => item.count > 0)
   }, [allRows])
@@ -107,7 +109,7 @@ export function LinkSyncModal({
               await refresh()
               return
             }
-            await refresh(`已同步 ${response.applied} 项本机链接`)
+            await refresh(t('已同步 {count} 项本机链接', { count: response.applied }))
             close()
           })
         }}
@@ -115,7 +117,11 @@ export function LinkSyncModal({
         <div className="modal-body link-sync-modal">
           {result && (
             <Alert>
-              已完成 {result.applied} 项，失败 {result.failed} 项：{'\n'}
+              {t('已完成 {applied} 项，失败 {failed} 项：', {
+                applied: result.applied,
+                failed: result.failed,
+              })}
+              {'\n'}
               {result.errors.join('\n')}
             </Alert>
           )}
@@ -123,21 +129,21 @@ export function LinkSyncModal({
             <div className="link-sync-notice gold">
               <AlertTriangle size={15} />
               <span>
-                接管原件会先将目标路径现有文件备份至 <code>.local/backups/</code>，再创建指向资源库的软链接。
+                {t('接管原件会先将目标路径现有文件备份至 .local/backups/，再创建指向资源库的软链接。')}
               </span>
             </div>
           )}
           {removing && (
             <div className="link-sync-notice">
-              <span>移除操作仅清理受管软链接，资源库内的原文件完整保留。</span>
+              <span>{t('移除操作仅清理受管软链接，资源库内的原文件完整保留。')}</span>
             </div>
           )}
 
           {allRows.length > 0 && (
             <div className="link-sync-toolbar">
               {scopeMode === 'projects' && targetOptions.length > 1 && (
-                <Select label="按项目筛选" value={targetFilter} onChange={setTargetFilter}>
-                  <option value="">全部项目 ({allRows.length})</option>
+                <Select label={t('按项目筛选')} value={targetFilter} onChange={setTargetFilter}>
+                  <option value="">{t('全部项目 ({count})', { count: allRows.length })}</option>
                   {targetOptions.map(([id, info]) => (
                     <option key={id} value={id}>
                       {info.name} ({info.count})
@@ -146,8 +152,8 @@ export function LinkSyncModal({
                 </Select>
               )}
               {activeTools.length > 1 && (
-                <Select label="按工具筛选" value={toolFilter} onChange={setToolFilter}>
-                  <option value="">全部工具</option>
+                <Select label={t('按工具筛选')} value={toolFilter} onChange={setToolFilter}>
+                  <option value="">{t('全部工具')}</option>
                   {activeTools.map((item) => (
                     <option key={item.tool} value={item.tool}>
                       {item.name} ({item.count})
@@ -155,16 +161,16 @@ export function LinkSyncModal({
                   ))}
                 </Select>
               )}
-              <Select label="按链接状态筛选" value={statusFilter} onChange={setStatusFilter}>
-                <option value="">全部状态 ({allRows.length})</option>
+              <Select label={t('按链接状态筛选')} value={statusFilter} onChange={setStatusFilter}>
+                <option value="">{t('全部状态 ({count})', { count: allRows.length })}</option>
                 {allRows.some(actionable) && (
                   <option value="-actionable">
-                    待同步项 ({allRows.filter(actionable).length})
+                    {t('待同步项 ({count})', { count: allRows.filter(actionable).length })}
                   </option>
                 )}
                 {statusOptions.map(([act, cnt]) => (
                   <option key={act} value={act}>
-                    {actionLabels[act as LinkRow['action']] || act} ({cnt})
+                    {actionLabels[act as LinkRow['action']] ? t(actionLabels[act as LinkRow['action']]) : act} ({cnt})
                   </option>
                 ))}
               </Select>
@@ -183,7 +189,7 @@ export function LinkSyncModal({
                       setSelected(e.target.checked ? [...outside, ...keys] : outside)
                     }}
                   />
-                  全选可同步 ({chosen.length}/{eligible.length})
+                  {t('全选可同步 ({chosen}/{total})', { chosen: chosen.length, total: eligible.length })}
                 </label>
               )}
             </div>
@@ -192,11 +198,11 @@ export function LinkSyncModal({
           {!visible.length ? (
             <Empty
               icon={<Link2 />}
-              title={allRows.length ? '当前筛选下没有链接记录' : '暂无链接项'}
+              title={allRows.length ? t('当前筛选下没有链接记录') : t('暂无链接项')}
               description={
                 allRows.length
-                  ? '切换状态或工具筛选查看其他链接。'
-                  : '分配资源并绑定目录后，这里会展示本机软链接路径与同步状态。'
+                  ? t('切换状态或工具筛选查看其他链接。')
+                  : t('分配资源并绑定目录后，这里会展示本机软链接路径与同步状态。')
               }
             />
           ) : (
@@ -211,7 +217,11 @@ export function LinkSyncModal({
                         <input
                           type="checkbox"
                           disabled={busy}
-                          aria-label={'选择 ' + r.name + ' ' + r.target_name + ' ' + linkedToolNames(r)}
+                          aria-label={t('选择 {name} {target} {tools}', {
+                            name: r.name,
+                            target: r.target_name,
+                            tools: linkedToolNames(r),
+                          })}
                           checked={selected.includes(r.key)}
                           onChange={(e) =>
                             setSelected(
@@ -236,7 +246,7 @@ export function LinkSyncModal({
                       <div className="link-sync-status">
                         <span className={'wb-status-badge ' + r.action}>
                           <i className={'wb-dot ' + linkDotTone(r.action)} aria-hidden="true" />
-                          {actionLabels[r.action]}
+                          {t(actionLabels[r.action])}
                         </span>
                         {r.reason && <small>{r.reason}</small>}
                       </div>
@@ -244,8 +254,8 @@ export function LinkSyncModal({
                         <button
                           type="button"
                           className="icon-btn small"
-                          title="展开查看路径"
-                          aria-label={'查看路径 ' + r.asset_id}
+                          title={t('展开查看路径')}
+                          aria-label={t('查看路径 {id}', { id: r.asset_id })}
                           aria-expanded={expanded === r.key}
                           onClick={() => setExpanded(expanded === r.key ? undefined : r.key)}
                         >
@@ -257,13 +267,13 @@ export function LinkSyncModal({
                       <div className="link-sync-paths">
                         {r.destination && (
                           <div>
-                            <span>目标路径</span>
+                            <span>{t('目标路径')}</span>
                             <CopyPath text={r.destination} />
                           </div>
                         )}
                         {expanded === r.key && r.source && (
                           <div>
-                            <span>库内源路径</span>
+                            <span>{t('库内源路径')}</span>
                             <CopyPath text={r.source} />
                           </div>
                         )}
@@ -278,15 +288,15 @@ export function LinkSyncModal({
         </div>
         <footer className="actions">
           <button type="button" disabled={busy} onClick={handleClose}>
-            关闭
+            {t('关闭')}
           </button>
           <button
             type="button"
             disabled={busy}
-            onClick={() => void run(() => refresh('已重新检查本机链接状态'))}
+            onClick={() => void run(() => refresh(t('已重新检查本机链接状态')))}
           >
             <RefreshCw className={busy ? 'spin' : ''} />
-            重新检查
+            {t('重新检查')}
           </button>
           {eligible.length > 0 && (
             <button
@@ -295,7 +305,7 @@ export function LinkSyncModal({
               disabled={busy || !chosen.length}
             >
               {busy && <LoaderCircle className="spin" />}
-              同步所选链接 ({chosen.length})
+              {t('同步所选链接 ({count})', { count: chosen.length })}
             </button>
           )}
         </footer>

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ArrowUpRight, Bot, CodeXml, FilePlus2, FileText, FolderInput, Plus } from 'lucide-react'
 import type { Asset, Detail, Kind } from '../platform/api'
 import { useHub } from '../app/state'
+import { useT } from '../i18n'
 import { defaults, saveFilters, type ResourceGroup } from './catalog'
 import { useLibraryUpstream } from '../sources/Sources'
 import { CatalogView, readFilters } from './CatalogView'
@@ -15,6 +16,7 @@ type Dialog =
   | { type: 'import' }
   | { type: 'assign'; ids: string[]; group?: ResourceGroup }
 export function Library() {
+  const t = useT()
   const { data, refresh } = useHub()
   const manager = useLibraryUpstream()
   const [created, setCreated] = useState<string[]>([])
@@ -44,29 +46,29 @@ export function Library() {
       {!assets.length ? (
         <div className="start">
           <div className="page-heading">
-            <h1>资源库</h1>
+            <h1>{t('资源库')}</h1>
             <div className="buttons">
               <button type="button" onClick={() => manager.add(initial)}>
-                从上游导入
+                {t('从上游导入')}
               </button>
               <button type="button" className="primary" onClick={() => newResource(initial)}>
                 <Plus />
-                新建本地
+                {t('新建本地')}
               </button>
             </div>
           </div>
           <section className="welcome">
             <div className="welcome-copy">
-              <h2>导入本机已有资源</h2>
-              <p>扫描现有的 Skill 文件夹或 Subagent TOML 文件，集中纳入当前工作区管理。</p>
+              <h2>{t('导入本机已有资源')}</h2>
+              <p>{t('扫描现有的 Skill 文件夹或 Subagent TOML 文件，集中纳入当前工作区管理。')}</p>
               <button type="button" className="primary" onClick={importLocal}>
                 <FolderInput />
-                导入资源
+                {t('导入资源')}
               </button>
             </div>
             <img alt="" className="welcome-art" src="/library.svg" />
           </section>
-          <h2 className="section-title">新建模板</h2>
+          <h2 className="section-title">{t('新建模板')}</h2>
           <div className="starter-grid">
             <button type="button" className="starter" onClick={() => newResource('skill')}>
               <span className="starter-icon">
@@ -74,7 +76,7 @@ export function Library() {
               </span>
               <ArrowUpRight className="arrow" />
               <strong>Skill</strong>
-              <p>用 Markdown 定义可复用的工作流程，支持 Codex、Claude Code 等本机工具。</p>
+              <p>{t('用 Markdown 定义可复用的工作流程，支持 Codex、Claude Code 等本机工具。')}</p>
               <span className="filetype">
                 <FileText />
                 SKILL.md
@@ -86,7 +88,7 @@ export function Library() {
               </span>
               <ArrowUpRight className="arrow" />
               <strong>Subagent</strong>
-              <p>为 Codex 定义专用子代理，配置职责、模型与执行指令。</p>
+              <p>{t('为 Codex 定义专用子代理，配置职责、模型与执行指令。')}</p>
               <span className="filetype">
                 <FilePlus2 />
                 TOML

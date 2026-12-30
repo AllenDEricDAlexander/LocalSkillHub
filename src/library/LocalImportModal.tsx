@@ -2,12 +2,14 @@ import { useState } from 'react'
 import { FolderOpen } from 'lucide-react'
 import { hub, errorText, kindNames, toolNames, tools, supportsKind, type Asset, type Candidate, type Kind, type Tool } from '../platform/api'
 import { useHub } from '../app/state'
+import { useT } from '../i18n'
 import { autoSyncSubscribedAssets } from '../assignments/assignmentModel'
 import { Alert, DialogButtons, Modal, PathField, Select, useTask } from '../components/ui'
 import { globalResourcePath } from '../platform/toolPaths'
 import { GroupField, MetaFields, metadata } from './LocalEditorModal'
 
 export function LocalImportModal({ close, initial }: { close: () => void; initial: Kind }) {
+  const t = useT()
   const { data, refresh } = useHub()
   const { busy, error, run, setError } = useTask()
   const [kind, setKind] = useState<Kind>(initial)
@@ -45,7 +47,7 @@ export function LocalImportModal({ close, initial }: { close: () => void; initia
       const importedIds: string[] = []
       let i = 0
       for (const [path, slug] of Object.entries(selected)) {
-        setProgress('正在导入 ' + ++i + ' / ' + amount)
+        setProgress(t('正在导入 {current} / {total}', { current: ++i, total: amount }))
         try {
           const imported = await hub<Asset>('import_asset', {
             path,
@@ -62,11 +64,11 @@ export function LocalImportModal({ close, initial }: { close: () => void; initia
         }
       }
       setProgress('')
-      const baseMsg = '成功导入 ' + (amount - errors.length) + ' 项资源'
+      const baseMsg = t('成功导入 {count} 项资源', { count: amount - errors.length })
       const latest = await refresh(baseMsg)
       const autoLinked = await autoSyncSubscribedAssets(latest, importedIds)
       if (autoLinked > 0) {
-        await refresh(`${baseMsg}，并自动纳入同步 ${autoLinked} 项本机链接`)
+        await refresh(t('{baseMsg}，并自动纳入同步 {count} 项本机链接', { baseMsg, count: autoLinked }))
       }
       if (errors.length) {
         setError(errors.join('\n'))
@@ -76,7 +78,7 @@ export function LocalImportModal({ close, initial }: { close: () => void; initia
     })
   const available = items?.filter((i) => !i.error) || []
   return (
-    <Modal wide title="导入本地资源" close={close} locked={busy}>
+    <Modal wide title={t('导入本地资源')} close={close} locked={busy}>
       <form
         onSubmit={(e) => {
           e.preventDefault()
@@ -102,19 +104,21 @@ export function LocalImportModal({ close, initial }: { close: () => void; initia
             ))}
           </div>
           <PathField
-            label="本机路径"
+            label={t('本机路径')}
             required
             disabled={busy}
             value={folder}
             onChange={change}
             autoFocus
             allowToml={kind === 'subagent'}
-            placeholder={kind === 'skill' ? '选择 Skill 文件夹或其上级目录' : '选择 TOML 文件或其上级目录'}
+            placeholder={
+              kind === 'skill' ? t('选择 Skill 文件夹或其上级目录') : t('选择 TOML 文件或其上级目录')
+            }
           />
           <div className="shortcuts">
-            <small>快捷填入</small>
+            <small>{t('快捷填入')}</small>
             <Select
-              label="选择工具默认导入位置"
+              label={t('选择工具默认导入位置')}
               value={shortcut}
               onChange={(tool) => setShortcut(tool as Tool)}
               disabled={busy}
@@ -124,19 +128,19 @@ export function LocalImportModal({ close, initial }: { close: () => void; initia
                 .map((tool) => (
                   <option key={tool} value={tool}>
                     {toolNames[tool]}
-                    {data.homes[tool] ? '' : '（待配置）'}
+                    {data.homes[tool] ? '' : t('（待配置）')}
                   </option>
                 ))}
             </Select>
             <button type="button" disabled={busy || !defaultPath} onClick={() => change(defaultPath)}>
               <FolderOpen />
-              填入全局目录
+              {t('填入全局目录')}
             </button>
           </div>
           {items && items.length > 0 && (
             <>
               <div className="row">
-                <strong>找到 {items.length} 项</strong>
+                <strong>{t('找到 {count} 项', { count: items.length })}</strong>
                 <button
                   type="button"
                   className="link"
@@ -149,7 +153,7 @@ export function LocalImportModal({ close, initial }: { close: () => void; initia
                     )
                   }
                 >
-                  {amount === available.length ? '取消全选' : '全选可导入项'}
+                  {amount === available.length ? t('取消全选') : t('全选可导入项')}
                 </button>
               </div>
               <div className="candidate-list">
@@ -174,7 +178,7 @@ export function LocalImportModal({ close, initial }: { close: () => void; initia
                     </label>
                     {item.path in selected && (
                       <input
-                        aria-label={item.name + ' 资源 ID'}
+                        aria-label={t('{name} 资源 ID', { name: item.name })}
                         required
                         maxLength={64}
                         disabled={busy}
@@ -189,15 +193,19 @@ export function LocalImportModal({ close, initial }: { close: () => void; initia
               <GroupField value={group} set={setGroup} />
             </>
           )}
-          {items?.length === 0 && <Alert>没有找到 {kindNames[kind]}。请检查路径和所选类型。</Alert>}
-          <span className="form-hint">只扫描指定位置。导入后原件保持不变，在全局分配或项目管理中同步时可确认接管。</span>
+          {items?.length === 0 && (
+            <Alert>{t('没有找到 {kind}。请检查路径和所选类型。', { kind: kindNames[kind] })}</Alert>
+          )}
+          <span className="form-hint">
+            {t('只扫描指定位置。导入后原件保持不变，在全局分配或项目管理中同步时可确认接管。')}
+          </span>
           <Alert>{error}</Alert>
         </div>
         <DialogButtons
           close={close}
           busy={busy}
           disabled={items ? !amount : !folder.trim()}
-          action={progress || (items ? '导入所选 (' + amount + ')' : '扫描资源')}
+          action={progress || (items ? t('导入所选 ({count})', { count: amount }) : t('扫描资源'))}
         />
       </form>
     </Modal>

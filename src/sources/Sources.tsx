@@ -15,6 +15,7 @@ import { autoSyncSubscribedAssets } from '../assignments/assignmentModel'
 import { assignments, repoKey, scopeDetails, sourceLabel } from '../library/catalog'
 import { Alert, DialogButtons, Modal, SearchBox, useTask } from '../components/ui'
 import { useHub } from '../app/state'
+import { t, useT } from '../i18n'
 
 import {
   type Coordinate,
@@ -36,7 +37,7 @@ const labels = {
 }
 const platforms = providerLabels
 const shortVersion = (v: string) => (/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(v) ? v.slice(0, 9) : v)
-const groupTitle = (v: string) => (v === 'default' ? '默认组' : v === 'stellar' ? 'Stellar-Enclosure' : v)
+const groupTitle = (v: string) => (v === 'default' ? t('默认组') : v === 'stellar' ? 'Stellar-Enclosure' : v)
 function byRepo(groups: Group[]) {
   const all = new Map<string, Group[]>()
   for (const g of groups) {
@@ -65,10 +66,10 @@ function parseCoordinate(
   let repo = input.trim().replace(/\/+$/, '')
   if (provider === 'github') {
     repo = repo.replace(/^https:\/\/github\.com\//i, '').replace(/\.git$/i, '')
-    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('请输入 owner/repo 或完整的 GitHub 仓库地址。')
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error(t('请输入 owner/repo 或完整的 GitHub 仓库地址。'))
   } else {
     repo = repo.replace(/^https:\/\/skillhub\.cn\/skills\//i, '')
-    if (!/^(?:@[\w.-]+\/)?[\w.-]+$/.test(repo)) throw new Error('请输入 SkillHub 包名或 @命名空间/包名。')
+    if (!/^(?:@[\w.-]+\/)?[\w.-]+$/.test(repo)) throw new Error(t('请输入 SkillHub 包名或 @命名空间/包名。'))
   }
   return { kind, provider, repo, channel: channel.trim() || 'default', ref: ref.trim() }
 }
@@ -82,11 +83,12 @@ function Compare({
   onClose: () => void
   record: ReturnType<typeof useUpstream>['recordPreview']
 }) {
+  const t = useT()
   const { refresh } = useHub()
   const { busy, error, run } = useTask()
   const [checked, setChecked] = useState<string[]>([])
   const [confirm, setConfirm] = useState(false)
-  const resourceName = kindNames[preview.kind]
+  const resourceName = t(kindNames[preview.kind])
   const [search, setSearch] = useState('')
   const selected = preview.items.filter((a) => checked.includes(a.key))
   const records = selected.filter((a) => a.sync_metadata).length
@@ -107,36 +109,41 @@ function Compare({
         keys: checked,
       })
       const baseMsg = [
-        result.applied && '已写入 ' + result.applied + ' 项',
-        result.synced && '已对齐 ' + result.synced + ' 条版本记录',
+        result.applied && t('已写入 {count} 项', { count: result.applied }),
+        result.synced && t('已对齐 {count} 条版本记录', { count: result.synced }),
       ]
         .filter(Boolean)
         .join('，')
       let latest = await refresh(baseMsg)
       const autoLinked = await autoSyncSubscribedAssets(latest)
       if (autoLinked > 0) {
-        latest = await refresh(`${baseMsg || '已更新上游资源'}，并自动纳入同步 ${autoLinked} 项本机链接`)
+        latest = await refresh(
+          t('{message}，并自动纳入同步 {count} 项本机链接', {
+            message: baseMsg || t('已更新上游资源'),
+            count: autoLinked,
+          }),
+        )
       }
       if (latest) record(preview, latest, checked)
       onClose()
     })
   }
   return (
-    <Modal wide title={confirm ? '确认写入资源库' : '上游差异预览'} locked={busy} close={close}>
+    <Modal wide title={confirm ? t('确认写入资源库') : t('上游差异预览')} locked={busy} close={close}>
       <div className="modal-body">
         <div className="identity">
           <FolderGit2 />
           <div>
             <strong>{preview.repo}</strong>
             <small>
-              {platforms[preview.provider]} · {kindNames[preview.kind]} ·{' '}
+              {platforms[preview.provider]} · {t(kindNames[preview.kind])} ·{' '}
               <code>{shortVersion(preview.revision)}</code>
             </small>
           </div>
         </div>
         {!confirm && preview.items.length > 0 && (
           <>
-            <SearchBox value={search} set={setSearch} placeholder={'搜索 ' + resourceName + ' 或上游路径'} />
+            <SearchBox value={search} set={setSearch} placeholder={t('搜索 {name} 或上游路径', { name: resourceName })} />
             <div className="row row-wrap">
               <label>
                 <input
@@ -155,9 +162,9 @@ function Compare({
                     )
                   }}
                 />
-                全选可拉取项 ({safe.length})
+                {t('全选可拉取项 ({count})', { count: safe.length })}
               </label>
-              <small>按上游内容覆盖，未选项保持原样</small>
+              <small>{t('按上游内容覆盖，未选项保持原样')}</small>
             </div>
           </>
         )}
@@ -184,26 +191,30 @@ function Compare({
                   </small>
                   {item.added + item.changed + item.removed > 0 && (
                     <small className="tabular">
-                      新增 {item.added} · 修改 {item.changed} · 移除 {item.removed} 个文件
+                      {t('新增 {added} · 修改 {changed} · 移除 {removed} 个文件', {
+                        added: item.added,
+                        changed: item.changed,
+                        removed: item.removed,
+                      })}
                     </small>
                   )}
                 </span>
               </label>
               <span className={'chip ' + item.status}>
-                {item.sync_metadata ? '仅同步版本' : labels[item.status]}
+                {item.sync_metadata ? t('仅同步版本') : t(labels[item.status])}
               </span>
             </div>
           ))}
           {!visible.length && !confirm && (
             <p className="pad">
-              {preview.items.length ? '没有匹配项' : '没有发现有效的 ' + resourceName + ' 资源。'}
+              {preview.items.length ? t('没有匹配项') : t('没有发现有效的 {name} 资源。', { name: resourceName })}
             </p>
           )}
         </div>
         {confirm && (
           <>
-            <p>已有文件会先备份，再用上游内容覆盖。保留用途、分组和分配，已链接的工具会立即读到新内容。</p>
-            {records > 0 && <small>其中 {records} 项内容一致，只校正版本记录。</small>}
+            <p>{t('已有文件会先备份，再用上游内容覆盖。保留用途、分组和分配，已链接的工具会立即读到新内容。')}</p>
+            {records > 0 && <small>{t('其中 {count} 项内容一致，只校正版本记录。', { count: records })}</small>}
           </>
         )}
         <Alert>{error}</Alert>
@@ -219,15 +230,16 @@ function Compare({
               : close
           }
         >
-          {confirm ? '返回预览' : '关闭'}
+          {confirm ? t('返回预览') : t('关闭')}
         </button>
         {!confirm ? (
           <button className="primary" disabled={!selected.length} onClick={() => setConfirm(true)}>
-            下一步 ({selected.length})
+            {t('下一步 ({count})', { count: selected.length })}
           </button>
         ) : (
           <button className="primary" disabled={busy || !selected.length} onClick={apply}>
-            {busy && <LoaderCircle className="spin" />}确认写入 {selected.length} 项
+            {busy && <LoaderCircle className="spin" />}
+            {t('确认写入 {count} 项', { count: selected.length })}
           </button>
         )}
       </footer>
@@ -246,6 +258,7 @@ function SourceForm({
   onClose: () => void
   onPreview: (p: Preview) => void
 }) {
+  const t = useT()
   const { data, refresh } = useHub()
   const [kind, setKind] = useState(initialKind)
   const [provider, setProvider] = useState<Provider>('github')
@@ -255,7 +268,11 @@ function SourceForm({
   const { busy, error, run, setError } = useTask()
   return (
     <Modal
-      title={asset ? '关联已有 ' + kindNames[kind] : '从上游导入 ' + kindNames[kind]}
+      title={
+        asset
+          ? t('关联已有 {kind}', { kind: t(kindNames[kind]) })
+          : t('从上游导入 {kind}', { kind: t(kindNames[kind]) })
+      }
       close={onClose}
       locked={busy}
     >
@@ -280,10 +297,10 @@ function SourceForm({
                 path: path.trim(),
               })
               onClose()
-              const latest = await refresh('已关联上游，保留本地内容')
+              const latest = await refresh(t('已关联上游，保留本地内容'))
               const autoLinked = await autoSyncSubscribedAssets(latest, [asset.id])
               if (autoLinked > 0) {
-                await refresh(`已关联上游，并自动纳入同步 ${autoLinked} 项本机链接`)
+                await refresh(t('已关联上游，并自动纳入同步 {count} 项本机链接', { count: autoLinked }))
               }
             } else onPreview(await hub<Preview>('upstream_preview', source))
           })
@@ -296,14 +313,18 @@ function SourceForm({
                 <strong>{asset.name}</strong>
                 <small>{sourceLabel(asset)}</small>
                 <small>
-                  作用域 ·{' '}
-                  {scopeDetails(asset, assignments([asset], data.targets).get(asset.id) || []).join('、')}
+                  {t('作用域 · {scopes}', {
+                    scopes: scopeDetails(
+                      asset,
+                      assignments([asset], data.targets).get(asset.id) || [],
+                    ).join('、'),
+                  })}
                 </small>
               </div>
             </div>
           )}
           {!asset && (
-            <div className="segments" role="group" aria-label="导入资源类型">
+            <div className="segments" role="group" aria-label={t('导入资源类型')}>
               {(['skill', 'subagent'] as const).map((value) => (
                 <button
                   key={value}
@@ -320,12 +341,12 @@ function SourceForm({
                     }
                   }}
                 >
-                  {kindNames[value]}
+                  {t(kindNames[value])}
                 </button>
               ))}
             </div>
           )}
-          <div className="segments" role="group" aria-label="上游平台">
+          <div className="segments" role="group" aria-label={t('上游平台')}>
             {(['github', 'skillhub'] as const)
               .filter((v) => kind === 'skill' || v === 'github')
               .map((v) => (
@@ -346,22 +367,22 @@ function SourceForm({
               ))}
           </div>
           <label>
-            {provider === 'github' ? '公开仓库地址' : 'SkillHub 包名'}
+            {provider === 'github' ? t('公开仓库地址') : t('SkillHub 包名')}
             <input
               required
               value={repo}
               disabled={busy}
               placeholder={
                 provider === 'github'
-                  ? 'owner/repo 或 https://github.com/owner/repo'
-                  : 'slug 或 @namespace/slug'
+                  ? t('owner/repo 或 https://github.com/owner/repo')
+                  : t('slug 或 @namespace/slug')
               }
               onChange={(e) => setRepo(e.target.value)}
             />
           </label>
           {asset && (
             <label>
-              {kind === 'skill' ? '上游相对目录' : '仓库内 TOML 文件路径'}
+              {kind === 'skill' ? t('上游相对目录') : t('仓库内 TOML 文件路径')}
               <input
                 value={path}
                 spellCheck={false}
@@ -369,32 +390,38 @@ function SourceForm({
                 required={kind === 'subagent'}
                 placeholder={
                   kind === 'skill'
-                    ? '例如 skills/example，根目录留空'
-                    : '例如 categories/core/api-designer.toml'
+                    ? t('例如 skills/example，根目录留空')
+                    : t('例如 categories/core/api-designer.toml')
                 }
                 onChange={(e) => setPath(e.target.value)}
               />
             </label>
           )}
           <label>
-            {provider === 'github' ? '跟踪分支或标签' : '指定版本'}
+            {provider === 'github' ? t('跟踪分支或标签') : t('指定版本')}
             <input
               value={ref}
               disabled={busy}
-              placeholder={provider === 'github' ? '默认分支' : '留空跟踪最新版'}
+              placeholder={provider === 'github' ? t('默认分支') : t('留空跟踪最新版')}
               onChange={(e) => setRef(e.target.value)}
             />
           </label>
           <small>
             {asset
-              ? '关联时保留正文。以后主动拉取时，上游文件会覆盖本地内容。'
-              : '预览会从上游下载并比对文件。只写入你选中的资源，不创建链接。'}
+              ? t('关联时保留正文。以后主动拉取时，上游文件会覆盖本地内容。')
+              : t('预览会从上游下载并比对文件。只写入你选中的资源，不创建链接。')}
           </small>
           <Alert>{error}</Alert>
         </div>
         <DialogButtons
           close={onClose}
-          action={asset ? '确认关联' : busy ? '正在读取上游' : '预览 ' + kindNames[kind]}
+          action={
+            asset
+              ? t('确认关联')
+              : busy
+                ? t('正在读取上游')
+                : t('预览 {kind}', { kind: t(kindNames[kind]) })
+          }
           disabled={!repo.trim()}
           busy={busy}
         />
@@ -408,17 +435,18 @@ export const hasDifference = (check?: Check) =>
   !!check && (!!check.error || (!!check.item && (check.item.status !== 'same' || check.item.sync_metadata)))
 
 export function UpdateBadge({ check }: { check?: Check }) {
+  const t = useT()
   if (!check) return null
   if (check.checking)
     return (
       <span className="update-badge">
         <LoaderCircle className="spin" />
-        比对中
+        {t('比对中')}
       </span>
     )
   const { item, error } = check
   if (!item && !error) return null
-  const label = error ? '检查失败' : item?.sync_metadata ? '待对齐' : labels[item!.status]
+  const label = error ? t('检查失败') : item?.sync_metadata ? t('待对齐') : t(labels[item!.status])
   const blocked = error || item?.status === 'conflict' || item?.status === 'missing'
   const diff = hasDifference(check)
   return (
@@ -433,6 +461,7 @@ export function UpdateBadge({ check }: { check?: Check }) {
 }
 
 export function useLibraryUpstream() {
+  const t = useT()
   const { data } = useHub()
   const sync = useUpstream()
   const [editing, setEditing] = useState<{ kind: Kind; asset?: Asset }>()
@@ -500,12 +529,12 @@ export function useLibraryUpstream() {
     dialogs: (
       <>
         {choices && (
-          <Modal title="选择要预览的上游" close={() => setChoices(undefined)}>
+          <Modal title={t('选择要预览的上游')} close={() => setChoices(undefined)}>
             <div className="modal-body">
               {choices.map((g) => (
                 <button key={g.id} onClick={() => void compare(g)}>
-                  {kindNames[g.source.kind]} · {groupTitle(g.source.channel)} · {g.source.ref || '默认版本'} ·{' '}
-                  {g.assets.length} 项
+                  {t(kindNames[g.source.kind])} · {groupTitle(g.source.channel)} · {g.source.ref || t('默认版本')} ·{' '}
+                  {t('{count} 项', { count: g.assets.length })}
                 </button>
               ))}
             </div>
@@ -560,6 +589,7 @@ export function LibraryBar({
   importLocal: () => void
   create: () => void
 }) {
+  const t = useT()
   const { data } = useHub()
   const { sync, locked, checks, error } = manager
   const progress = sync.progress
@@ -569,15 +599,26 @@ export function LibraryBar({
   const subagentCount = totalCount - skillCount
   const changes = tracked.filter((a) => hasDifference(checks.get(a.id))).length
   const limited = selected || filtered || changedOnly
-  const checkTitle = sync.running && !progress?.apply ? '检查中…' : selected ? '检查所选' : '检查更新'
+  const checkTitle =
+    sync.running && !progress?.apply
+      ? t('检查中…')
+      : selected
+        ? t('检查所选')
+        : t('检查更新')
   const showCheck = progress && !progress.apply
-  const pullTitle = selected ? '拉取所选' : filtered || changedOnly ? '拉取筛选项' : '全部拉取'
-  const countTooltip = `${skillCount} Skill` + (subagentCount > 0 ? ` · ${subagentCount} Subagent` : '')
+  const pullTitle = selected
+    ? t('拉取所选')
+    : filtered || changedOnly
+      ? t('拉取筛选项')
+      : t('全部拉取')
+  const countTooltip =
+    `${skillCount} ${t(kindNames.skill)}` +
+    (subagentCount > 0 ? ` · ${subagentCount} ${t(kindNames.subagent)}` : '')
   return (
     <>
       <header className="library-bar">
         <div className="library-bar-title">
-          <h1>资源库</h1>
+          <h1>{t('资源库')}</h1>
           <code className="library-bar-meta" title={countTooltip}>
             {filtered || changedOnly ? `${visibleCount} / ${totalCount}` : totalCount}
           </code>
@@ -585,7 +626,7 @@ export function LibraryBar({
         <SearchBox
           value={query}
           set={onQueryChange}
-          placeholder="搜索名称、用途、标签、仓库或项目"
+          placeholder={t('搜索名称、用途、标签、仓库或项目')}
           shortcut={shortcut}
         />
         <div className="library-actions">
@@ -594,7 +635,7 @@ export function LibraryBar({
             disabled={locked || !tracked.length}
             onClick={() => manager.check(tracked)}
             aria-label={checkTitle}
-            title={'检查 ' + tracked.length + ' 项已关联上游资源'}
+            title={t('检查 {count} 项已关联上游资源', { count: tracked.length })}
           >
             <RefreshCw className={sync.running && !progress?.apply ? 'spin' : ''} />
             <span>{checkTitle}</span>
@@ -617,15 +658,15 @@ export function LibraryBar({
             onClick={() => manager.add(kind === 'subagent' ? 'subagent' : 'skill')}
           >
             <CloudDownload />
-            <span>从上游导入</span>
+            <span>{t('从上游导入')}</span>
           </button>
-          <button type="button" aria-label="导入本地资源" onClick={importLocal}>
+          <button type="button" aria-label={t('导入本地资源')} onClick={importLocal}>
             <FolderInput />
-            <span>导入资源</span>
+            <span>{t('导入资源')}</span>
           </button>
-          <button type="button" className="primary" aria-label="新建本地资源" onClick={create}>
+          <button type="button" className="primary" aria-label={t('新建本地资源')} onClick={create}>
             <Plus />
-            <span>新建本地</span>
+            <span>{t('新建本地')}</span>
           </button>
         </div>
       </header>
@@ -634,7 +675,7 @@ export function LibraryBar({
           <Alert>
             {error}{' '}
             <button type="button" className="link" onClick={() => manager.setError('')}>
-              关闭
+              {t('关闭')}
             </button>
           </Alert>
         </div>
@@ -644,16 +685,21 @@ export function LibraryBar({
           {showCheck && (
             <>
               <span className="tabular">
-                {progress.finished ? (progress.stopping ? '检查已停止' : '检查完成') : '正在比对上游文件'} ·{' '}
+                {progress.finished
+                  ? progress.stopping
+                    ? t('检查已停止')
+                    : t('检查完成')
+                  : t('正在比对上游文件')}{' '}
+                ·{' '}
                 <code>
                   {progress.done} / {progress.total}
                 </code>{' '}
-                组
+                {t('组')}
               </span>
               {!progress.finished && <progress max={progress.total} value={progress.done} />}
               {!!progress.errors.length && (
                 <details className="check-errors">
-                  <summary>{progress.errors.length} 组检查失败</summary>
+                  <summary>{t('{count} 组检查失败', { count: progress.errors.length })}</summary>
                   {progress.errors.map((message, index) => (
                     <p key={index}>{message}</p>
                   ))}
@@ -664,24 +710,24 @@ export function LibraryBar({
           {(changes > 0 || changedOnly) && !sync.running && (
             <>
               <span className="sync-diff-summary">
-                <code>{changes}</code> 项有差异或需处理
+                <code>{changes}</code> {t('项有差异或需处理')}
               </span>
               <button type="button" className="link" aria-pressed={changedOnly} onClick={toggleChanges}>
-                {changedOnly ? '显示全部资源' : '只看差异'}
+                {changedOnly ? t('显示全部资源') : t('只看差异')}
               </button>
             </>
           )}
           {showCheck && !changes && !changedOnly && progress.finished && !!progress.same && (
-            <span className="tabular">上次检查 {progress.same} 项内容一致</span>
+            <span className="tabular">{t('上次检查 {count} 项内容一致', { count: progress.same })}</span>
           )}
           {showCheck &&
             (progress.finished ? (
               <button type="button" className="link" onClick={sync.clear}>
-                收起
+                {t('收起')}
               </button>
             ) : (
               <button type="button" className="link" disabled={progress.stopping} onClick={sync.cancel}>
-                {progress.stopping ? '等待当前请求结束' : '停止检查'}
+                {progress.stopping ? t('等待当前请求结束') : t('停止检查')}
               </button>
             ))}
         </div>
@@ -701,6 +747,7 @@ function PullDialog({
   sync: ReturnType<typeof useUpstream>
   close: () => void
 }) {
+  const t = useT()
   const skills = assets.filter((a) => a.kind === 'skill').length
   const agents = assets.length - skills
   const [includeSkills, setSkills] = useState(skills > 0)
@@ -715,7 +762,7 @@ function PullDialog({
   return (
     <Modal
       wide
-      title={progress?.finished ? (progress.stopping ? '拉取已停止' : '拉取结果') : title}
+      title={progress?.finished ? (progress.stopping ? t('拉取已停止') : t('拉取结果')) : title}
       locked={running}
       close={finishPull}
     >
@@ -730,7 +777,7 @@ function PullDialog({
                     checked={includeSkills}
                     onChange={(e) => setSkills(e.target.checked)}
                   />
-                  Skill · <code>{skills}</code>
+                  {t(kindNames.skill)} · <code>{skills}</code>
                 </label>
                 <label>
                   <input
@@ -738,22 +785,24 @@ function PullDialog({
                     checked={includeAgents}
                     onChange={(e) => setAgents(e.target.checked)}
                   />
-                  Subagent · <code>{agents}</code>
+                  {t(kindNames.subagent)} · <code>{agents}</code>
                 </label>
               </div>
             )}
             <p className="tabular">
-              将检查 {scopedRepos.length} 个来源的 {inScope}{' '}
-              项已关联资源，自动拉取全部差异。本地维护项不受影响。
+              {t('将检查 {repos} 个来源的 {count} 项已关联资源，自动拉取全部差异。本地维护项不受影响。', {
+                repos: scopedRepos.length,
+                count: inScope,
+              })}
             </p>
             <div className="pull-warning">
-              <strong>以上游为准，覆盖本地文件</strong>
+              <strong>{t('以上游为准，覆盖本地文件')}</strong>
               <p>
-                更新前会备份。分类、标签和分配保留，已链接的工具会立即使用新内容。跳过缺失或冲突项，不导入新资源。
+                {t('更新前会备份。分类、标签和分配保留，已链接的工具会立即使用新内容。跳过缺失或冲突项，不导入新资源。')}
               </p>
               {includeAgents && (
                 <p>
-                  代理指令、模型和权限配置也会被替换。要保留自定义版本，请先转为本地维护或跟踪自己的 Fork。
+                  {t('代理指令、模型和权限配置也会被替换。要保留自定义版本，请先转为本地维护或跟踪自己的 Fork。')}
                 </p>
               )}
             </div>
@@ -761,7 +810,7 @@ function PullDialog({
               {scopedRepos.map((r) => (
                 <div key={r.key}>
                   <strong>{r.source.repo}</strong>
-                  <code>{r.count} 项</code>
+                  <code>{t('{count} 项', { count: r.count })}</code>
                 </div>
               ))}
             </div>
@@ -770,16 +819,30 @@ function PullDialog({
           <>
             <div className="pull-state" role="status">
               <strong className="tabular">
-                {progress.finished ? '已处理' : progress.stopping ? '正在完成已开始的请求' : '正在检查并拉取'}{' '}
-                {progress.done} / {progress.total} 组
+                {t('{state} {done} / {total} 组', {
+                  state: progress.finished
+                    ? t('已处理')
+                    : progress.stopping
+                      ? t('正在完成已开始的请求')
+                      : t('正在检查并拉取'),
+                  done: progress.done,
+                  total: progress.total,
+                })}
               </strong>
               <progress max={progress.total} value={progress.done} />
               <p className="tabular">
-                更新 {progress.applied} 项 · 对齐版本 {progress.synced} 项 · 已一致 {progress.same} 项 · 跳过{' '}
-                {progress.blocked} 项 · 失败 {progress.errors.length} 组
+                {t('更新 {applied} 项 · 对齐版本 {synced} 项 · 已一致 {same} 项 · 跳过 {blocked} 项 · 失败 {failed} 组', {
+                  applied: progress.applied,
+                  synced: progress.synced,
+                  same: progress.same,
+                  blocked: progress.blocked,
+                  failed: progress.errors.length,
+                })}
               </p>
               {progress.finished && progress.done < progress.total && (
-                <p className="tabular">未开始的 {progress.total - progress.done} 组保持原样。</p>
+                <p className="tabular">
+                  {t('未开始的 {count} 组保持原样。', { count: progress.total - progress.done })}
+                </p>
               )}
               {sync.active.length > 0 && (
                 <small>
@@ -790,13 +853,13 @@ function PullDialog({
                 </small>
               )}
             </div>
-            {progress.blocked > 0 && <p>已跳过上游缺失或冲突的资源。可在相应来源的预览中查看具体原因。</p>}
+            {progress.blocked > 0 && <p>{t('已跳过上游缺失或冲突的资源。可在相应来源的预览中查看具体原因。')}</p>}
             <Alert>{progress.errors.join('\n')}</Alert>
           </>
         )}
       </div>
       <footer className="actions">
-        {!progress && <button onClick={finishPull}>取消</button>}
+        {!progress && <button onClick={finishPull}>{t('取消')}</button>}
         {!progress && (
           <button
             className="primary"
@@ -805,17 +868,17 @@ function PullDialog({
               void sync.run(pull, true)
             }}
           >
-            确认拉取 {inScope} 项
+            {t('确认拉取 {count} 项', { count: inScope })}
           </button>
         )}
         {running && (
           <button disabled={progress?.stopping} onClick={sync.cancel}>
-            停止后续拉取
+            {t('停止后续拉取')}
           </button>
         )}
         {progress?.finished && (
           <button className="primary" onClick={finishPull}>
-            完成
+            {t('完成')}
           </button>
         )}
       </footer>

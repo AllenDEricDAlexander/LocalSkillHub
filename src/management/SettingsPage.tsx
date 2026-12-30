@@ -14,9 +14,13 @@ import { allToolPaths, effectivePath, globalResourcePath, sharedDirectory } from
 import { useHub } from '../app/state'
 import { ToolOrderModal } from '../components/OrderModals'
 import { Alert, CopyPath, PathField, WorkspaceChooser, useTask } from '../components/ui'
+import { translateBackendText, useLocale, useT } from '../i18n'
+import { LanguageSwitcher } from '../i18n/LanguageSwitcher'
 
 export function Settings() {
   const { data, refresh, go, notify } = useHub()
+  const locale = useLocale()
+  const t = useT()
   const allOrderedTools = useMemo(() => orderedTools(data.order), [data.order])
   const toolOrder = useMemo(() => visibleTools(data.order), [data.order])
   const hiddenToolsList = useMemo(() => {
@@ -56,11 +60,13 @@ export function Settings() {
   const configuredCount = tools.filter((t) => !!resolvedHomes[t] && !!resolvedProjects[t]).length
 
   const toolNote: Partial<Record<Tool, string>> = {
-    openclaw:
+    openclaw: t(
       'OpenClaw 项目需要加载工作区外的软链时，可能要在客户端 skills.load.allowSymlinkTargets 中配置可信的资源库目录。',
-    hermes: 'Hermes 的项目级技能发现依赖项目的信任状态。可信项目可通过 hermes skills trust 确认。',
-    workbuddy:
+    ),
+    hermes: t('Hermes 的项目级技能发现依赖项目的信任状态。可信项目可通过 hermes skills trust 确认。'),
+    workbuddy: t(
       'WorkBuddy 项目目录按其代码开发配置设置，请在桌面客户端技能列表确认此版本支持外部目录软链接。',
+    ),
   }
 
   return (
@@ -68,22 +74,25 @@ export function Settings() {
       {/* 1-Row Compact Workbench Topbar */}
       <header className="mgmt-topbar">
         <div className="mgmt-topbar-left">
-          <h1>本机设置</h1>
+          <h1>{t('本机设置')}</h1>
           <div className="mgmt-topbar-metrics">
             <span>
               {hiddenToolsList.length > 0
-                ? `显示 ${toolOrder.length} / ${tools.length} 个工具`
-                : `${tools.length} 个工具`}
+                ? t('显示 {visible} / {total} 个工具', {
+                    visible: toolOrder.length,
+                    total: tools.length,
+                  })
+                : t('{total} 个工具', { total: tools.length })}
             </span>
             <i aria-hidden="true" />
             <span>
-              已配置 <strong>{configuredCount}</strong>
+              {t('已配置')} <strong>{configuredCount}</strong>
             </span>
             {changedCount > 0 && (
               <>
                 <i aria-hidden="true" />
                 <span className="metric-active" role="status">
-                  未保存修改 <strong>{changedCount}</strong>
+                  {t('未保存修改')} <strong>{changedCount}</strong>
                 </span>
               </>
             )}
@@ -100,8 +109,8 @@ export function Settings() {
             <ArrowUpDown size={14} />
             <span>
               {hiddenToolsList.length > 0
-                ? `工具排序与显隐 (已藏 ${hiddenToolsList.length})`
-                : '工具排序与显隐'}
+                ? t('工具排序与显隐 (已藏 {count})', { count: hiddenToolsList.length })
+                : t('工具排序与显隐')}
             </span>
           </button>
           <button
@@ -113,7 +122,7 @@ export function Settings() {
               setProjectDirs(defaultProjects)
             }}
           >
-            恢复所有默认值
+            {t('恢复所有默认值')}
           </button>
           <button
             className="primary mgmt-compact-btn"
@@ -122,15 +131,15 @@ export function Settings() {
             form="tool-settings-form"
           >
             <Save size={14} />
-            <span>保存配置</span>
+            <span>{t('保存配置')}</span>
           </button>
         </div>
       </header>
 
       {/* Two-Column Swiss Settings Body */}
       <div className="settings-body">
-        <aside className="settings-rail" aria-label="工具配置列表">
-          <div className="tool-settings-list" role="group" aria-label="选择配置工具">
+        <aside className="settings-rail" aria-label={t('工具配置列表')}>
+          <div className="tool-settings-list" role="group" aria-label={t('选择配置工具')}>
             {toolOrder.map((tool, idx) => {
               const complete = !!resolvedHomes[tool] && !!resolvedProjects[tool]
               const isChanged = changed(tool)
@@ -157,7 +166,7 @@ export function Settings() {
                       void run(async () => {
                         await hub('order_save', { tools: nextOrder })
                         await refresh()
-                        notify('已更新全局工具顺序')
+                        notify(t('已更新全局工具顺序'))
                       })
                     }
                     setDragIdx(null)
@@ -169,7 +178,7 @@ export function Settings() {
                   }
                   aria-pressed={tool === activeTool}
                   disabled={busy}
-                  title="点击配置路径，或直接上下拖拽调整全局工具顺序"
+                  title={t('点击配置路径，或直接上下拖拽调整全局工具顺序')}
                   onClick={() => setActiveTool(tool)}
                 >
                   <span className="settings-tool-name" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -178,7 +187,7 @@ export function Settings() {
                   </span>
                   <small className={isChanged ? 'tool-path-changed' : ''}>
                     <i className={`status-dot ${dotClass}`} aria-hidden="true" />
-                    {isChanged ? '未保存' : complete ? '已配置' : '待配置'}
+                    {isChanged ? t('未保存') : complete ? t('已配置') : t('待配置')}
                   </small>
                 </button>
               )
@@ -187,9 +196,9 @@ export function Settings() {
           {hiddenToolsList.length > 0 && (
             <details style={{ marginTop: 8, padding: '4px 6px' }}>
               <summary style={{ fontSize: 11.5, color: 'var(--muted)' }}>
-                已隐藏工具 ({hiddenToolsList.length})
+                {t('已隐藏工具 ({count})', { count: hiddenToolsList.length })}
               </summary>
-              <div className="tool-settings-list" role="group" aria-label="已隐藏工具配置">
+              <div className="tool-settings-list" role="group" aria-label={t('已隐藏工具配置')}>
                 {hiddenToolsList.map((tool) => {
                   const complete = !!resolvedHomes[tool] && !!resolvedProjects[tool]
                   const isChanged = changed(tool)
@@ -206,7 +215,7 @@ export function Settings() {
                       <span className="settings-tool-name">{toolNames[tool]}</span>
                       <small className={isChanged ? 'tool-path-changed' : ''}>
                         <i className={`status-dot ${dotClass}`} aria-hidden="true" />
-                        {isChanged ? '未保存' : complete ? '已配置' : '待配置'}
+                        {isChanged ? t('未保存') : complete ? t('已配置') : t('待配置')}
                       </small>
                     </button>
                   )
@@ -225,12 +234,12 @@ export function Settings() {
                 e.preventDefault()
                 void run(async () => {
                   await hub('settings', { ...homes, project_dirs: projectDirs })
-                  await refresh('本机配置已保存，可在全局分配或项目管理中同步链接')
+                  await refresh(t('本机配置已保存，可在全局分配或项目管理中同步链接'))
                 })
               }}
             >
               <div className="swiss-section-head">
-                <h2>{toolNames[activeTool]} · 目录配置</h2>
+                <h2>{toolNames[activeTool]} · {t('目录配置')}</h2>
                 <button
                   type="button"
                   disabled={busy}
@@ -243,27 +252,27 @@ export function Settings() {
                     }))
                   }}
                 >
-                  恢复当前工具默认值
+                  {t('恢复当前工具默认值')}
                 </button>
               </div>
 
               <div className="swiss-form-rows">
                 <div className="swiss-form-row">
                   <PathField
-                    label="全局配置目录"
+                    label={t('全局配置目录')}
                     disabled={busy}
                     value={homes[activeTool]}
-                    placeholder={defaultHomes[activeTool] || '选择本机工具的配置目录'}
+                    placeholder={defaultHomes[activeTool] || t('选择本机工具的配置目录')}
                     onChange={(path) => setHomes((current) => ({ ...current, [activeTool]: path }))}
                     hint={
                       defaultHomes[activeTool]
-                        ? '留空时使用默认目录 ' + defaultHomes[activeTool]
-                        : '该工具需手动配置全局目录。'
+                        ? t('留空时使用默认目录 {path}', { path: defaultHomes[activeTool] })
+                        : t('该工具需手动配置全局目录。')
                     }
                   />
                   {resolvedHomes[activeTool] && (
                     <div className="swiss-resolved-line">
-                      <small>全局 Skill 链接位置</small>
+                      <small>{t('全局 Skill 链接位置')}</small>
                       <code>{globalResourcePath(resolvedHomes[activeTool], 'skill', data.platform)}</code>
                     </div>
                   )}
@@ -271,34 +280,34 @@ export function Settings() {
 
                 <div className="swiss-form-row">
                   <label>
-                    项目 Skill 相对目录
+                    {t('项目 Skill 相对目录')}
                     <input
                       disabled={busy}
                       value={projectDirs[activeTool]}
                       onChange={(e) =>
                         setProjectDirs((current) => ({ ...current, [activeTool]: e.target.value }))
                       }
-                      placeholder={defaultProjects[activeTool] || '例如 .agents/skills'}
+                      placeholder={defaultProjects[activeTool] || t('例如 .agents/skills')}
                       spellCheck={false}
                       autoComplete="off"
                       aria-describedby="project-tool-path-hint"
                     />
                     <small id="project-tool-path-hint">
                       {defaultProjects[activeTool]
-                        ? '留空时使用 ' + defaultProjects[activeTool]
-                        : '该工具需手动配置项目内的 Skill 目录。'}{' '}
-                      相对于已绑定的项目根目录。
+                        ? t('留空时使用 {path}', { path: defaultProjects[activeTool] })
+                        : t('该工具需手动配置项目内的 Skill 目录。')}{' '}
+                      {t('相对于已绑定的项目根目录。')}
                     </small>
                   </label>
 
                   {activeTool === 'codex' && (
                     <div className="swiss-resolved-line">
-                      <small>Subagent TOML 链接位置</small>
+                      <small>{t('Subagent TOML 链接位置')}</small>
                       <div className="swiss-code-pair">
                         {resolvedHomes.codex && (
                           <code>{globalResourcePath(resolvedHomes.codex, 'subagent', data.platform)}</code>
                         )}
-                        <code>.codex/agents/（项目）</code>
+                        <code>{t('.codex/agents/（项目）')}</code>
                       </div>
                     </div>
                   )}
@@ -308,16 +317,24 @@ export function Settings() {
                   <div className="swiss-shared-notes">
                     {sharedGlobal.length > 0 && (
                       <div className="swiss-shared-line">
-                        全局目录与 {sharedGlobal.map((tool) => toolNames[tool]).join('、')} 共用。
+                        {t('全局目录与 {tools} 共用。', {
+                          tools: sharedGlobal
+                            .map((tool) => toolNames[tool])
+                            .join(locale === 'zh' ? '、' : ', '),
+                        })}
                       </div>
                     )}
                     {sharedProject.length > 0 && (
                       <div className="swiss-shared-line">
-                        项目目录与 {sharedProject.map((tool) => toolNames[tool]).join('、')} 共用。
+                        {t('项目目录与 {tools} 共用。', {
+                          tools: sharedProject
+                            .map((tool) => toolNames[tool])
+                            .join(locale === 'zh' ? '、' : ', '),
+                        })}
                       </div>
                     )}
                     <small>
-                      共用目录内的同一 Skill 只创建一次链接，保留任一工具的分配时链接会继续使用。
+                      {t('共用目录内的同一 Skill 只创建一次链接，保留任一工具的分配时链接会继续使用。')}
                     </small>
                   </div>
                 )}
@@ -325,69 +342,79 @@ export function Settings() {
                 {toolNote[activeTool] && <p className="swiss-tool-note">{toolNote[activeTool]}</p>}
               </div>
 
-              <Alert>{error}</Alert>
+              <Alert>{translateBackendText(error, locale)}</Alert>
             </form>
 
-            <section className="swiss-section" aria-label="本机存储">
+            <section className="swiss-section" aria-label={t('本机存储')}>
               <div className="swiss-section-head">
-                <h2>本机存储与工作区</h2>
+                <h2>{t('本机存储与工作区')}</h2>
                 <small>
                   {data.current_device
-                    ? '设备路径绑定通过 targets/devices.toml 跨设备同步'
-                    : '仅保存在当前设备'}
+                    ? t('设备路径绑定通过 targets/devices.toml 跨设备同步')
+                    : t('仅保存在当前设备')}
                 </small>
               </div>
               <dl className="swiss-kv-list">
+                <div className="swiss-kv-row">
+                  <dt>{t('界面语言')}</dt>
+                  <dd>
+                    <LanguageSwitcher />
+                  </dd>
+                </div>
                 {data.current_device && (
                   <div className="swiss-kv-row">
-                    <dt>多设备硬件标识</dt>
+                    <dt>{t('多设备硬件标识')}</dt>
                     <dd className="swiss-device-dd">
                       <span className="swiss-device-primary">
-                        当前设备: {data.current_device.name} · MAC{' '}
+                        {t('当前设备: {name} · MAC', { name: data.current_device.name })}{' '}
                         <code>{data.current_device.mac}</code> · {data.current_device.platform}
                       </span>
                       <small
                         className="swiss-device-note"
                         title={
                           (data.current_device.macs?.length || 0) > 1
-                            ? `已关联本机物理网卡 MAC: ${data.current_device.macs.join('、')}`
+                            ? t('已关联本机物理网卡 MAC: {macs}', {
+                                macs: data.current_device.macs.join(locale === 'zh' ? '、' : ', '),
+                              })
                             : undefined
                         }
                       >
-                        记录于 <code>targets/devices.toml</code>
+                        {t('记录于')} <code>targets/devices.toml</code>
                         {(data.current_device.macs?.length || 0) > 1
-                          ? ` · 兼容本机 ${data.current_device.macs.length} 个网卡 MAC`
+                          ? ` · ${t('兼容本机 {count} 个网卡 MAC', {
+                              count: data.current_device.macs.length,
+                            })}`
                           : ''}
                       </small>
                     </dd>
                   </div>
                 )}
                 <div className="swiss-kv-row">
-                  <dt>仓库根目录</dt>
+                  <dt>{t('仓库根目录')}</dt>
                   <dd className="swiss-workspace-dd">
                     <CopyPath text={data.root} directory={data.root} />
                     <WorkspaceChooser switching disabled={busy} />
                   </dd>
                 </div>
                 <div className="swiss-kv-row">
-                  <dt>本机状态与缓存</dt>
+                  <dt>{t('本机状态与缓存')}</dt>
                   <dd>
                     <code>.local/device.toml · .local/state.sqlite · .local/usage.sqlite · .local/usage-hooks.jsonl</code>
                   </dd>
                 </div>
                 <div className="swiss-kv-row">
-                  <dt>调用监控 Hook</dt>
+                  <dt>{t('调用监控 Hook')}</dt>
                   <dd className="hooks-inline-actions">
-                    <span className="swiss-device-note">默认不自动绑定任何工具，可按需启用、暂停或全部解绑。</span>
+                    <span className="swiss-device-note">{t('默认不自动绑定任何工具，可按需启用、暂停或全部解绑。')}</span>
                     <button type="button" className="link" onClick={() => go('hooks')}>
-                      打开 Hook 绑定管理器
+                      {t('打开 Hook 绑定管理器')}
                     </button>
                   </dd>
                 </div>
                 {data.platform === 'Windows' && (
                   <div className="swiss-kv-row">
-                    <dt>系统权限要求</dt>
-                    <dd>Windows 需要开启开发者模式或拥有创建符号链接的权限。</dd>
+                    <dt>{t('系统权限要求')}</dt>
+                    <dd>{t('Windows 需要开启开发者模式或拥有创建符号链接的权限。')}</dd>
                   </div>
                 )}
               </dl>

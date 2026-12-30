@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Archive, Check, GitBranch, Moon, RefreshCw, Settings as SettingsIcon, Sun, X } from 'lucide-react'
 import { hub, actionable, errorText, type ActionResult, type GitInfo, type Workspace } from '../platform/api'
 import { Alert, Loading, WorkspaceChooser } from '../components/ui'
+import { translateBackendText, useLocale, useT } from '../i18n'
+import { LanguageSwitcher } from '../i18n/LanguageSwitcher'
 import { HubContext, type Page } from './state'
 import { Library } from '../library'
 import { McpPage, PluginsPage, PromptsPage } from '../ecosystem'
@@ -22,7 +24,7 @@ const navigation = {
   history: '操作记录',
   git: '数据同步与迁移',
   settings: '本机设置',
-}
+} as const
 function route() {
   const [raw, target = '', tool = ''] = location.hash.replace(/^#\/?/, '').split('/')
   const p = raw === 'plan' ? 'projects' : raw
@@ -33,6 +35,8 @@ function route() {
   }
 }
 export function App() {
+  const locale = useLocale()
+  const t = useT()
   const [{ page, target, preferredTool }, setRoute] = useState(route)
   const [data, setData] = useState<Workspace>()
   // Keep the selection when visiting another upstream, only in this window.
@@ -104,7 +108,7 @@ export function App() {
             })
               .then((res) => {
                 if (res.applied > 0) {
-                  return refresh(`已按本机 MAC 绑定自动同步 ${res.applied} 条软连接`)
+                  return refresh(t('已按本机 MAC 绑定自动同步 {count} 条软连接', { count: res.applied }))
                 }
               })
               .catch(() => {
@@ -130,8 +134,8 @@ export function App() {
     return () => window.removeEventListener('hashchange', changed)
   }, [])
   useEffect(() => {
-    document.title = navigation[page] + ' · LocalSkillHub'
-  }, [page])
+    document.title = t(navigation[page]) + ' · LocalSkillHub'
+  }, [page, locale])
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
     localStorage.setItem('lsh-theme', dark ? 'dark' : 'light')
@@ -165,23 +169,26 @@ export function App() {
     return (
       <main className="workspace-start">
         <section className="panel">
-          <div className="setup-brand">
-            <img src="/mark.svg" alt="" />
-            <strong>LocalSkillHub</strong>
+          <div className="setup-header-row">
+            <div className="setup-brand">
+              <img src="/mark.svg" alt="" />
+              <strong>LocalSkillHub</strong>
+            </div>
+            <LanguageSwitcher />
           </div>
           {error ? (
             <>
               <img className="setup-art" src="/library.svg" alt="" />
-              <h1>打开或新建资源库</h1>
+              <h1>{t('打开或新建资源库')}</h1>
               <p>
-                可打开已克隆的 Git 资源库、在任意文件夹新建纯本地资源库（无需 GitHub），或直接从导出的 .zip 迁移包恢复。
+                {t('可打开已克隆的 Git 资源库、在任意文件夹新建纯本地资源库（无需 GitHub），或直接从导出的 .zip 迁移包恢复。')}
               </p>
-              {!needsWorkspace && <Alert>{error}</Alert>}
+              {!needsWorkspace && <Alert>{translateBackendText(error, locale)}</Alert>}
               <WorkspaceChooser disabled={busy} />
               {!needsWorkspace && (
                 <button className="link" disabled={busy} onClick={() => refresh()}>
                   <RefreshCw />
-                  重新加载
+                  {t('重新加载')}
                 </button>
               )}
             </>
@@ -195,7 +202,7 @@ export function App() {
   const globalPlanCount = data.plan.filter((r) => r.target_id === 'global' && actionable(r)).length
   const projectPlanCount = data.plan.filter((r) => r.target_id !== 'global' && actionable(r)).length
   const hasGitBranch = Boolean(git?.branch)
-  const branch = git?.branch || '导入/导出'
+  const branch = git?.branch || t('导入/导出')
   return (
     <div className="shell" data-page={page}>
       <header className="app-header">
@@ -203,7 +210,7 @@ export function App() {
           <img src="/mark.svg" alt="" />
           <span>LocalSkillHub</span>
         </a>
-        <nav aria-label="工作区">
+        <nav aria-label={t('工作区')}>
           {(
             [
               'library',
@@ -223,12 +230,12 @@ export function App() {
                 key={key}
                 className="navitem"
                 href={'#/' + key}
-                aria-label={navigation[key]}
+                aria-label={t(navigation[key])}
                 aria-current={page === key ? 'page' : undefined}
               >
-                {navigation[key]}
+                {t(navigation[key])}
                 {badge > 0 && (
-                  <span className="navcount" title={badge + ' 项链接待同步'}>
+                  <span className="navcount" title={t('{count} 项链接待同步', { count: badge })}>
                     {badge}
                   </span>
                 )}
@@ -240,41 +247,42 @@ export function App() {
           <a
             className="branch"
             href="#/git"
-            aria-label={navigation.git}
+            aria-label={t(navigation.git)}
             aria-current={page === 'git' ? 'page' : undefined}
             title={
-              navigation.git +
+              t(navigation.git) +
               (hasGitBranch
-                ? ' · ' + branch + (git?.changes.length ? ' · 资源有待提交的变更' : '')
-                : ' · 纯本地模式（点击导入或导出 .zip 迁移包）')
+                ? ' · ' + branch + (git?.changes.length ? ' · ' + t('资源有待提交的变更') : '')
+                : ' · ' + t('纯本地模式（点击导入或导出 .zip 迁移包）'))
             }
           >
             {hasGitBranch ? <GitBranch /> : <Archive />}
             <code>{branch}</code>
             {!!git?.changes.length && <i />}
           </a>
+          <LanguageSwitcher compact />
           <button
-            aria-label="刷新工作区"
-            title={'刷新工作区 (' + (data.platform === 'macOS' ? '⌘R' : 'Ctrl+R') + ')'}
+            aria-label={t('刷新工作区')}
+            title={t('刷新工作区') + ' (' + (data.platform === 'macOS' ? '⌘R' : 'Ctrl+R') + ')'}
             className="icon-btn"
             disabled={busy}
-            onClick={() => refresh('已刷新工作区')}
+            onClick={() => refresh(t('已刷新工作区'))}
           >
             <RefreshCw className={busy ? 'spin' : ''} />
           </button>
           <a
             className="settings-link"
             href="#/settings"
-            aria-label={navigation.settings}
-            title={navigation.settings}
+            aria-label={t(navigation.settings)}
+            title={t(navigation.settings)}
             aria-current={page === 'settings' ? 'page' : undefined}
           >
             <SettingsIcon />
           </a>
           <button
             className="icon-btn"
-            aria-label={dark ? '切换浅色' : '切换深色'}
-            title={dark ? '切换浅色' : '切换深色'}
+            aria-label={dark ? t('切换浅色') : t('切换深色')}
+            title={dark ? t('切换浅色') : t('切换深色')}
             onClick={() => setDark(!dark)}
           >
             {dark ? <Sun /> : <Moon />}
@@ -285,12 +293,12 @@ export function App() {
         <main className={page === 'library' && data.assets.length ? 'library-main' : undefined}>
           {error && (
             <Alert>
-              {error}{' '}
+              {translateBackendText(error, locale)}{' '}
               <button className="link" disabled={busy} onClick={() => refresh()}>
-                重新加载
+                {t('重新加载')}
               </button>
               <button className="link recovery-link" onClick={() => go('settings')}>
-                资源库设置
+                {t('资源库设置')}
               </button>
             </Alert>
           )}
@@ -299,7 +307,7 @@ export function App() {
           >
             {data.issues.length > 0 && (
               <details className="issues">
-                <summary>{data.issues.length} 项资源未通过校验</summary>
+                <summary>{t('{count} 项资源未通过校验', { count: data.issues.length })}</summary>
                 {data.issues.map((issue, i) => (
                   <p key={i}>{issue}</p>
                 ))}
@@ -323,7 +331,7 @@ export function App() {
         <div className="toast" role="status">
           <Check />
           {toast}
-          <button aria-label="关闭提示" className="icon-btn small" onClick={() => setToast('')}>
+          <button aria-label={t('关闭提示')} className="icon-btn small" onClick={() => setToast('')}>
             <X />
           </button>
         </div>

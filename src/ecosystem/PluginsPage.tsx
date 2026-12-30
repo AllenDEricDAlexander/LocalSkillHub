@@ -31,6 +31,7 @@ import {
   type Tool,
 } from '../platform/api'
 import { useHub } from '../app/state'
+import { useT } from '../i18n'
 import { ToolOrderModal } from '../components/OrderModals'
 import { Alert, CopyPath, DialogButtons, Empty, Loading, Modal, SearchBox, Select } from '../components/ui'
 
@@ -61,6 +62,7 @@ function toolStateMeta(state: string) {
 }
 
 export function PluginsPage() {
+  const t = useT()
   const { data, notify, refresh: refreshWorkspace } = useHub()
   const toolOrder = useMemo(() => visibleTools(data.order), [data.order])
   const hiddenSet = useMemo(() => hiddenToolsSet(data.order), [data.order])
@@ -151,8 +153,13 @@ export function PluginsPage() {
       } else {
         notify(
           tool
-            ? `已同步 ${toolNames[tool]} 的 Plugin 软链接（变更 ${next.applied ?? 0} 处）`
-            : `已同步全部工具的 Plugin 软链接（变更 ${next.applied ?? 0} 处）`,
+            ? t('已同步 {tool} 的 Plugin 软链接（变更 {count} 处）', {
+                tool: toolNames[tool],
+                count: next.applied ?? 0,
+              })
+            : t('已同步全部工具的 Plugin 软链接（变更 {count} 处）', {
+                count: next.applied ?? 0,
+              }),
         )
       }
     } catch (err) {
@@ -170,7 +177,7 @@ export function PluginsPage() {
       await hub('plugin_remove', { slug: removing.slug })
       setRemoving(undefined)
       await load(targetId)
-      notify(`已移除 Plugin ${removing.name}`)
+      notify(t('已移除 Plugin {name}', { name: removing.name }))
       void refreshWorkspace()
     } catch (err) {
       setError(errorText(err))
@@ -189,7 +196,7 @@ export function PluginsPage() {
       await hub('order_save', { plugins: nextSlugs })
       await refreshWorkspace()
       await load(targetId)
-      notify('已更新全局 Plugin 排序')
+      notify(t('已更新全局 Plugin 排序'))
     } catch (err) {
       setError(errorText(err))
     } finally {
@@ -204,7 +211,7 @@ export function PluginsPage() {
       await hub('order_save', { reset: 'plugins' })
       await refreshWorkspace()
       await load(targetId)
-      notify('已恢复默认 Plugin 顺序')
+      notify(t('已恢复默认 Plugin 顺序'))
     } catch (err) {
       setError(errorText(err))
     } finally {
@@ -213,7 +220,7 @@ export function PluginsPage() {
   }
 
   const disabledAll = busy || acting
-  const activeToolRow = view !== 'catalog' ? status?.tools.find((t) => t.tool === view) : undefined
+  const activeToolRow = view !== 'catalog' ? status?.tools.find((item) => item.tool === view) : undefined
   const activePlanRows = useMemo(
     () => (view !== 'catalog' ? (status?.plan ?? []).filter((r) => r.tool === view) : []),
     [status, view],
@@ -227,15 +234,15 @@ export function PluginsPage() {
     <div className="eco-workbench">
       <header className="mgmt-topbar">
         <div className="mgmt-topbar-left">
-          <h1>Plugin 管理</h1>
+          <h1>{t('Plugin 管理')}</h1>
           {status && (
-            <div className="mgmt-topbar-metrics" aria-label="Plugin 管理概览">
+            <div className="mgmt-topbar-metrics" aria-label={t('Plugin 管理概览')}>
               <span>
-                托管插件 <strong>{status.plugins.length}</strong>
+                {t('托管插件')} <strong>{status.plugins.length}</strong>
               </span>
               <i aria-hidden="true" />
               <span className={status.pending_count > 0 ? 'metric-active' : undefined}>
-                待同步软链 <strong>{status.pending_count}</strong>
+                {t('待同步软链')} <strong>{status.pending_count}</strong>
               </span>
             </div>
           )}
@@ -245,16 +252,18 @@ export function PluginsPage() {
           {status && (
             <div className="eco-scope-select">
               <Select
-                label="Plugin 作用域"
+                label={t('Plugin 作用域')}
                 value={targetId}
                 disabled={disabledAll}
                 onChange={(next) => setTargetId(next)}
               >
-                {status.targets.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.id === 'global'
-                      ? '全局 Plugin / 扩展'
-                      : `项目 · ${t.name}${t.bound ? '' : ' (未绑定)'}`}
+                {status.targets.map((target) => (
+                  <option key={target.id} value={target.id}>
+                    {target.id === 'global'
+                      ? t('全局 Plugin / 扩展')
+                      : target.bound
+                        ? t('项目 · {name}', { name: target.name })
+                        : t('项目 · {name} (未绑定)', { name: target.name })}
                   </option>
                 ))}
               </Select>
@@ -268,7 +277,7 @@ export function PluginsPage() {
             onClick={() => setScanOpen(true)}
           >
             <FolderSearch size={14} />
-            <span>扫描导入插件</span>
+            <span>{t('扫描导入插件')}</span>
           </button>
 
           <button
@@ -278,7 +287,7 @@ export function PluginsPage() {
             onClick={() => setCreateOpen(true)}
           >
             <Plus size={14} />
-            <span>新建插件</span>
+            <span>{t('新建插件')}</span>
           </button>
 
           {status && status.bound && (
@@ -290,7 +299,7 @@ export function PluginsPage() {
             >
               {acting ? <LoaderCircle size={14} className="spin" /> : <Link2 size={14} />}
               <span>
-                同步全部软链{status.pending_count > 0 ? ` (${status.pending_count})` : ''}
+                {t('同步全部软链')}{status.pending_count > 0 ? ` (${status.pending_count})` : ''}
               </span>
             </button>
           )}
@@ -302,7 +311,7 @@ export function PluginsPage() {
             onClick={() => void load(targetId)}
           >
             {busy ? <LoaderCircle size={14} className="spin" /> : <RefreshCw size={14} />}
-            <span>刷新</span>
+            <span>{t('刷新')}</span>
           </button>
         </div>
       </header>
@@ -313,14 +322,14 @@ export function PluginsPage() {
         </div>
       ) : !status ? (
         <div className="eco-main">
-          <Alert>{error || '无法读取 Plugin 状态'}</Alert>
+          <Alert>{error || t('无法读取 Plugin 状态')}</Alert>
         </div>
       ) : (
         <div className="eco-body">
-          <aside className="eco-rail" aria-label="Plugin 库与各工具目录">
-            <div className="eco-rail-group" role="group" aria-label="Plugin 资源库">
+          <aside className="eco-rail" aria-label={t('Plugin 库与各工具目录')}>
+            <div className="eco-rail-group" role="group" aria-label={t('Plugin 资源库')}>
               <div className="eco-rail-heading">
-                <span>Plugin 资源库</span>
+                <span>{t('Plugin 资源库')}</span>
               </div>
               <button
                 type="button"
@@ -329,24 +338,24 @@ export function PluginsPage() {
                 onClick={() => setView('catalog')}
               >
                 <span className="eco-rail-title">
-                  <span>全部托管 Plugin</span>
+                  <span>{t('全部托管 Plugin')}</span>
                 </span>
-                <small className="eco-rail-meta">{status.plugins.length} 项</small>
+                <small className="eco-rail-meta">{t('{count} 项', { count: status.plugins.length })}</small>
               </button>
             </div>
 
-            <div className="eco-rail-group" role="group" aria-label="15 工具插件目录">
+            <div className="eco-rail-group" role="group" aria-label={t('15 工具插件目录')}>
               <div className="eco-rail-heading">
-                <span>按工具分发 ({status.tools.filter((r) => !hiddenSet.has(r.tool)).length})</span>
+                <span>{t('按工具分发 ({count})', { count: status.tools.filter((r) => !hiddenSet.has(r.tool)).length })}</span>
                 <button
                   type="button"
                   className="link"
                   style={{ fontSize: 11.5, minHeight: 0, padding: 0 }}
                   onClick={() => setToolOrderOpen(true)}
-                  title="管理全局工具排序与显示/隐藏"
+                  title={t('管理全局工具排序与显示/隐藏')}
                 >
                   <ArrowUpDown size={11.5} />{' '}
-                  {hiddenSet.size > 0 ? `管理 (已藏 ${hiddenSet.size})` : '排序/隐藏'}
+                  {hiddenSet.size > 0 ? t('管理 (已藏 {count})', { count: hiddenSet.size }) : t('排序/隐藏')}
                 </button>
               </div>
               {status.tools
@@ -363,11 +372,11 @@ export function PluginsPage() {
                   >
                     <span className="eco-rail-title">
                       <span>{row.name}</span>
-                      {row.assigned.length > 0 && <code>已分配 {row.assigned.length} 项</code>}
+                      {row.assigned.length > 0 && <code>{t('已分配 {count} 项', { count: row.assigned.length })}</code>}
                     </span>
                     <small className="eco-rail-meta">
                       <i className={`status-dot ${meta.dot}`} aria-hidden="true" />
-                      {meta.label}
+                      {t(meta.label)}
                     </small>
                   </button>
                 )
@@ -382,8 +391,8 @@ export function PluginsPage() {
               {hasAnyAdopt && (
                 <div className="eco-banner-warn">
                   <span>
-                    检测到部分目标工具目录已存在同名本地插件原件：勾选右侧选项后执行同步，将先自动备份原目录到{' '}
-                    <code>.local/plugin-backups/</code> 再替换为受管软链接。
+                    {t('检测到部分目标工具目录已存在同名本地插件原件：勾选右侧选项后执行同步，将先自动备份原目录到')}{' '}
+                    <code>.local/plugin-backups/</code> {t('再替换为受管软链接。')}
                   </span>
                   <label>
                     <input
@@ -391,19 +400,19 @@ export function PluginsPage() {
                       checked={allowAdopt}
                       onChange={(e) => setAllowAdopt(e.target.checked)}
                     />
-                    自动备份并接管同名插件
+                    {t('自动备份并接管同名插件')}
                   </label>
                 </div>
               )}
 
               {view === 'catalog' ? (
-                <section className="swiss-section" aria-label="全部托管 Plugin">
+                <section className="swiss-section" aria-label={t('全部托管 Plugin')}>
                   <div className="swiss-section-head">
                     <div>
-                      <h2>全部托管 Plugin ({status.plugins.length})</h2>
+                      <h2>{t('全部托管 Plugin ({count})', { count: status.plugins.length })}</h2>
                       <small>
-                        支持直接拖拽或置顶排序（全站及各工具分配列表同步生效）；通过符号链接分发到各工具的{' '}
-                        <code>plugins/</code> 或 <code>extensions/</code> 目录。
+                        {t('支持直接拖拽或置顶排序（全站及各工具分配列表同步生效）；通过符号链接分发到各工具的')}{' '}
+                        <code>plugins/</code> {t('或')} <code>extensions/</code> {t('目录。')}
                       </small>
                     </div>
                     <div className="buttons">
@@ -413,10 +422,10 @@ export function PluginsPage() {
                           className="mgmt-compact-btn"
                           disabled={disabledAll}
                           onClick={() => void resetPluginsOrder()}
-                          title="恢复默认按字母顺序排列"
+                          title={t('恢复默认按字母顺序排列')}
                         >
                           <RotateCcw size={13} />
-                          <span>默认排序</span>
+                          <span>{t('默认排序')}</span>
                         </button>
                       )}
                       {status.plugins.length > 0 && (
@@ -424,7 +433,7 @@ export function PluginsPage() {
                           <SearchBox
                             value={query}
                             set={setQuery}
-                            placeholder="搜索插件名称或描述"
+                            placeholder={t('搜索插件名称或描述')}
                           />
                         </div>
                       )}
@@ -434,8 +443,8 @@ export function PluginsPage() {
                   {status.plugins.length === 0 ? (
                     <Empty
                       icon={<Blocks />}
-                      title="尚未托管任何 Plugin 或扩展"
-                      description="可自动扫描本机 Antigravity、Claude Code、Gemini CLI、OpenCode、OpenClaw、Hermes、Pi/omp 等工具中已安装的本地插件目录，或按模板新建。"
+                      title={t('尚未托管任何 Plugin 或扩展')}
+                      description={t('可自动扫描本机 Antigravity、Claude Code、Gemini CLI、OpenCode、OpenClaw、Hermes、Pi/omp 等工具中已安装的本地插件目录，或按模板新建。')}
                     >
                       <div className="buttons">
                         <button
@@ -444,11 +453,11 @@ export function PluginsPage() {
                           onClick={() => setScanOpen(true)}
                         >
                           <FolderSearch size={14} />
-                          扫描本机插件
+                          {t('扫描本机插件')}
                         </button>
                         <button type="button" onClick={() => setCreateOpen(true)}>
                           <Plus size={14} />
-                          新建插件模板
+                          {t('新建插件模板')}
                         </button>
                       </div>
                     </Empty>
@@ -501,7 +510,7 @@ export function PluginsPage() {
                               {canDrag && (
                                 <span
                                   className="sortable-grip"
-                                  title="拖拽调整全局 Plugin 顺序"
+                                  title={t('拖拽调整全局 Plugin 顺序')}
                                   aria-hidden="true"
                                 >
                                   <GripVertical size={14} />
@@ -509,10 +518,12 @@ export function PluginsPage() {
                               )}
                               <strong>{plg.name}</strong>
                               <span className="chip blue">
-                                {formatLabels[plg.format] ?? plg.format}
+                                {t(formatLabels[plg.format] ?? plg.format)}
                               </span>
                               <span className="chip">
-                                {plg.payload_kind === 'dir' ? `${plg.files} 个文件` : '单文件扩展'}
+                                {plg.payload_kind === 'dir'
+                                  ? t('{count} 个文件', { count: plg.files })
+                                  : t('单文件扩展')}
                               </span>
                               <code>plugin/{plg.slug}</code>
                             </div>
@@ -523,7 +534,7 @@ export function PluginsPage() {
                                   <button
                                     type="button"
                                     className="icon-btn small"
-                                    title="置顶"
+                                    title={t('置顶')}
                                     disabled={disabledAll || fullIdx <= 0}
                                     onClick={() => void reorderPlugins(fullIdx, 0)}
                                   >
@@ -532,7 +543,7 @@ export function PluginsPage() {
                                   <button
                                     type="button"
                                     className="icon-btn small"
-                                    title="上移"
+                                    title={t('上移')}
                                     disabled={disabledAll || fullIdx <= 0}
                                     onClick={() => void reorderPlugins(fullIdx, fullIdx - 1)}
                                   >
@@ -541,7 +552,7 @@ export function PluginsPage() {
                                   <button
                                     type="button"
                                     className="icon-btn small"
-                                    title="下移"
+                                    title={t('下移')}
                                     disabled={
                                       disabledAll ||
                                       fullIdx < 0 ||
@@ -557,11 +568,11 @@ export function PluginsPage() {
                                 <button
                                   type="button"
                                   className="mgmt-compact-btn"
-                                  title="在文件管理器中打开资源库内的插件目录"
+                                  title={t('在文件管理器中打开资源库内的插件目录')}
                                   onClick={() => void showFolder(plg.source)}
                                 >
                                   <FolderOpen size={13} />
-                                  <span>打开目录</span>
+                                  <span>{t('打开目录')}</span>
                                 </button>
                               )}
                               <button
@@ -579,30 +590,34 @@ export function PluginsPage() {
 
                           {plg.tree.length > 0 && (
                             <details>
-                              <summary>包含文件清单 ({plg.tree.length})</summary>
+                              <summary>{t('包含文件清单 ({count})', { count: plg.tree.length })}</summary>
                               <div className="eco-command-preview">
                                 {plg.tree.slice(0, 30).join('\n')}
-                                {plg.tree.length > 30 ? `\n... 共 ${plg.tree.length} 个文件` : ''}
+                                {plg.tree.length > 30
+                                  ? '\n' + t('... 共 {count} 个文件', { count: plg.tree.length })
+                                  : ''}
                               </div>
                             </details>
                           )}
 
                           <div>
                             <small style={{ display: 'block', marginBottom: 6 }}>
-                              分配到工具（{status.target_id === 'global' ? '全局' : status.target_name}）：
+                              {t('分配到工具（{scope}）：', {
+                                scope: status.target_id === 'global' ? t('全局') : status.target_name,
+                              })}
                             </small>
                             <div className="eco-tool-pills">
-                              {toolOrder.map((t) => {
-                                const active = (status.assignments[t] ?? []).includes(plg.slug)
+                              {toolOrder.map((tool) => {
+                                const active = (status.assignments[tool] ?? []).includes(plg.slug)
                                 return (
                                   <button
-                                    key={t}
+                                    key={tool}
                                     type="button"
                                     disabled={disabledAll}
                                     className={'eco-tool-pill ' + (active ? 'active' : '')}
-                                    onClick={() => void toggleToolPlugin(t, plg.slug)}
+                                    onClick={() => void toggleToolPlugin(tool, plg.slug)}
                                   >
-                                    {toolNames[t]}
+                                    {toolNames[tool]}
                                   </button>
                                 )
                               })}
@@ -617,17 +632,17 @@ export function PluginsPage() {
                 activeToolRow && (
                   <section
                     className="swiss-section"
-                    aria-label={`${activeToolRow.name} Plugin 分配`}
+                    aria-label={t('{name} Plugin 分配', { name: activeToolRow.name })}
                   >
                     <div className="swiss-section-head">
                       <div className="hooks-head-title">
-                        <h2>{activeToolRow.name} · 插件目录软链</h2>
+                        <h2>{t('{name} · 插件目录软链', { name: activeToolRow.name })}</h2>
                         <span className="hooks-state-badge">
                           <i
                             className={`status-dot ${toolStateMeta(activeToolRow.state).dot}`}
                             aria-hidden="true"
                           />
-                          {toolStateMeta(activeToolRow.state).label}
+                          {t(toolStateMeta(activeToolRow.state).label)}
                         </span>
                       </div>
 
@@ -639,14 +654,14 @@ export function PluginsPage() {
                           onClick={() => void syncPlugins(activeToolRow.tool)}
                         >
                           {acting ? <LoaderCircle size={14} className="spin" /> : <Link2 size={14} />}
-                          <span>同步 {activeToolRow.name} 软链</span>
+                          <span>{t('同步 {name} 软链', { name: activeToolRow.name })}</span>
                         </button>
                       )}
                     </div>
 
                     <dl className="swiss-kv-list">
                       <div className="swiss-kv-row">
-                        <dt>目标插件目录</dt>
+                        <dt>{t('目标插件目录')}</dt>
                         <dd>
                           <CopyPath
                             text={activeToolRow.plugin_dir}
@@ -663,8 +678,8 @@ export function PluginsPage() {
                     {status.plugins.length === 0 ? (
                       <Empty
                         icon={<Blocks />}
-                        title="资源库暂无可分配的 Plugin"
-                        description="请先扫描导入或新建插件。"
+                        title={t('资源库暂无可分配的 Plugin')}
+                        description={t('请先扫描导入或新建插件。')}
                       />
                     ) : (
                       <div>
@@ -686,16 +701,16 @@ export function PluginsPage() {
                                   <span className="eco-card-title">
                                     <strong>{plg.name}</strong>
                                     <span className="chip">
-                                      {formatLabels[plg.format] ?? plg.format}
+                                      {t(formatLabels[plg.format] ?? plg.format)}
                                     </span>
                                     {planRow && (
                                       <span className={`chip ${planRow.action}`}>
                                         {planRow.action === 'keep'
-                                          ? '已链接'
+                                          ? t('已链接')
                                           : planRow.action === 'create'
-                                            ? '待建软链'
+                                            ? t('待建软链')
                                             : planRow.action === 'adopt'
-                                              ? '需接管原件'
+                                              ? t('需接管原件')
                                               : planRow.reason}
                                       </span>
                                     )}
@@ -722,7 +737,7 @@ export function PluginsPage() {
           onCreated={async (name) => {
             setCreateOpen(false)
             await load(targetId)
-            notify(`已创建本地插件 ${name}`)
+            notify(t('已创建本地插件 {name}', { name }))
             void refreshWorkspace()
           }}
         />
@@ -735,7 +750,7 @@ export function PluginsPage() {
           onImported={async (count) => {
             setScanOpen(false)
             await load(targetId)
-            notify(`已导入 ${count} 个插件到资源库`)
+            notify(t('已导入 {count} 个插件到资源库', { count }))
             void refreshWorkspace()
           }}
         />
@@ -743,19 +758,19 @@ export function PluginsPage() {
 
       {removing && (
         <Modal
-          title={`删除 Plugin · ${removing.name}`}
+          title={t('删除 Plugin · {name}', { name: removing.name })}
           close={() => setRemoving(undefined)}
           locked={acting}
         >
           <div className="modal-body">
             <p>
-              确定从资源库移除 <strong>{removing.name}</strong>（<code>plugin/{removing.slug}</code>
-              ）吗？已指向该插件的受管软链接也会一并安全清理。
+              {t('确定从资源库移除')} <strong>{removing.name}</strong>{t('（')}<code>plugin/{removing.slug}</code>
+              {t('）吗？已指向该插件的受管软链接也会一并安全清理。')}
             </p>
           </div>
           <footer className="actions">
             <button type="button" disabled={acting} onClick={() => setRemoving(undefined)}>
-              取消
+              {t('取消')}
             </button>
             <button
               type="button"
@@ -763,7 +778,7 @@ export function PluginsPage() {
               disabled={acting}
               onClick={() => void confirmRemove()}
             >
-              确认删除
+              {t('确认删除')}
             </button>
           </footer>
         </Modal>
@@ -785,6 +800,7 @@ function PluginCreateModal({
   close: () => void
   onCreated: (name: string) => Promise<void>
 }) {
+  const t = useT()
   const [slug, setSlug] = useState('')
   const [format, setFormat] = useState<PluginFormat>('agy')
   const [description, setDescription] = useState('')
@@ -812,47 +828,47 @@ function PluginCreateModal({
   }
 
   return (
-    <Modal title="新建本地 Plugin 模板" close={close} locked={busy}>
+    <Modal title={t('新建本地 Plugin 模板')} close={close} locked={busy}>
       <form onSubmit={submit}>
         <div className="modal-body">
           <label>
-            插件标识 (Slug)
+            {t('插件标识 (Slug)')}
             <input
               required
               disabled={busy}
-              placeholder="例如 team-workflow"
+              placeholder={t('例如 team-workflow')}
               value={slug}
               onChange={(e) => setSlug(e.target.value)}
             />
           </label>
           <label>
-            插件清单规范模板
+            {t('插件清单规范模板')}
             <select
               value={format}
               disabled={busy}
               onChange={(e) => setFormat(e.target.value as PluginFormat)}
             >
-              <option value="agy">Antigravity / 通用插件包 (plugin.json)</option>
-              <option value="claude">Claude Code 插件 (.claude-plugin/plugin.json)</option>
-              <option value="gemini">Gemini CLI 扩展 (gemini-extension.json)</option>
-              <option value="openclaw">OpenClaw 扩展包 (openclaw.plugin.json)</option>
-              <option value="hermes">Hermes 插件 (plugin.yaml)</option>
-              <option value="opencode">OpenCode 单文件插件 (.js)</option>
-              <option value="pi">Pi / omp 单文件扩展 (.ts)</option>
+              <option value="agy">{t('Antigravity / 通用插件包 (plugin.json)')}</option>
+              <option value="claude">{t('Claude Code 插件 (.claude-plugin/plugin.json)')}</option>
+              <option value="gemini">{t('Gemini CLI 扩展 (gemini-extension.json)')}</option>
+              <option value="openclaw">{t('OpenClaw 扩展包 (openclaw.plugin.json)')}</option>
+              <option value="hermes">{t('Hermes 插件 (plugin.yaml)')}</option>
+              <option value="opencode">{t('OpenCode 单文件插件 (.js)')}</option>
+              <option value="pi">{t('Pi / omp 单文件扩展 (.ts)')}</option>
             </select>
           </label>
           <label>
-            用途描述
+            {t('用途描述')}
             <input
               disabled={busy}
-              placeholder="简述该插件包含的技能、规则或钩子能力"
+              placeholder={t('简述该插件包含的技能、规则或钩子能力')}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />
           </label>
           <Alert>{error}</Alert>
         </div>
-        <DialogButtons close={close} busy={busy} action="创建插件" />
+        <DialogButtons close={close} busy={busy} action={t('创建插件')} />
       </form>
     </Modal>
   )
@@ -867,6 +883,7 @@ function PluginScanModal({
   close: () => void
   onImported: (count: number) => Promise<void>
 }) {
+  const t = useT()
   const [items, setItems] = useState<PluginCandidate[]>([])
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [loading, setLoading] = useState(true)
@@ -939,7 +956,7 @@ function PluginScanModal({
   }
 
   return (
-    <Modal wide title="扫描或导入本机 Plugin" close={close} locked={busy}>
+    <Modal wide title={t('扫描或导入本机 Plugin')} close={close} locked={busy}>
       <form onSubmit={submit}>
         <div className="modal-body">
           <div className="row-wrap">
@@ -949,7 +966,7 @@ function PluginScanModal({
               disabled={busy || loading}
               onClick={() => void scanPath()}
             >
-              自动扫描 15 工具插件目录
+              {t('自动扫描 15 工具插件目录')}
             </button>
             <button
               type="button"
@@ -958,7 +975,7 @@ function PluginScanModal({
               onClick={() => void pickCustom('folder')}
             >
               <FolderOpen size={13} />
-              选择外部插件目录...
+              {t('选择外部插件目录...')}
             </button>
             <button
               type="button"
@@ -966,14 +983,14 @@ function PluginScanModal({
               disabled={busy || loading}
               onClick={() => void pickCustom('plugin_file')}
             >
-              选择单文件脚本 (.js/.ts)...
+              {t('选择单文件脚本 (.js/.ts)...')}
             </button>
           </div>
 
           {loading ? (
             <Loading />
           ) : items.length === 0 ? (
-            <p>未发现可导入的未托管本地插件。你也可以点击上方按钮直接选择任意插件文件夹或脚本。</p>
+            <p>{t('未发现可导入的未托管本地插件。你也可以点击上方按钮直接选择任意插件文件夹或脚本。')}</p>
           ) : (
             <div style={{ maxHeight: 360, overflowY: 'auto', border: '1px solid var(--line)', borderRadius: 8 }}>
               {items.map((item) => {
@@ -997,10 +1014,10 @@ function PluginScanModal({
                           <strong>{item.name}</strong>
                           <span className="chip blue">{item.source_tool_name}</span>
                           <span className="chip">
-                            {formatLabels[item.format] ?? item.format}
+                            {t(formatLabels[item.format] ?? item.format)}
                           </span>
-                          <span className="chip">{item.files} 个文件</span>
-                          {item.already_managed && <span className="chip">已托管</span>}
+                          <span className="chip">{t('{count} 个文件', { count: item.files })}</span>
+                          {item.already_managed && <span className="chip">{t('已托管')}</span>}
                         </span>
                         <small>{item.description}</small>
                         <code>{item.path}</code>
@@ -1017,7 +1034,7 @@ function PluginScanModal({
           close={close}
           busy={busy}
           disabled={loading || selected.size === 0}
-          action={`导入所选 (${selected.size})`}
+          action={t('导入所选 ({count})', { count: selected.size })}
         />
       </form>
     </Modal>

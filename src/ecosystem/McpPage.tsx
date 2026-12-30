@@ -32,6 +32,7 @@ import {
   type Tool,
 } from '../platform/api'
 import { useHub } from '../app/state'
+import { useT } from '../i18n'
 import { ToolOrderModal } from '../components/OrderModals'
 import { Alert, CopyPath, DialogButtons, Empty, Loading, Modal, SearchBox, Select } from '../components/ui'
 
@@ -75,6 +76,7 @@ function toolStateMeta(state: string) {
 }
 
 export function McpPage() {
+  const t = useT()
   const { data, notify, refresh: refreshWorkspace } = useHub()
   const toolOrder = useMemo(() => visibleTools(data.order), [data.order])
   const hiddenSet = useMemo(() => hiddenToolsSet(data.order), [data.order])
@@ -165,8 +167,8 @@ export function McpPage() {
       } else {
         notify(
           tool
-            ? `已增量同步 ${toolNames[tool]} 的 MCP 配置`
-            : `已增量同步 ${next.synced_tools ?? 0} 个工具的 MCP 配置`,
+            ? t('已增量同步 {tool} 的 MCP 配置', { tool: toolNames[tool] })
+            : t('已增量同步 {count} 个工具的 MCP 配置', { count: next.synced_tools ?? 0 }),
         )
       }
     } catch (err) {
@@ -184,7 +186,7 @@ export function McpPage() {
       await hub('mcp_remove', { slug: removing.slug })
       setRemoving(undefined)
       await load(targetId)
-      notify(`已移除 MCP 服务 ${removing.name}`)
+      notify(t('已移除 MCP 服务 {name}', { name: removing.name }))
       void refreshWorkspace()
     } catch (err) {
       setError(errorText(err))
@@ -203,7 +205,7 @@ export function McpPage() {
       await hub('order_save', { mcp: nextSlugs })
       await refreshWorkspace()
       await load(targetId)
-      notify('已更新全局 MCP 排序')
+      notify(t('已更新全局 MCP 排序'))
     } catch (err) {
       setError(errorText(err))
     } finally {
@@ -218,7 +220,7 @@ export function McpPage() {
       await hub('order_save', { reset: 'mcp' })
       await refreshWorkspace()
       await load(targetId)
-      notify('已恢复默认 MCP 顺序')
+      notify(t('已恢复默认 MCP 顺序'))
     } catch (err) {
       setError(errorText(err))
     } finally {
@@ -227,21 +229,21 @@ export function McpPage() {
   }
 
   const disabledAll = busy || acting
-  const activeToolRow = view !== 'catalog' ? status?.tools.find((t) => t.tool === view) : undefined
+  const activeToolRow = view !== 'catalog' ? status?.tools.find((item) => item.tool === view) : undefined
 
   return (
     <div className="eco-workbench">
       <header className="mgmt-topbar">
         <div className="mgmt-topbar-left">
-          <h1>MCP 管理</h1>
+          <h1>{t('MCP 管理')}</h1>
           {status && (
-            <div className="mgmt-topbar-metrics" aria-label="MCP 管理概览">
+            <div className="mgmt-topbar-metrics" aria-label={t('MCP 管理概览')}>
               <span>
-                托管服务 <strong>{status.servers.length}</strong>
+                {t('托管服务')} <strong>{status.servers.length}</strong>
               </span>
               <i aria-hidden="true" />
               <span className={status.pending_tools > 0 ? 'metric-active' : undefined}>
-                待同步工具 <strong>{status.pending_tools}</strong>
+                {t('待同步工具')} <strong>{status.pending_tools}</strong>
               </span>
             </div>
           )}
@@ -251,16 +253,18 @@ export function McpPage() {
           {status && (
             <div className="eco-scope-select">
               <Select
-                label="MCP 作用域"
+                label={t('MCP 作用域')}
                 value={targetId}
                 disabled={disabledAll}
                 onChange={(next) => setTargetId(next)}
               >
-                {status.targets.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.id === 'global'
-                      ? '全局 MCP 配置'
-                      : `项目 · ${t.name}${t.bound ? '' : ' (未绑定)'}`}
+                {status.targets.map((target) => (
+                  <option key={target.id} value={target.id}>
+                    {target.id === 'global'
+                      ? t('全局 MCP 配置')
+                      : target.bound
+                        ? t('项目 · {name}', { name: target.name })
+                        : t('项目 · {name} (未绑定)', { name: target.name })}
                   </option>
                 ))}
               </Select>
@@ -274,7 +278,7 @@ export function McpPage() {
             onClick={() => setScanOpen(true)}
           >
             <FolderSearch size={14} />
-            <span>扫描本机 MCP</span>
+            <span>{t('扫描本机 MCP')}</span>
           </button>
 
           <button
@@ -284,7 +288,7 @@ export function McpPage() {
             onClick={() => setEditor({ open: true })}
           >
             <Plus size={14} />
-            <span>新建 MCP</span>
+            <span>{t('新建 MCP')}</span>
           </button>
 
           {status && status.bound && (
@@ -300,7 +304,7 @@ export function McpPage() {
                 <ArrowUpFromLine size={14} />
               )}
               <span>
-                同步全部工具{status.pending_tools > 0 ? ` (${status.pending_tools})` : ''}
+                {t('同步全部工具')}{status.pending_tools > 0 ? ` (${status.pending_tools})` : ''}
               </span>
             </button>
           )}
@@ -312,7 +316,7 @@ export function McpPage() {
             onClick={() => void load(targetId)}
           >
             {busy ? <LoaderCircle size={14} className="spin" /> : <RefreshCw size={14} />}
-            <span>刷新</span>
+            <span>{t('刷新')}</span>
           </button>
         </div>
       </header>
@@ -323,14 +327,14 @@ export function McpPage() {
         </div>
       ) : !status ? (
         <div className="eco-main">
-          <Alert>{error || '无法读取 MCP 管理状态'}</Alert>
+          <Alert>{error || t('无法读取 MCP 管理状态')}</Alert>
         </div>
       ) : (
         <div className="eco-body">
-          <aside className="eco-rail" aria-label="MCP 视图与工具列表">
-            <div className="eco-rail-group" role="group" aria-label="资源库总览">
+          <aside className="eco-rail" aria-label={t('MCP 视图与工具列表')}>
+            <div className="eco-rail-group" role="group" aria-label={t('资源库总览')}>
               <div className="eco-rail-heading">
-                <span>MCP 资源库</span>
+                <span>{t('MCP 资源库')}</span>
               </div>
               <button
                 type="button"
@@ -339,24 +343,24 @@ export function McpPage() {
                 onClick={() => setView('catalog')}
               >
                 <span className="eco-rail-title">
-                  <span>全部托管 MCP 服务</span>
+                  <span>{t('全部托管 MCP 服务')}</span>
                 </span>
-                <small className="eco-rail-meta">{status.servers.length} 项</small>
+                <small className="eco-rail-meta">{t('{count} 项', { count: status.servers.length })}</small>
               </button>
             </div>
 
-            <div className="eco-rail-group" role="group" aria-label="15 工具 MCP 配置分配">
+            <div className="eco-rail-group" role="group" aria-label={t('15 工具 MCP 配置分配')}>
               <div className="eco-rail-heading">
-                <span>按工具分配 ({status.tools.filter((r) => !hiddenSet.has(r.tool)).length})</span>
+                <span>{t('按工具分配 ({count})', { count: status.tools.filter((r) => !hiddenSet.has(r.tool)).length })}</span>
                 <button
                   type="button"
                   className="link"
                   style={{ fontSize: 11.5, minHeight: 0, padding: 0 }}
                   onClick={() => setToolOrderOpen(true)}
-                  title="管理全局工具排序与显示/隐藏"
+                  title={t('管理全局工具排序与显示/隐藏')}
                 >
                   <ArrowUpDown size={11.5} />{' '}
-                  {hiddenSet.size > 0 ? `管理 (已藏 ${hiddenSet.size})` : '排序/隐藏'}
+                  {hiddenSet.size > 0 ? t('管理 (已藏 {count})', { count: hiddenSet.size }) : t('排序/隐藏')}
                 </button>
               </div>
               {status.tools
@@ -373,11 +377,11 @@ export function McpPage() {
                   >
                     <span className="eco-rail-title">
                       <span>{row.name}</span>
-                      {row.assigned.length > 0 && <code>已选 {row.assigned.length} 项</code>}
+                      {row.assigned.length > 0 && <code>{t('已选 {count} 项', { count: row.assigned.length })}</code>}
                     </span>
                     <small className="eco-rail-meta">
                       <i className={`status-dot ${meta.dot}`} aria-hidden="true" />
-                      {meta.label}
+                      {t(meta.label)}
                     </small>
                   </button>
                 )
@@ -391,13 +395,13 @@ export function McpPage() {
 
               {view === 'catalog' ? (
                 <>
-                  <section className="swiss-section" aria-label="托管 MCP 服务列表">
+                  <section className="swiss-section" aria-label={t('托管 MCP 服务列表')}>
                     <div className="swiss-section-head">
                       <div>
-                        <h2>全部托管 MCP 服务 ({status.servers.length})</h2>
+                        <h2>{t('全部托管 MCP 服务 ({count})', { count: status.servers.length })}</h2>
                         <small>
-                          支持直接拖拽或置顶排序（全站及各工具配置同步顺序统一生效）；私密 Token 隔离保存在本机{' '}
-                          <code>.local/mcp-secrets.toml</code>。
+                          {t('支持直接拖拽或置顶排序（全站及各工具配置同步顺序统一生效）；私密 Token 隔离保存在本机')}{' '}
+                          <code>.local/mcp-secrets.toml</code>{t('。')}
                         </small>
                       </div>
                       <div className="buttons">
@@ -407,10 +411,10 @@ export function McpPage() {
                             className="mgmt-compact-btn"
                             disabled={disabledAll}
                             onClick={() => void resetMcpOrder()}
-                            title="恢复默认按字母顺序排列"
+                            title={t('恢复默认按字母顺序排列')}
                           >
                             <RotateCcw size={13} />
-                            <span>默认排序</span>
+                            <span>{t('默认排序')}</span>
                           </button>
                         )}
                         {status.servers.length > 0 && (
@@ -418,7 +422,7 @@ export function McpPage() {
                             <SearchBox
                               value={query}
                               set={setQuery}
-                              placeholder="搜索 MCP 名称、命令或 URL"
+                              placeholder={t('搜索 MCP 名称、命令或 URL')}
                             />
                           </div>
                         )}
@@ -428,8 +432,8 @@ export function McpPage() {
                     {status.servers.length === 0 ? (
                       <Empty
                         icon={<Server />}
-                        title="尚未托管任何 MCP 服务"
-                        description="你可以一键扫描导入 Claude Code、Codex、Gemini CLI、Antigravity、OpenCode 等本机工具中已配置的 MCP 服务，或手动新建。"
+                        title={t('尚未托管任何 MCP 服务')}
+                        description={t('你可以一键扫描导入 Claude Code、Codex、Gemini CLI、Antigravity、OpenCode 等本机工具中已配置的 MCP 服务，或手动新建。')}
                       >
                         <div className="buttons">
                           <button
@@ -438,11 +442,11 @@ export function McpPage() {
                             onClick={() => setScanOpen(true)}
                           >
                             <FolderSearch size={14} />
-                            扫描并导入本机 MCP
+                            {t('扫描并导入本机 MCP')}
                           </button>
                           <button type="button" onClick={() => setEditor({ open: true })}>
                             <Plus size={14} />
-                            手动新建 MCP
+                            {t('手动新建 MCP')}
                           </button>
                         </div>
                       </Empty>
@@ -499,7 +503,7 @@ export function McpPage() {
                                   {canDrag && (
                                     <span
                                       className="sortable-grip"
-                                      title="拖拽调整全局 MCP 顺序"
+                                      title={t('拖拽调整全局 MCP 顺序')}
                                       aria-hidden="true"
                                     >
                                       <GripVertical size={14} />
@@ -510,13 +514,13 @@ export function McpPage() {
                                   <code>mcp/{srv.slug}</code>
                                   {srv.missing_secrets.length > 0 ? (
                                     <span className="chip adopt">
-                                      <KeyRound size={12} /> 待填本机密钥 ({srv.missing_secrets.length})
+                                      <KeyRound size={12} /> {t('待填本机密钥 ({count})', { count: srv.missing_secrets.length })}
                                     </span>
                                   ) : (
                                     (srv.secret_env.length > 0 ||
                                       srv.secret_headers.length > 0) && (
                                       <span className="chip keep">
-                                        <KeyRound size={12} /> 本机密钥已就绪
+                                        <KeyRound size={12} /> {t('本机密钥已就绪')}
                                       </span>
                                     )
                                   )}
@@ -528,7 +532,7 @@ export function McpPage() {
                                       <button
                                         type="button"
                                         className="icon-btn small"
-                                        title="置顶"
+                                        title={t('置顶')}
                                         disabled={disabledAll || fullIdx <= 0}
                                         onClick={() => void reorderMcp(fullIdx, 0)}
                                       >
@@ -537,7 +541,7 @@ export function McpPage() {
                                       <button
                                         type="button"
                                         className="icon-btn small"
-                                        title="上移"
+                                        title={t('上移')}
                                         disabled={disabledAll || fullIdx <= 0}
                                         onClick={() => void reorderMcp(fullIdx, fullIdx - 1)}
                                       >
@@ -546,7 +550,7 @@ export function McpPage() {
                                       <button
                                         type="button"
                                         className="icon-btn small"
-                                        title="下移"
+                                        title={t('下移')}
                                         disabled={
                                           disabledAll ||
                                           fullIdx < 0 ||
@@ -565,7 +569,7 @@ export function McpPage() {
                                     onClick={() => setEditor({ open: true, existing: srv })}
                                   >
                                     <Pencil size={13} />
-                                    <span>编辑 / 密钥</span>
+                                    <span>{t('编辑 / 密钥')}</span>
                                   </button>
                                   <button
                                     type="button"
@@ -586,20 +590,22 @@ export function McpPage() {
 
                               <div>
                                 <small style={{ display: 'block', marginBottom: 6 }}>
-                                  快速开关分配（{status.target_id === 'global' ? '全局' : status.target_name} · 修改后点击顶部「同步全部工具」生效）：
+                                  {t('快速开关分配（{scope} · 修改后点击顶部「同步全部工具」生效）：', {
+                                    scope: status.target_id === 'global' ? t('全局') : status.target_name,
+                                  })}
                                 </small>
                                 <div className="eco-tool-pills">
-                                  {toolOrder.map((t) => {
-                                    const active = (status.assignments[t] ?? []).includes(srv.slug)
+                                  {toolOrder.map((tool) => {
+                                    const active = (status.assignments[tool] ?? []).includes(srv.slug)
                                     return (
                                       <button
-                                        key={t}
+                                        key={tool}
                                         type="button"
                                         disabled={disabledAll}
                                         className={'eco-tool-pill ' + (active ? 'active' : '')}
-                                        onClick={() => void toggleToolServer(t, srv.slug)}
+                                        onClick={() => void toggleToolServer(tool, srv.slug)}
                                       >
-                                        {toolNames[t]}
+                                        {toolNames[tool]}
                                       </button>
                                     )
                                   })}
@@ -616,17 +622,17 @@ export function McpPage() {
                 activeToolRow && (
                   <section
                     className="swiss-section"
-                    aria-label={`${activeToolRow.name} MCP 分配配置`}
+                    aria-label={t('{name} MCP 分配配置', { name: activeToolRow.name })}
                   >
                     <div className="swiss-section-head">
                       <div className="hooks-head-title">
-                        <h2>{activeToolRow.name} · MCP 配置</h2>
+                        <h2>{t('{name} · MCP 配置', { name: activeToolRow.name })}</h2>
                         <span className="hooks-state-badge">
                           <i
                             className={`status-dot ${toolStateMeta(activeToolRow.state).dot}`}
                             aria-hidden="true"
                           />
-                          {toolStateMeta(activeToolRow.state).label}
+                          {t(toolStateMeta(activeToolRow.state).label)}
                         </span>
                       </div>
 
@@ -642,7 +648,7 @@ export function McpPage() {
                           ) : (
                             <ArrowUpFromLine size={14} />
                           )}
-                          <span>同步写入 {activeToolRow.name}</span>
+                          <span>{t('同步写入 {name}', { name: activeToolRow.name })}</span>
                         </button>
                       )}
                     </div>
@@ -651,7 +657,7 @@ export function McpPage() {
 
                     <dl className="swiss-kv-list">
                       <div className="swiss-kv-row">
-                        <dt>目标配置文件</dt>
+                        <dt>{t('目标配置文件')}</dt>
                         <dd>
                           <CopyPath
                             text={activeToolRow.config_path}
@@ -660,13 +666,13 @@ export function McpPage() {
                         </dd>
                       </div>
                       <div className="swiss-kv-row">
-                        <dt>增量合并保护</dt>
+                        <dt>{t('增量合并保护')}</dt>
                         <dd>
                           <span>
-                            当前配置文件内检测到{' '}
+                            {t('当前配置文件内检测到')}{' '}
                             <strong>{activeToolRow.unmanaged_count}</strong>{' '}
-                            个非托管 MCP 服务；同步时仅增删由 LocalSkillHub 托管的条目，其余配置与注释表项原样保留，写前自动备份至{' '}
-                            <code>.local/mcp-backups/</code>。
+                            {t('个非托管 MCP 服务；同步时仅增删由 LocalSkillHub 托管的条目，其余配置与注释表项原样保留，写前自动备份至')}{' '}
+                            <code>.local/mcp-backups/</code>{t('。')}
                           </span>
                         </dd>
                       </div>
@@ -675,8 +681,8 @@ export function McpPage() {
                     {status.servers.length === 0 ? (
                       <Empty
                         icon={<Layers />}
-                        title="资源库暂无可分配的 MCP 服务"
-                        description="请先扫描导入本机现有 MCP 服务或手动新建。"
+                        title={t('资源库暂无可分配的 MCP 服务')}
+                        description={t('请先扫描导入本机现有 MCP 服务或手动新建。')}
                       />
                     ) : (
                       <div>
@@ -698,7 +704,7 @@ export function McpPage() {
                                     <strong>{srv.name}</strong>
                                     <span className="chip">{srv.transport.toUpperCase()}</span>
                                     {srv.missing_secrets.length > 0 && (
-                                      <span className="chip adopt">待填密钥</span>
+                                      <span className="chip adopt">{t('待填密钥')}</span>
                                     )}
                                   </span>
                                   <small>
@@ -714,7 +720,7 @@ export function McpPage() {
                                 onClick={() => setEditor({ open: true, existing: srv })}
                               >
                                 <Pencil size={13} />
-                                <span>编辑</span>
+                                <span>{t('编辑')}</span>
                               </button>
                             </div>
                           )
@@ -749,7 +755,7 @@ export function McpPage() {
           onImported={async (next, count) => {
             setScanOpen(false)
             setStatus(next)
-            notify(`已导入 ${count} 个 MCP 服务并关联对应工具`)
+            notify(t('已导入 {count} 个 MCP 服务并关联对应工具', { count }))
             void refreshWorkspace()
           }}
         />
@@ -757,19 +763,19 @@ export function McpPage() {
 
       {removing && (
         <Modal
-          title={`删除 MCP 服务 · ${removing.name}`}
+          title={t('删除 MCP 服务 · {name}', { name: removing.name })}
           close={() => setRemoving(undefined)}
           locked={acting}
         >
           <div className="modal-body">
             <p>
-              确定从资源库移除 <strong>{removing.name}</strong>（<code>mcp/{removing.slug}</code>
-              ）吗？移除后如需同步从各工具配置文件清理该条目，请点击「同步全部工具」。
+              {t('确定从资源库移除')} <strong>{removing.name}</strong>{t('（')}<code>mcp/{removing.slug}</code>
+              {t('）吗？移除后如需同步从各工具配置文件清理该条目，请点击「同步全部工具」。')}
             </p>
           </div>
           <footer className="actions">
             <button type="button" disabled={acting} onClick={() => setRemoving(undefined)}>
-              取消
+              {t('取消')}
             </button>
             <button
               type="button"
@@ -777,7 +783,7 @@ export function McpPage() {
               disabled={acting}
               onClick={() => void confirmRemove()}
             >
-              确认删除
+              {t('确认删除')}
             </button>
           </footer>
         </Modal>
@@ -801,6 +807,7 @@ function McpEditorModal({
   close: () => void
   onSaved: (msg: string) => Promise<void>
 }) {
+  const t = useT()
   const [slug, setSlug] = useState(existing?.slug ?? '')
   const [name, setName] = useState(existing?.name ?? '')
   const [description, setDescription] = useState(existing?.description ?? '')
@@ -864,7 +871,11 @@ function McpEditorModal({
         secret_header_values: secretHeaderValues,
         tags: existing?.tags ?? [],
       })
-      await onSaved(existing ? `已更新 MCP 服务 ${name}` : `已新建 MCP 服务 ${name}`)
+      await onSaved(
+        existing
+          ? t('已更新 MCP 服务 {name}', { name })
+          : t('已新建 MCP 服务 {name}', { name }),
+      )
     } catch (err) {
       setError(errorText(err))
     } finally {
@@ -875,7 +886,7 @@ function McpEditorModal({
   return (
     <Modal
       wide
-      title={existing ? `编辑 MCP 服务 · ${existing.name}` : '新建 MCP 服务'}
+      title={existing ? t('编辑 MCP 服务 · {name}', { name: existing.name }) : t('新建 MCP 服务')}
       close={close}
       locked={busy}
     >
@@ -883,12 +894,12 @@ function McpEditorModal({
         <div className="modal-body">
           <div className="bundle-grid">
             <label>
-              服务名称 (写入工具配置的名称)
+              {t('服务名称 (写入工具配置的名称)')}
               <input
                 required
                 value={name}
                 disabled={busy}
-                placeholder="例如 context7 或 github"
+                placeholder={t('例如 context7 或 github')}
                 onChange={(e) => {
                   setName(e.target.value)
                   if (!existing && !slug) {
@@ -903,12 +914,12 @@ function McpEditorModal({
               />
             </label>
             <label>
-              资源库标识 (Slug)
+              {t('资源库标识 (Slug)')}
               <input
                 required
                 value={slug}
                 disabled={busy || Boolean(existing)}
-                placeholder="例如 context7"
+                placeholder={t('例如 context7')}
                 onChange={(e) => setSlug(e.target.value)}
               />
             </label>
@@ -916,23 +927,23 @@ function McpEditorModal({
 
           <div className="bundle-grid">
             <label>
-              传输协议
+              {t('传输协议')}
               <select
                 value={transport}
                 disabled={busy}
                 onChange={(e) => setTransport(e.target.value as McpTransport)}
               >
-                <option value="stdio">stdio（本地命令行进程）</option>
-                <option value="http">Streamable HTTP（远程 URL）</option>
-                <option value="sse">SSE（传统远程事件流）</option>
+                <option value="stdio">{t('stdio（本地命令行进程）')}</option>
+                <option value="http">{t('Streamable HTTP（远程 URL）')}</option>
+                <option value="sse">{t('SSE（传统远程事件流）')}</option>
               </select>
             </label>
             <label>
-              用途说明（可选）
+              {t('用途说明（可选）')}
               <input
                 value={description}
                 disabled={busy}
-                placeholder="简述该 MCP 提供的工具能力"
+                placeholder={t('简述该 MCP 提供的工具能力')}
                 onChange={(e) => setDescription(e.target.value)}
               />
             </label>
@@ -942,27 +953,27 @@ function McpEditorModal({
             <>
               <div className="bundle-grid">
                 <label>
-                  启动命令 (command)
+                  {t('启动命令 (command)')}
                   <input
                     required
                     value={command}
                     disabled={busy}
-                    placeholder="例如 npx、uvx、node"
+                    placeholder={t('例如 npx、uvx、node')}
                     onChange={(e) => setCommand(e.target.value)}
                   />
                 </label>
                 <label>
-                  工作目录 (cwd，可选)
+                  {t('工作目录 (cwd，可选)')}
                   <input
                     value={cwd}
                     disabled={busy}
-                    placeholder="留空默认当前工作目录"
+                    placeholder={t('留空默认当前工作目录')}
                     onChange={(e) => setCwd(e.target.value)}
                   />
                 </label>
               </div>
               <label>
-                启动参数 (args，每行一个参数，避免空格路径歧义)
+                {t('启动参数 (args，每行一个参数，避免空格路径歧义)')}
                 <textarea
                   rows={3}
                   className="editor"
@@ -975,19 +986,19 @@ function McpEditorModal({
 
               <div className="eco-kv-editor">
                 <div className="row">
-                  <strong>普通环境变量 (env，随资源库同步)</strong>
+                  <strong>{t('普通环境变量 (env，随资源库同步)')}</strong>
                   <button
                     type="button"
                     className="mgmt-compact-btn"
                     onClick={() => setEnvPairs([...envPairs, { key: '', value: '' }])}
                   >
-                    + 添加变量
+                    {t('+ 添加变量')}
                   </button>
                 </div>
                 {envPairs.map((pair, idx) => (
                   <div key={idx} className="eco-kv-row">
                     <input
-                      placeholder="变量名"
+                      placeholder={t('变量名')}
                       value={pair.key}
                       onChange={(e) =>
                         setEnvPairs(
@@ -996,7 +1007,7 @@ function McpEditorModal({
                       }
                     />
                     <input
-                      placeholder="变量值"
+                      placeholder={t('变量值')}
                       value={pair.value}
                       onChange={(e) =>
                         setEnvPairs(
@@ -1017,7 +1028,7 @@ function McpEditorModal({
 
               <div className="eco-kv-editor">
                 <div className="row">
-                  <strong>私密环境变量 (仅存本机 .local/mcp-secrets.toml，不入 Git)</strong>
+                  <strong>{t('私密环境变量 (仅存本机 .local/mcp-secrets.toml，不入 Git)')}</strong>
                   <button
                     type="button"
                     className="mgmt-compact-btn"
@@ -1025,7 +1036,7 @@ function McpEditorModal({
                       setSecretEnvPairs([...secretEnvPairs, { key: '', value: '' }])
                     }
                   >
-                    + 添加密钥
+                    {t('+ 添加密钥')}
                   </button>
                 </div>
                 {secretEnvPairs.map((pair, idx) => {
@@ -1033,7 +1044,7 @@ function McpEditorModal({
                   return (
                     <div key={idx} className="eco-kv-row">
                       <input
-                        placeholder="如 GITHUB_PERSONAL_ACCESS_TOKEN"
+                        placeholder={t('如 GITHUB_PERSONAL_ACCESS_TOKEN')}
                         value={pair.key}
                         onChange={(e) =>
                           setSecretEnvPairs(
@@ -1046,7 +1057,7 @@ function McpEditorModal({
                       <input
                         type="password"
                         placeholder={
-                          alreadySet ? '本机已保存密钥（留空保持不变）' : '输入本机密钥值'
+                          alreadySet ? t('本机已保存密钥（留空保持不变）') : t('输入本机密钥值')
                         }
                         value={pair.value}
                         onChange={(e) =>
@@ -1074,7 +1085,7 @@ function McpEditorModal({
           ) : (
             <>
               <label>
-                远程 MCP 地址 (URL)
+                {t('远程 MCP 地址 (URL)')}
                 <input
                   required
                   value={url}
@@ -1086,19 +1097,19 @@ function McpEditorModal({
 
               <div className="eco-kv-editor">
                 <div className="row">
-                  <strong>普通 HTTP 请求头 (随资源库同步)</strong>
+                  <strong>{t('普通 HTTP 请求头 (随资源库同步)')}</strong>
                   <button
                     type="button"
                     className="mgmt-compact-btn"
                     onClick={() => setHeaderPairs([...headerPairs, { key: '', value: '' }])}
                   >
-                    + 添加请求头
+                    {t('+ 添加请求头')}
                   </button>
                 </div>
                 {headerPairs.map((pair, idx) => (
                   <div key={idx} className="eco-kv-row">
                     <input
-                      placeholder="Header 名称"
+                      placeholder={t('Header 名称')}
                       value={pair.key}
                       onChange={(e) =>
                         setHeaderPairs(
@@ -1109,7 +1120,7 @@ function McpEditorModal({
                       }
                     />
                     <input
-                      placeholder="Header 值"
+                      placeholder={t('Header 值')}
                       value={pair.value}
                       onChange={(e) =>
                         setHeaderPairs(
@@ -1132,7 +1143,7 @@ function McpEditorModal({
 
               <div className="eco-kv-editor">
                 <div className="row">
-                  <strong>私密请求头 (如 Authorization，仅存本机 .local/mcp-secrets.toml)</strong>
+                  <strong>{t('私密请求头 (如 Authorization，仅存本机 .local/mcp-secrets.toml)')}</strong>
                   <button
                     type="button"
                     className="mgmt-compact-btn"
@@ -1143,7 +1154,7 @@ function McpEditorModal({
                       ])
                     }
                   >
-                    + 添加私密头
+                    {t('+ 添加私密头')}
                   </button>
                 </div>
                 {secretHeaderPairs.map((pair, idx) => {
@@ -1151,7 +1162,7 @@ function McpEditorModal({
                   return (
                     <div key={idx} className="eco-kv-row">
                       <input
-                        placeholder="如 Authorization"
+                        placeholder={t('如 Authorization')}
                         value={pair.key}
                         onChange={(e) =>
                           setSecretHeaderPairs(
@@ -1164,7 +1175,7 @@ function McpEditorModal({
                       <input
                         type="password"
                         placeholder={
-                          alreadySet ? '本机已保存密钥（留空保持不变）' : '如 Bearer sk-...'
+                          alreadySet ? t('本机已保存密钥（留空保持不变）') : t('如 Bearer sk-...')
                         }
                         value={pair.value}
                         onChange={(e) =>
@@ -1193,7 +1204,7 @@ function McpEditorModal({
 
           <Alert>{error}</Alert>
         </div>
-        <DialogButtons close={close} busy={busy} action={existing ? '保存修改' : '创建服务'} />
+        <DialogButtons close={close} busy={busy} action={existing ? t('保存修改') : t('创建服务')} />
       </form>
     </Modal>
   )
@@ -1208,6 +1219,7 @@ function McpScanModal({
   close: () => void
   onImported: (next: McpStatus, count: number) => Promise<void>
 }) {
+  const t = useT()
   const [items, setItems] = useState<McpDiscoveredItem[]>([])
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [loading, setLoading] = useState(true)
@@ -1268,18 +1280,18 @@ function McpScanModal({
   }
 
   return (
-    <Modal wide title="扫描并导入本机现有 MCP 服务" close={close} locked={busy}>
+    <Modal wide title={t('扫描并导入本机现有 MCP 服务')} close={close} locked={busy}>
       <form onSubmit={submit}>
         <div className="modal-body">
           {loading ? (
             <Loading />
           ) : items.length === 0 ? (
-            <p>当前作用域下未在 15 个工具的配置文件中发现任何 MCP 服务。</p>
+            <p>{t('当前作用域下未在 15 个工具的配置文件中发现任何 MCP 服务。')}</p>
           ) : (
             <>
               <small>
-                检测到 <strong>{items.length}</strong> 条现有 MCP 配置。识别到的 API Key / Token 会自动分离保存到本机{' '}
-                <code>.local/mcp-secrets.toml</code>，不会泄露到 Git 仓库。
+                {t('检测到')} <strong>{items.length}</strong> {t('条现有 MCP 配置。识别到的 API Key / Token 会自动分离保存到本机')}{' '}
+                <code>.local/mcp-secrets.toml</code>{t('，不会泄露到 Git 仓库。')}
               </small>
               <div style={{ maxHeight: 380, overflowY: 'auto', border: '1px solid var(--line)', borderRadius: 8 }}>
                 {items.map((item) => {
@@ -1305,11 +1317,11 @@ function McpScanModal({
                             <span className="chip">{item.transport.toUpperCase()}</span>
                             {item.secret_keys.length > 0 && (
                               <span className="chip keep">
-                                自动保护 {item.secret_keys.length} 项密钥
+                                {t('自动保护 {count} 项密钥', { count: item.secret_keys.length })}
                               </span>
                             )}
                             {item.already_managed && (
-                              <span className="chip">资源库已有同名项</span>
+                              <span className="chip">{t('资源库已有同名项')}</span>
                             )}
                           </span>
                           <small>
@@ -1331,7 +1343,7 @@ function McpScanModal({
           close={close}
           busy={busy}
           disabled={loading || selected.size === 0}
-          action={`导入所选 (${selected.size})`}
+          action={t('导入所选 ({count})', { count: selected.size })}
         />
       </form>
     </Modal>
