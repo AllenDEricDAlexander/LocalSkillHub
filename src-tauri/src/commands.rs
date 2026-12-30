@@ -49,6 +49,25 @@ async fn select(window: WebviewWindow, kind: &str) -> Result<Option<PathBuf>, St
             .set_title("选择 Codex Subagent")
             .add_filter("TOML", &["toml"])
             .pick_file(respond),
+        "plugin_file" => picker
+            .set_title("选择单文件脚本插件")
+            .add_filter("Script Plugin", &["js", "ts", "mjs"])
+            .pick_file(respond),
+        "zip" => picker
+            .set_title("选择 LocalSkillHub 迁移包 (.zip)")
+            .add_filter("ZIP 迁移包", &["zip"])
+            .pick_file(respond),
+        "save_zip" => {
+            let today = chrono::Utc::now().format("%Y%m%d");
+            picker
+                .set_title("导出 LocalSkillHub 迁移包")
+                .set_file_name(format!("localskillhub-backup-{today}.zip"))
+                .add_filter("ZIP 迁移包", &["zip"])
+                .save_file(respond);
+        }
+        "new_workspace" => picker
+            .set_title("选择用于新建本地资源库的目录")
+            .pick_folder(respond),
         _ => return Err("不支持的选择类型".into()),
     }
     receiver
@@ -72,6 +91,39 @@ pub async fn choose_workspace(
         return Ok(None);
     };
     state.lock().unwrap().choose(&path).map(Some)
+}
+
+#[tauri::command]
+pub async fn create_local_workspace(
+    window: WebviewWindow,
+    state: State<'_, Session>,
+) -> Result<Option<PathBuf>, String> {
+    let Some(path) = select(window, "new_workspace").await? else {
+        return Ok(None);
+    };
+    let initialized = tokio::task::spawn_blocking(move || crate::bundle::init_local_workspace(&path))
+        .await
+        .map_err(|_| "初始化本地资源库失败".to_string())??;
+    state.lock().unwrap().choose(&initialized).map(Some)
+}
+
+#[tauri::command]
+pub async fn restore_workspace_bundle(
+    window: WebviewWindow,
+    state: State<'_, Session>,
+) -> Result<Option<PathBuf>, String> {
+    let Some(zip_path) = select(window.clone(), "zip").await? else {
+        return Ok(None);
+    };
+    let Some(folder_path) = select(window, "new_workspace").await? else {
+        return Ok(None);
+    };
+    let restored = tokio::task::spawn_blocking(move || {
+        crate::bundle::init_workspace_from_bundle(&folder_path, &zip_path, true)
+    })
+    .await
+    .map_err(|_| "从迁移包恢复资源库失败".to_string())??;
+    state.lock().unwrap().choose(&restored).map(Some)
 }
 
 #[tauri::command]

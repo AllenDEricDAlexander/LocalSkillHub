@@ -1,9 +1,13 @@
+pub mod bundle;
 pub mod catalog;
 pub mod cli;
 pub mod commands;
 pub mod config;
 pub mod distribution;
+pub mod mcp;
 pub mod ops;
+pub mod plugins;
+pub mod prompts;
 pub mod sync;
 pub mod upstream;
 pub mod usage;
@@ -55,6 +59,8 @@ pub fn run() {
             commands::hub,
             commands::pick_path,
             commands::choose_workspace,
+            commands::create_local_workspace,
+            commands::restore_workspace_bundle,
             commands::show_folder,
             commands::open_source,
             commands::copy_text

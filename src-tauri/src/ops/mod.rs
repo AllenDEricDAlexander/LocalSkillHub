@@ -12,11 +12,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::bundle;
 use crate::catalog::{self, Asset, NewBatchItem};
 use crate::config::device_id;
 use crate::config::tool_profiles::{default_project_dir, expand_tilde, is_valid_tool, TOOLS};
 use crate::config::{self, Config};
 use crate::distribution as links;
+use crate::mcp;
+use crate::plugins;
+use crate::prompts;
 use crate::sync as git_sync;
 use crate::upstream;
 use crate::upstream::fetch as upstream_fetch;
@@ -31,6 +35,9 @@ pub const ALL_OPERATIONS: &[&str] = &[
     "asset_remove",
     "asset_save",
     "assign",
+    "bundle_export",
+    "bundle_import",
+    "bundle_preview",
     "device_remove",
     "device_save",
     "device_scan_projects",
@@ -46,9 +53,28 @@ pub const ALL_OPERATIONS: &[&str] = &[
     "hooks_unbind",
     "hooks_unbind_all",
     "import_asset",
+    "mcp_assign",
+    "mcp_import",
+    "mcp_remove",
+    "mcp_save",
+    "mcp_scan",
+    "mcp_status",
+    "mcp_sync",
+    "plugin_assign",
+    "plugin_create",
+    "plugin_import",
+    "plugin_remove",
+    "plugin_scan",
+    "plugin_sync",
+    "plugins_status",
     "project_create",
     "project_edit",
     "project_remove",
+    "prompt_import",
+    "prompt_remove",
+    "prompt_save",
+    "prompt_sync",
+    "prompts_status",
     "resource_group",
     "rollback",
     "scan",
@@ -69,9 +95,15 @@ pub const ALL_OPERATIONS: &[&str] = &[
 
 pub const READ_ONLY_OPERATIONS: &[&str] = &[
     "asset_detail",
+    "bundle_preview",
     "git_status",
     "history",
     "hooks_status",
+    "mcp_scan",
+    "mcp_status",
+    "plugin_scan",
+    "plugins_status",
+    "prompts_status",
     "scan",
     "upstream_check",
     "upstream_preview",
@@ -530,6 +562,176 @@ struct DeviceScanReq {
     parent_dir: String,
 }
 
+fn default_target_global() -> String {
+    "global".into()
+}
+
+fn default_true_val() -> bool {
+    true
+}
+
+fn default_merge_mode() -> String {
+    "merge".into()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScopedTargetReq {
+    #[serde(default = "default_target_global")]
+    target_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PromptSaveReq {
+    #[serde(default = "default_target_global")]
+    target_id: String,
+    tool: String,
+    content: String,
+    #[serde(default = "default_true_val")]
+    sync_to_disk: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PromptImportReq {
+    #[serde(default = "default_target_global")]
+    target_id: String,
+    #[serde(default)]
+    tool: Option<String>,
+    #[serde(default)]
+    overwrite: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PromptSyncReq {
+    #[serde(default = "default_target_global")]
+    target_id: String,
+    #[serde(default)]
+    tool: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PromptRemoveReq {
+    #[serde(default = "default_target_global")]
+    target_id: String,
+    tool: String,
+    #[serde(default)]
+    remove_disk: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SlugReq {
+    slug: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct McpImportReq {
+    #[serde(default = "default_target_global")]
+    target_id: String,
+    items: Vec<mcp::McpImportSelection>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToolSlugAssignReq {
+    #[serde(default = "default_target_global")]
+    target_id: String,
+    tool: String,
+    slugs: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct McpSyncReq {
+    #[serde(default = "default_target_global")]
+    target_id: String,
+    #[serde(default)]
+    tool: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PluginScanReq {
+    #[serde(default = "default_target_global")]
+    target_id: String,
+    #[serde(default)]
+    path: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PluginImportReq {
+    path: String,
+    #[serde(default)]
+    slug: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default)]
+    source_tool: Option<String>,
+    #[serde(default)]
+    assign_target: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PluginCreateReq {
+    slug: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    format: String,
+    #[serde(default)]
+    tags: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PluginSyncReq {
+    #[serde(default = "default_target_global")]
+    target_id: String,
+    #[serde(default)]
+    tool: Option<String>,
+    #[serde(default)]
+    allow_adopt: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BundleExportReq {
+    path: String,
+    #[serde(default)]
+    include_secrets: bool,
+    #[serde(default = "default_true_val")]
+    include_devices: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BundlePreviewReq {
+    path: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BundleImportReq {
+    path: String,
+    #[serde(default = "default_merge_mode")]
+    mode: String,
+    #[serde(default)]
+    overwrite_conflicts: bool,
+    #[serde(default = "default_true_val")]
+    import_secrets: bool,
+}
+
 fn parse_req<T: DeserializeOwned>(data: Value) -> Result<T, String> {
     if !data.is_object() {
         return Err("请求参数必须为对象".into());
@@ -618,6 +820,163 @@ impl Operations {
                 let _: EmptyReq = parse_req(data)?;
                 let _guard = self.hub.lock.acquire()?;
                 usage::hooks::clear_events(&self.hub)
+            }
+            "prompts_status" => {
+                let req: ScopedTargetReq = parse_req(data)?;
+                let _guard = self.hub.lock.acquire()?;
+                prompts::status(&self.hub, &req.target_id)
+            }
+            "prompt_save" => {
+                let req: PromptSaveReq = parse_req(data)?;
+                let _guard = self.hub.lock.acquire()?;
+                prompts::save(
+                    &self.hub,
+                    &req.target_id,
+                    &req.tool,
+                    &req.content,
+                    req.sync_to_disk,
+                )
+            }
+            "prompt_import" => {
+                let req: PromptImportReq = parse_req(data)?;
+                let _guard = self.hub.lock.acquire()?;
+                prompts::import_from_disk(
+                    &self.hub,
+                    &req.target_id,
+                    req.tool.as_deref(),
+                    req.overwrite,
+                )
+            }
+            "prompt_sync" => {
+                let req: PromptSyncReq = parse_req(data)?;
+                let _guard = self.hub.lock.acquire()?;
+                prompts::sync_to_disk(&self.hub, &req.target_id, req.tool.as_deref())
+            }
+            "prompt_remove" => {
+                let req: PromptRemoveReq = parse_req(data)?;
+                let _guard = self.hub.lock.acquire()?;
+                prompts::remove(&self.hub, &req.target_id, &req.tool, req.remove_disk)
+            }
+            "mcp_status" => {
+                let req: ScopedTargetReq = parse_req(data)?;
+                let _guard = self.hub.lock.acquire()?;
+                mcp::status(&self.hub, &req.target_id)
+            }
+            "mcp_scan" => {
+                let req: ScopedTargetReq = parse_req(data)?;
+                let _guard = self.hub.lock.acquire()?;
+                mcp::scan_local(&self.hub, &req.target_id)
+            }
+            "mcp_import" => {
+                let req: McpImportReq = parse_req(data)?;
+                let _guard = self.hub.lock.acquire()?;
+                mcp::import_local(&self.hub, &req.target_id, &req.items)
+            }
+            "mcp_save" => {
+                let req: mcp::McpSaveInput = parse_req(data)?;
+                let _guard = self.hub.lock.acquire()?;
+                mcp::save_server(&self.hub, req)
+            }
+            "mcp_remove" => {
+                let req: SlugReq = parse_req(data)?;
+                let _guard = self.hub.lock.acquire()?;
+                mcp::remove_server(&self.hub, &req.slug)
+            }
+            "mcp_assign" => {
+                let req: ToolSlugAssignReq = parse_req(data)?;
+                let _guard = self.hub.lock.acquire()?;
+                mcp::assign(&self.hub, &req.target_id, &req.tool, &req.slugs)
+            }
+            "mcp_sync" => {
+                let req: McpSyncReq = parse_req(data)?;
+                let _guard = self.hub.lock.acquire()?;
+                mcp::sync(&self.hub, &req.target_id, req.tool.as_deref())
+            }
+            "plugins_status" => {
+                let req: ScopedTargetReq = parse_req(data)?;
+                let _guard = self.hub.lock.acquire()?;
+                plugins::status(&self.hub, &req.target_id)
+            }
+            "plugin_scan" => {
+                let req: PluginScanReq = parse_req(data)?;
+                let _guard = self.hub.lock.acquire()?;
+                let custom = match req.path {
+                    Some(ref p) if !p.trim().is_empty() => {
+                        Some(check_source_path(p, &self.hub.config.home)?.to_string_lossy().to_string())
+                    }
+                    _ => None,
+                };
+                plugins::scan_local(&self.hub, &req.target_id, custom.as_deref())
+            }
+            "plugin_import" => {
+                let req: PluginImportReq = parse_req(data)?;
+                let p = check_source_path(&req.path, &self.hub.config.home)?;
+                let _guard = self.hub.lock.acquire()?;
+                plugins::import_plugin(
+                    &self.hub,
+                    &p.to_string_lossy(),
+                    req.slug.as_deref(),
+                    req.description.as_deref(),
+                    &req.tags,
+                    req.source_tool.as_deref(),
+                    req.assign_target.as_deref(),
+                )
+            }
+            "plugin_create" => {
+                let req: PluginCreateReq = parse_req(data)?;
+                let _guard = self.hub.lock.acquire()?;
+                plugins::create_plugin(
+                    &self.hub,
+                    &req.slug,
+                    &req.name,
+                    &req.description,
+                    &req.format,
+                    &req.tags,
+                )
+            }
+            "plugin_remove" => {
+                let req: SlugReq = parse_req(data)?;
+                let _guard = self.hub.lock.acquire()?;
+                plugins::remove_plugin(&self.hub, &req.slug)
+            }
+            "plugin_assign" => {
+                let req: ToolSlugAssignReq = parse_req(data)?;
+                let _guard = self.hub.lock.acquire()?;
+                plugins::assign(&self.hub, &req.target_id, &req.tool, &req.slugs)
+            }
+            "plugin_sync" => {
+                let req: PluginSyncReq = parse_req(data)?;
+                let _guard = self.hub.lock.acquire()?;
+                plugins::sync(
+                    &self.hub,
+                    &req.target_id,
+                    req.tool.as_deref(),
+                    req.allow_adopt,
+                )
+            }
+            "bundle_export" => {
+                let req: BundleExportReq = parse_req(data)?;
+                let p = check_source_path(&req.path, &self.hub.config.home)?;
+                let _guard = self.hub.lock.acquire()?;
+                bundle::export_bundle(&self.hub, &p, req.include_secrets, req.include_devices)
+            }
+            "bundle_preview" => {
+                let req: BundlePreviewReq = parse_req(data)?;
+                let p = check_source_path(&req.path, &self.hub.config.home)?;
+                let _guard = self.hub.lock.acquire()?;
+                bundle::preview_bundle(Some(&self.hub), &p)
+            }
+            "bundle_import" => {
+                let req: BundleImportReq = parse_req(data)?;
+                let p = check_source_path(&req.path, &self.hub.config.home)?;
+                let _guard = self.hub.lock.acquire()?;
+                bundle::import_bundle(
+                    &self.hub,
+                    &p,
+                    &req.mode,
+                    req.overwrite_conflicts,
+                    req.import_secrets,
+                )
             }
             "scan" => {
                 let req: SourceReq = parse_req(data)?;
@@ -899,6 +1258,12 @@ impl Operations {
                 if let Err(e) = catalog::list_tags(&self.hub.root, Some(&assets)) {
                     issues.push(format!("tags.toml: {e}"));
                 }
+                if let Err(e) = mcp::list_servers(&self.hub.root) {
+                    issues.push(e);
+                }
+                if let Err(e) = plugins::list_plugins(&self.hub.root) {
+                    issues.push(e);
+                }
                 let known: BTreeSet<String> = assets.iter().map(|a| a.id.clone()).collect();
                 let mut missing = BTreeSet::new();
                 for t in self.hub.config.targets(false, None)? {
@@ -1152,6 +1517,92 @@ pub fn operation_schema(name: &str) -> Result<Value, String> {
         "hooks_settings" => json!({
             "enabled": { "type": ["boolean", "null"] },
             "scan_logs": { "type": ["boolean", "null"] }
+        }),
+        "prompts_status" | "mcp_status" | "mcp_scan" | "plugins_status" => json!({
+            "target_id": { "type": "string", "default": "global" }
+        }),
+        "prompt_save" => json!({
+            "target_id": { "type": "string", "default": "global" },
+            "tool": { "type": "string" },
+            "content": { "type": "string" },
+            "sync_to_disk": { "type": "boolean", "default": true }
+        }),
+        "prompt_import" => json!({
+            "target_id": { "type": "string", "default": "global" },
+            "tool": { "type": ["string", "null"] },
+            "overwrite": { "type": "boolean", "default": false }
+        }),
+        "prompt_sync" | "mcp_sync" => json!({
+            "target_id": { "type": "string", "default": "global" },
+            "tool": { "type": ["string", "null"] }
+        }),
+        "prompt_remove" => json!({
+            "target_id": { "type": "string", "default": "global" },
+            "tool": { "type": "string" },
+            "remove_disk": { "type": "boolean", "default": false }
+        }),
+        "mcp_save" => json!({
+            "slug": { "type": "string" },
+            "name": { "type": "string" },
+            "description": { "type": "string" },
+            "transport": { "enum": ["stdio", "http", "sse"] },
+            "command": { "type": "string" },
+            "args": { "type": "array", "items": { "type": "string" } },
+            "cwd": { "type": ["string", "null"] },
+            "url": { "type": "string" },
+            "env": { "type": "object" },
+            "headers": { "type": "object" },
+            "secret_env": { "type": "array", "items": { "type": "string" } },
+            "secret_headers": { "type": "array", "items": { "type": "string" } },
+            "secret_env_values": { "type": "object" },
+            "secret_header_values": { "type": "object" },
+            "tags": { "type": "array", "items": { "type": "string" } }
+        }),
+        "mcp_remove" | "plugin_remove" => json!({ "slug": { "type": "string" } }),
+        "mcp_import" => json!({
+            "target_id": { "type": "string", "default": "global" },
+            "items": { "type": "array", "minItems": 1 }
+        }),
+        "mcp_assign" | "plugin_assign" => json!({
+            "target_id": { "type": "string", "default": "global" },
+            "tool": { "type": "string" },
+            "slugs": { "type": "array", "items": { "type": "string" } }
+        }),
+        "plugin_scan" => json!({
+            "target_id": { "type": "string", "default": "global" },
+            "path": { "type": ["string", "null"] }
+        }),
+        "plugin_import" => json!({
+            "path": { "type": "string" },
+            "slug": { "type": ["string", "null"] },
+            "description": { "type": ["string", "null"] },
+            "tags": { "type": "array", "items": { "type": "string" } },
+            "source_tool": { "type": ["string", "null"] },
+            "assign_target": { "type": ["string", "null"] }
+        }),
+        "plugin_create" => json!({
+            "slug": { "type": "string" },
+            "name": { "type": "string" },
+            "description": { "type": "string" },
+            "format": { "type": "string" },
+            "tags": { "type": "array", "items": { "type": "string" } }
+        }),
+        "plugin_sync" => json!({
+            "target_id": { "type": "string", "default": "global" },
+            "tool": { "type": ["string", "null"] },
+            "allow_adopt": { "type": "boolean", "default": false }
+        }),
+        "bundle_export" => json!({
+            "path": { "type": "string" },
+            "include_secrets": { "type": "boolean", "default": false },
+            "include_devices": { "type": "boolean", "default": true }
+        }),
+        "bundle_preview" => json!({ "path": { "type": "string" } }),
+        "bundle_import" => json!({
+            "path": { "type": "string" },
+            "mode": { "enum": ["merge", "replace"], "default": "merge" },
+            "overwrite_conflicts": { "type": "boolean", "default": false },
+            "import_secrets": { "type": "boolean", "default": true }
         }),
         "scan" => json!({ "path": { "type": "string" }, "kind": { "enum": ["skill", "subagent"] } }),
         "import_asset" => json!({

@@ -588,3 +588,514 @@ fn hooks_record_merges_multi_tool_events_and_respects_toggles() {
     assert_eq!(after_clear["hook_events"], 0);
     assert_eq!(after_clear["daily"].as_array().unwrap().len(), 0);
 }
+
+#[test]
+fn per_tool_default_prompts_global_and_project_lifecycle() {
+    let (_tmp, ops, root, home) = setup_workspace();
+
+    // Seed pre-existing local prompt files for Claude and Codex
+    fs::create_dir_all(home.join(".claude")).unwrap();
+    fs::write(home.join(".claude/CLAUDE.md"), "# Claude Rules\nAlways run tests.\n").unwrap();
+    fs::create_dir_all(home.join(".codex")).unwrap();
+    fs::write(home.join(".codex/AGENTS.md"), "# Codex Rules\nUse Rust idioms.\n").unwrap();
+
+    let st0 = ops.dispatch("prompts_status", json!({ "target_id": "global" })).unwrap();
+    assert_eq!(st0["disk_only_count"], 2);
+    assert_eq!(st0["managed_count"], 0);
+
+    // Import all existing local prompts into Hub
+    let imported = ops
+        .dispatch(
+            "prompt_import",
+            json!({ "target_id": "global", "overwrite": false }),
+        )
+        .unwrap();
+    assert_eq!(imported["imported"], 2);
+    assert_eq!(imported["managed_count"], 2);
+    assert_eq!(imported["synced_count"], 2);
+    assert!(root.join("library/prompts/global/claude.md").is_file());
+    assert!(root.join("library/prompts/global/codex.md").is_file());
+
+    // Independently edit Gemini's default prompt and sync to disk
+    let saved = ops
+        .dispatch(
+            "prompt_save",
+            json!({
+                "target_id": "global",
+                "tool": "gemini",
+                "content": "# Gemini Prompt\nPrefer concise Chinese explanations.\n",
+                "sync_to_disk": true
+            }),
+        )
+        .unwrap();
+    assert_eq!(saved["managed_count"], 3);
+    assert_eq!(
+        fs::read_to_string(home.join(".gemini/GEMINI.md")).unwrap(),
+        "# Gemini Prompt\nPrefer concise Chinese explanations.\n"
+    );
+
+    // Reject raw API tokens in prompts so Git publishing stays safe
+    let fake_token = format!("ghp_{}", "A".repeat(38));
+    assert!(ops
+        .dispatch(
+            "prompt_save",
+            json!({
+                "target_id": "global",
+                "tool": "claude",
+                "content": format!("Token: {fake_token}"),
+                "sync_to_disk": false
+            }),
+        )
+        .is_err());
+
+    // Project-scoped prompts
+    let proj_dir = home.join("my-app");
+    fs::create_dir_all(&proj_dir).unwrap();
+    ops.dispatch(
+        "project_create",
+        json!({
+            "id": "my-app",
+            "name": "My App",
+            "path": proj_dir.to_string_lossy()
+        }),
+    )
+    .unwrap();
+
+    ops.dispatch(
+        "prompt_save",
+        json!({
+            "target_id": "my-app",
+            "tool": "copilot",
+            "content": "# Copilot Project Instructions\n",
+            "sync_to_disk": true
+        }),
+    )
+    .unwrap();
+    assert!(proj_dir.join(".github/copilot-instructions.md").is_file());
+
+    // Remove managed prompt while keeping disk file
+    ops.dispatch(
+        "prompt_remove",
+        json!({
+            "target_id": "my-app",
+            "tool": "copilot",
+            "remove_disk": false
+        }),
+    )
+    .unwrap();
+    assert!(!root.join("library/prompts/projects/my-app/copilot.md").exists());
+    assert!(proj_dir.join(".github/copilot-instructions.md").is_file());
+}
+
+#[test]
+fn mcp_scan_secret_isolation_and_nondestructive_multi_format_sync() {
+    let (_tmp, ops, root, home) = setup_workspace();
+
+    let fake_gh_pat = format!("ghp_{}", "x".repeat(38));
+    // 1. Seed Claude ~/.claude.json with one server to import + one unmanaged server to preserve
+    fs::write(
+        home.join(".claude.json"),
+        serde_json::to_string_pretty(&json!({
+            "theme": "dark",
+            "mcpServers": {
+                "github": {
+                    "type": "stdio",
+                    "command": "npx",
+                    "args": ["-y", "@modelcontextprotocol/server-github"],
+                    "env": {
+                        "GITHUB_PERSONAL_ACCESS_TOKEN": fake_gh_pat,
+                        "LOG_LEVEL": "info"
+                    }
+                },
+                "unmanaged-local": {
+                    "type": "stdio",
+                    "command": "node",
+                    "args": ["custom.js"]
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    // 2. Seed Codex ~/.codex/config.toml with unrelated settings + remote HTTP server
+    fs::create_dir_all(home.join(".codex")).unwrap();
+    fs::write(
+        home.join(".codex/config.toml"),
+        "model = \"gpt-5-codex\"\n\n[mcp_servers.docs]\nurl = \"https://mcp.example.com/mcp\"\n",
+    )
+    .unwrap();
+
+    // Scan local MCP servers
+    let scanned = ops.dispatch("mcp_scan", json!({ "target_id": "global" })).unwrap();
+    let items = scanned["items"].as_array().unwrap();
+    assert!(items.iter().any(|i| i["source_tool"] == "claude" && i["name"] == "github"));
+    assert!(items.iter().any(|i| i["source_tool"] == "codex" && i["name"] == "docs"));
+
+    // Import `github` from Claude and `docs` from Codex
+    ops.dispatch(
+        "mcp_import",
+        json!({
+            "target_id": "global",
+            "items": [
+                { "source_tool": "claude", "name": "github", "slug": "github" },
+                { "source_tool": "codex", "name": "docs", "slug": "docs" }
+            ]
+        }),
+    )
+    .unwrap();
+
+    // Verify raw secret is NEVER written into library/mcp/github/mcp.toml, but IS in .local/mcp-secrets.toml
+    let hub_mcp_toml = fs::read_to_string(root.join("library/mcp/github/mcp.toml")).unwrap();
+    assert!(!hub_mcp_toml.contains(&fake_gh_pat));
+    assert!(hub_mcp_toml.contains("GITHUB_PERSONAL_ACCESS_TOKEN"));
+    let local_sec_toml = fs::read_to_string(root.join(".local/mcp-secrets.toml")).unwrap();
+    assert!(local_sec_toml.contains(&fake_gh_pat));
+
+    // Assign both servers across Claude, Codex, Gemini, OpenCode, and Hermes
+    for tool in ["claude", "codex", "gemini", "opencode", "hermes"] {
+        ops.dispatch(
+            "mcp_assign",
+            json!({
+                "target_id": "global",
+                "tool": tool,
+                "slugs": ["github", "docs"]
+            }),
+        )
+        .unwrap();
+    }
+
+    // Sync all tools
+    let sync_res = ops.dispatch("mcp_sync", json!({ "target_id": "global" })).unwrap();
+    assert_eq!(sync_res["sync_errors"].as_array().unwrap().len(), 0);
+
+    // Claude preserved `"theme": "dark"` and `"unmanaged-local"`, and wrote resolved secret
+    let claude_after: Value =
+        serde_json::from_str(&fs::read_to_string(home.join(".claude.json")).unwrap()).unwrap();
+    assert_eq!(claude_after["theme"], "dark");
+    assert!(claude_after["mcpServers"]["unmanaged-local"].is_object());
+    assert_eq!(claude_after["mcpServers"]["docs"]["url"], "https://mcp.example.com/mcp");
+    assert_eq!(
+        claude_after["mcpServers"]["github"]["env"]["GITHUB_PERSONAL_ACCESS_TOKEN"],
+        fake_gh_pat
+    );
+
+    // Codex preserved `model = "gpt-5-codex"` and merged `[mcp_servers.github]`
+    let codex_after: toml::Value =
+        toml::from_str(&fs::read_to_string(home.join(".codex/config.toml")).unwrap()).unwrap();
+    assert_eq!(codex_after["model"].as_str(), Some("gpt-5-codex"));
+    assert_eq!(codex_after["mcp_servers"]["github"]["command"].as_str(), Some("npx"));
+
+    // Gemini CLI uses `httpUrl` for Streamable HTTP servers
+    let gemini_after: Value =
+        serde_json::from_str(&fs::read_to_string(home.join(".gemini/settings.json")).unwrap()).unwrap();
+    assert_eq!(gemini_after["mcpServers"]["docs"]["httpUrl"], "https://mcp.example.com/mcp");
+
+    // OpenCode uses `mcp` with `type: "local"` / `"remote"`
+    let opencode_after: Value = serde_json::from_str(
+        &fs::read_to_string(home.join(".config/opencode/opencode.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(opencode_after["mcp"]["github"]["type"], "local");
+    assert_eq!(opencode_after["mcp"]["docs"]["type"], "remote");
+
+    // Hermes YAML written cleanly
+    assert!(home.join(".hermes/config.yaml").is_file());
+
+    // Unassigning `docs` from Claude removes ONLY `docs` while keeping `unmanaged-local`
+    ops.dispatch(
+        "mcp_assign",
+        json!({
+            "target_id": "global",
+            "tool": "claude",
+            "slugs": ["github"]
+        }),
+    )
+    .unwrap();
+    ops.dispatch("mcp_sync", json!({ "target_id": "global", "tool": "claude" }))
+        .unwrap();
+    let claude_trimmed: Value =
+        serde_json::from_str(&fs::read_to_string(home.join(".claude.json")).unwrap()).unwrap();
+    assert!(claude_trimmed["mcpServers"].get("docs").is_none());
+    assert!(claude_trimmed["mcpServers"]["unmanaged-local"].is_object());
+    assert!(claude_trimmed["mcpServers"]["github"].is_object());
+}
+
+#[test]
+fn plugins_create_scan_import_and_symlink_sync() {
+    let (_tmp, ops, _root, home) = setup_workspace();
+
+    // Seed an existing Antigravity plugin + our internal usage hook (which must be skipped!)
+    let agy_plugins = home.join(".gemini/config/plugins");
+    fs::create_dir_all(agy_plugins.join("my-bundle")).unwrap();
+    fs::write(
+        agy_plugins.join("my-bundle/plugin.json"),
+        r#"{"name":"my-bundle","description":"Team bundle"}"#,
+    )
+    .unwrap();
+    let pi_ext = home.join(".pi/agent/extensions");
+    fs::create_dir_all(&pi_ext).unwrap();
+    fs::write(pi_ext.join("localskillhub-usage.ts"), "// internal").unwrap();
+    fs::write(pi_ext.join("custom-guard.ts"), "// Custom Pi extension\nexport default {}").unwrap();
+
+    let scanned = ops
+        .dispatch("plugin_scan", json!({ "target_id": "global" }))
+        .unwrap();
+    let found = scanned["items"].as_array().unwrap();
+    assert_eq!(found.len(), 2);
+    assert!(!found
+        .iter()
+        .any(|i| i["name"].as_str().unwrap().contains("localskillhub-usage")));
+
+    // Import `my-bundle` and create a new Claude plugin template
+    ops.dispatch(
+        "plugin_import",
+        json!({
+            "path": agy_plugins.join("my-bundle").to_string_lossy(),
+            "slug": "my-bundle",
+            "source_tool": "agy",
+            "assign_target": "global"
+        }),
+    )
+    .unwrap();
+
+    ops.dispatch(
+        "plugin_create",
+        json!({
+            "slug": "review-kit",
+            "format": "claude",
+            "description": "Code review plugin"
+        }),
+    )
+    .unwrap();
+    ops.dispatch(
+        "plugin_assign",
+        json!({
+            "target_id": "global",
+            "tool": "claude",
+            "slugs": ["review-kit", "my-bundle"]
+        }),
+    )
+    .unwrap();
+
+    // Sync with `allow_adopt: true` so existing `my-bundle` in agy is backed up and replaced by symlink
+    let synced = ops
+        .dispatch(
+            "plugin_sync",
+            json!({
+                "target_id": "global",
+                "allow_adopt": true
+            }),
+        )
+        .unwrap();
+    assert_eq!(synced["sync_errors"].as_array().unwrap().len(), 0);
+    assert!(catalog::is_link(&agy_plugins.join("my-bundle")));
+    assert!(catalog::is_link(&home.join(".claude/plugins/review-kit")));
+
+    // Unassigning removes the managed symlink cleanly
+    ops.dispatch(
+        "plugin_assign",
+        json!({
+            "target_id": "global",
+            "tool": "claude",
+            "slugs": []
+        }),
+    )
+    .unwrap();
+    ops.dispatch(
+        "plugin_sync",
+        json!({
+            "target_id": "global",
+            "tool": "claude",
+            "allow_adopt": false
+        }),
+    )
+    .unwrap();
+    assert!(!home.join(".claude/plugins/review-kit").exists());
+}
+
+#[test]
+fn no_git_init_and_zip_bundle_export_import_with_secret_controls() {
+    let tmp = tempfile::tempdir().unwrap();
+    let hub_a_dir = tmp.path().join("pure-local-hub-a");
+    let home_a = tmp.path().join("home-a");
+    fs::create_dir_all(&home_a).unwrap();
+
+    // 1. Initialize a pure-local workspace with NO Git repository
+    let root_a = bundle::init_local_workspace(&hub_a_dir).unwrap();
+    let ops_a = Operations::new(&root_a, Some(home_a));
+
+    ops_a
+        .dispatch(
+            "asset_save",
+            json!({
+                "kind": "skill",
+                "slug": "portable-skill",
+                "content": sample_skill("portable-skill")
+            }),
+        )
+        .unwrap();
+    let secret_tok = format!("sk-proj-{}", "Z".repeat(42));
+    ops_a
+        .dispatch(
+            "mcp_save",
+            json!({
+                "slug": "openai-mcp",
+                "name": "openai-mcp",
+                "description": "Test MCP",
+                "transport": "stdio",
+                "command": "npx",
+                "args": ["-y", "openai-mcp"],
+                "env": {},
+                "headers": {},
+                "secret_env": ["OPENAI_API_KEY"],
+                "secret_headers": [],
+                "secret_env_values": { "OPENAI_API_KEY": secret_tok },
+                "secret_header_values": {},
+                "tags": []
+            }),
+        )
+        .unwrap();
+    ops_a
+        .dispatch(
+            "mcp_assign",
+            json!({ "target_id": "global", "tool": "codex", "slugs": ["openai-mcp"] }),
+        )
+        .unwrap();
+    ops_a
+        .dispatch(
+            "plugin_create",
+            json!({ "slug": "portable-plugin", "format": "agy", "description": "Portable" }),
+        )
+        .unwrap();
+    ops_a
+        .dispatch(
+            "prompt_save",
+            json!({
+                "target_id": "global",
+                "tool": "claude",
+                "content": "# Portable Claude Prompt\n",
+                "sync_to_disk": false
+            }),
+        )
+        .unwrap();
+
+    // 2. Export redacted ZIP (default: `include_secrets = false`)
+    let zip_redacted = tmp.path().join("redacted.zip");
+    let exp1 = ops_a
+        .dispatch(
+            "bundle_export",
+            json!({
+                "path": zip_redacted.to_string_lossy(),
+                "include_secrets": false,
+                "include_devices": true
+            }),
+        )
+        .unwrap();
+    assert_eq!(exp1["manifest"]["includes_secrets"], false);
+    assert_eq!(exp1["manifest"]["counts"]["skills"], 1);
+    assert_eq!(exp1["manifest"]["counts"]["mcp_servers"], 1);
+    assert_eq!(exp1["manifest"]["counts"]["plugins"], 1);
+    assert_eq!(exp1["manifest"]["counts"]["prompts"], 1);
+
+    // Export full offline migration ZIP (`include_secrets = true`)
+    let zip_full = tmp.path().join("full-offline.zip");
+    let exp2 = ops_a
+        .dispatch(
+            "bundle_export",
+            json!({
+                "path": zip_full.to_string_lossy(),
+                "include_secrets": true,
+                "include_devices": true
+            }),
+        )
+        .unwrap();
+    assert_eq!(exp2["manifest"]["includes_secrets"], true);
+
+    // 3. Restore a brand-new pure-local workspace on Machine B directly from `full-offline.zip`
+    let hub_b_dir = tmp.path().join("pure-local-hub-b");
+    let root_b = bundle::init_workspace_from_bundle(&hub_b_dir, &zip_full, true).unwrap();
+    let home_b = tmp.path().join("home-b");
+    fs::create_dir_all(&home_b).unwrap();
+    let ops_b = Operations::new(&root_b, Some(home_b));
+
+    let ws_b = ops_b.dispatch("workspace", json!({})).unwrap();
+    assert_eq!(ws_b["assets"].as_array().unwrap().len(), 1);
+    let mcp_b = ops_b.dispatch("mcp_status", json!({ "target_id": "global" })).unwrap();
+    assert_eq!(mcp_b["servers"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        mcp_b["servers"][0]["missing_secrets"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        mcp_b["assignments"]["codex"].as_array().unwrap(),
+        &vec![json!("openai-mcp")]
+    );
+    let plg_b = ops_b
+        .dispatch("plugins_status", json!({ "target_id": "global" }))
+        .unwrap();
+    assert_eq!(plg_b["plugins"].as_array().unwrap().len(), 1);
+    let prm_b = ops_b
+        .dispatch("prompts_status", json!({ "target_id": "global" }))
+        .unwrap();
+    assert_eq!(prm_b["managed_count"], 1);
+
+    // 4. Preview & Merge import into an already-populated workspace C
+    let hub_c_dir = tmp.path().join("pure-local-hub-c");
+    let root_c = bundle::init_local_workspace(&hub_c_dir).unwrap();
+    let home_c = tmp.path().join("home-c");
+    fs::create_dir_all(&home_c).unwrap();
+    let ops_c = Operations::new(&root_c, Some(home_c));
+    ops_c
+        .dispatch(
+            "asset_save",
+            json!({
+                "kind": "skill",
+                "slug": "existing-only",
+                "content": sample_skill("existing-only")
+            }),
+        )
+        .unwrap();
+    ops_c
+        .dispatch(
+            "asset_save",
+            json!({
+                "kind": "skill",
+                "slug": "portable-skill",
+                "content": sample_skill("portable-skill")
+            }),
+        )
+        .unwrap();
+
+    let prev_c = ops_c
+        .dispatch(
+            "bundle_preview",
+            json!({ "path": zip_redacted.to_string_lossy() }),
+        )
+        .unwrap();
+    assert!(prev_c["conflicts"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("skill/portable-skill")));
+
+    let merged_c = ops_c
+        .dispatch(
+            "bundle_import",
+            json!({
+                "path": zip_redacted.to_string_lossy(),
+                "mode": "merge",
+                "overwrite_conflicts": false,
+                "import_secrets": false
+            }),
+        )
+        .unwrap();
+    assert!(merged_c["skipped"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("skill/portable-skill")));
+    let ws_c = ops_c.dispatch("workspace", json!({})).unwrap();
+    assert_eq!(ws_c["assets"].as_array().unwrap().len(), 2);
+}

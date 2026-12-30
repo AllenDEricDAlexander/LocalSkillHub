@@ -169,6 +169,51 @@ enum Commands {
         #[command(subcommand)]
         action: HookAction,
     },
+    /// 初始化纯本地资源库（无需 Git 仓库），可选直接从 .zip 迁移包恢复
+    Init {
+        path: PathBuf,
+        #[arg(long)]
+        from_bundle: Option<PathBuf>,
+        #[arg(long)]
+        import_secrets: bool,
+    },
+    /// 导出资源库与分配清单为单文件 .zip 迁移包
+    Export {
+        output: PathBuf,
+        #[arg(long)]
+        include_secrets: bool,
+        #[arg(long, default_value_t = true)]
+        include_devices: bool,
+    },
+    /// 预览或导入 .zip 迁移包
+    ImportBundle {
+        path: PathBuf,
+        #[arg(long, default_value = "merge", value_parser = ["merge", "replace"])]
+        mode: String,
+        #[arg(long)]
+        overwrite: bool,
+        #[arg(long, default_value_t = true)]
+        import_secrets: bool,
+        #[arg(long)]
+        preview: bool,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// 按工具独立管理全局或项目级默认提示词
+    Prompt {
+        #[command(subcommand)]
+        action: PromptAction,
+    },
+    /// 集中管理 MCP 服务并增量同步到各工具配置
+    Mcp {
+        #[command(subcommand)]
+        action: McpAction,
+    },
+    /// 集中管理 Plugin / Extension 并软链同步到各工具目录
+    Plugin {
+        #[command(subcommand)]
+        action: PluginAction,
+    },
     /// 执行已登记的桌面操作，输入为 JSON 对象
     Call {
         operation: String,
@@ -206,6 +251,159 @@ enum HookAction {
     },
     /// 解绑全部已由 LocalSkillHub 托管的 Hook
     UnbindAll {
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum PromptAction {
+    /// 查看各工具默认提示词状态
+    Status {
+        #[arg(long, default_value = "global")]
+        target: String,
+    },
+    /// 保存指定工具的默认提示词（--file - 从标准输入读取）
+    Save {
+        #[arg(long)]
+        tool: String,
+        #[arg(long)]
+        file: String,
+        #[arg(long, default_value = "global")]
+        target: String,
+        #[arg(long)]
+        no_sync: bool,
+    },
+    /// 从本机现有提示词文件导入资源库
+    Import {
+        #[arg(long)]
+        tool: Option<String>,
+        #[arg(long, default_value = "global")]
+        target: String,
+        #[arg(long)]
+        overwrite: bool,
+    },
+    /// 将资源库托管的提示词写入本机工具配置
+    Sync {
+        #[arg(long)]
+        tool: Option<String>,
+        #[arg(long, default_value = "global")]
+        target: String,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// 移除资源库中指定工具的托管提示词
+    Remove {
+        #[arg(long)]
+        tool: String,
+        #[arg(long, default_value = "global")]
+        target: String,
+        #[arg(long)]
+        remove_disk: bool,
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum McpAction {
+    /// 查看已托管 MCP 服务及各工具分配/同步状态
+    Status {
+        #[arg(long, default_value = "global")]
+        target: String,
+    },
+    /// 扫描本机各工具已配置的 MCP 服务
+    Scan {
+        #[arg(long, default_value = "global")]
+        target: String,
+    },
+    /// 更新指定工具的 MCP 服务分配列表
+    Assign {
+        slugs: Vec<String>,
+        #[arg(long)]
+        tool: String,
+        #[arg(long, default_value = "global")]
+        target: String,
+    },
+    /// 增量合并已分配的 MCP 服务到对应工具配置
+    Sync {
+        #[arg(long)]
+        tool: Option<String>,
+        #[arg(long, default_value = "global")]
+        target: String,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// 从资源库移除一个 MCP 服务
+    Remove {
+        slug: String,
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum PluginAction {
+    /// 查看已托管 Plugin 及各工具软链状态
+    Status {
+        #[arg(long, default_value = "global")]
+        target: String,
+    },
+    /// 扫描本机各工具或指定目录下的未托管插件
+    Scan {
+        #[arg(long, default_value = "global")]
+        target: String,
+        #[arg(long)]
+        path: Option<String>,
+    },
+    /// 导入本机插件目录或脚本文件到资源库
+    Import {
+        path: String,
+        #[arg(long)]
+        slug: Option<String>,
+        #[arg(long)]
+        description: Option<String>,
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+        #[arg(long)]
+        source_tool: Option<String>,
+        #[arg(long)]
+        assign_target: Option<String>,
+    },
+    /// 按模板新建本地插件
+    Create {
+        slug: String,
+        #[arg(long, default_value = "agy")]
+        format: String,
+        #[arg(long, default_value = "")]
+        name: String,
+        #[arg(long, default_value = "")]
+        description: String,
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+    },
+    /// 更新指定工具的 Plugin 分配列表
+    Assign {
+        slugs: Vec<String>,
+        #[arg(long)]
+        tool: String,
+        #[arg(long, default_value = "global")]
+        target: String,
+    },
+    /// 同步 Plugin 软链接到工具目录
+    Sync {
+        #[arg(long)]
+        tool: Option<String>,
+        #[arg(long, default_value = "global")]
+        target: String,
+        #[arg(long)]
+        adopt: bool,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// 从资源库移除一个 Plugin
+    Remove {
+        slug: String,
         #[arg(long)]
         yes: bool,
     },
@@ -576,12 +774,28 @@ fn execute_cli(cli: Cli, app_identifier: &str) -> Result<Value, String> {
             Some(op) => operation_schema(op),
         };
     }
+    if let Commands::Init {
+        ref path,
+        ref from_bundle,
+        import_secrets,
+    } = cli.command
+    {
+        let initialized = if let Some(ref zip) = from_bundle {
+            crate::bundle::init_workspace_from_bundle(path, zip, import_secrets)?
+        } else {
+            crate::bundle::init_local_workspace(path)?
+        };
+        return Ok(json!({
+            "root": initialized.to_string_lossy(),
+            "from_bundle": from_bundle.as_ref().map(|p| p.to_string_lossy().to_string()),
+        }));
+    }
 
     let root = resolve_root(cli.root.as_deref(), app_identifier)?;
     let ops = Operations::new(&root, None);
 
     match cli.command {
-        Commands::Tools | Commands::Schema { .. } => unreachable!(),
+        Commands::Tools | Commands::Schema { .. } | Commands::Init { .. } => unreachable!(),
         Commands::Groups => {
             let _guard = ops.hub.lock.acquire()?;
             let (assets, issues) = catalog::inventory(&ops.hub.root)?;
@@ -1094,6 +1308,230 @@ fn execute_cli(cli: Cli, app_identifier: &str) -> Result<Value, String> {
                     return Err("全部解绑将移除所有由 LocalSkillHub 托管的 Hook。请使用 --yes 确认".into());
                 }
                 ops.dispatch("hooks_unbind_all", json!({}))
+            }
+        },
+        Commands::Export {
+            output,
+            include_secrets,
+            include_devices,
+        } => {
+            let abs = catalog::absolute_path(&output);
+            ops.dispatch(
+                "bundle_export",
+                json!({
+                    "path": abs.to_string_lossy(),
+                    "include_secrets": include_secrets,
+                    "include_devices": include_devices,
+                }),
+            )
+        }
+        Commands::ImportBundle {
+            path,
+            mode,
+            overwrite,
+            import_secrets,
+            preview,
+            yes,
+        } => {
+            let abs = catalog::absolute_path(&path);
+            if preview {
+                return ops.dispatch("bundle_preview", json!({ "path": abs.to_string_lossy() }));
+            }
+            if !yes {
+                return Err("导入迁移包将更新资源库（可先用 --preview 查看变更）。确认后请添加 --yes".into());
+            }
+            ops.dispatch(
+                "bundle_import",
+                json!({
+                    "path": abs.to_string_lossy(),
+                    "mode": mode,
+                    "overwrite_conflicts": overwrite,
+                    "import_secrets": import_secrets,
+                }),
+            )
+        }
+        Commands::Prompt { action } => match action {
+            PromptAction::Status { target } => {
+                ops.dispatch("prompts_status", json!({ "target_id": target }))
+            }
+            PromptAction::Save {
+                tool,
+                file,
+                target,
+                no_sync,
+            } => {
+                let content = read_input_text(&file)?;
+                ops.dispatch(
+                    "prompt_save",
+                    json!({
+                        "target_id": target,
+                        "tool": tool,
+                        "content": content,
+                        "sync_to_disk": !no_sync,
+                    }),
+                )
+            }
+            PromptAction::Import {
+                tool,
+                target,
+                overwrite,
+            } => ops.dispatch(
+                "prompt_import",
+                json!({
+                    "target_id": target,
+                    "tool": tool,
+                    "overwrite": overwrite,
+                }),
+            ),
+            PromptAction::Sync { tool, target, yes } => {
+                if !yes {
+                    return Err("同步默认提示词将写入工具配置文件。请使用 --yes 确认".into());
+                }
+                ops.dispatch(
+                    "prompt_sync",
+                    json!({
+                        "target_id": target,
+                        "tool": tool,
+                    }),
+                )
+            }
+            PromptAction::Remove {
+                tool,
+                target,
+                remove_disk,
+                yes,
+            } => {
+                if !yes {
+                    return Err("移除提示词请使用 --yes 确认".into());
+                }
+                ops.dispatch(
+                    "prompt_remove",
+                    json!({
+                        "target_id": target,
+                        "tool": tool,
+                        "remove_disk": remove_disk,
+                    }),
+                )
+            }
+        },
+        Commands::Mcp { action } => match action {
+            McpAction::Status { target } => {
+                ops.dispatch("mcp_status", json!({ "target_id": target }))
+            }
+            McpAction::Scan { target } => {
+                ops.dispatch("mcp_scan", json!({ "target_id": target }))
+            }
+            McpAction::Assign {
+                slugs,
+                tool,
+                target,
+            } => ops.dispatch(
+                "mcp_assign",
+                json!({
+                    "target_id": target,
+                    "tool": tool,
+                    "slugs": slugs,
+                }),
+            ),
+            McpAction::Sync { tool, target, yes } => {
+                if !yes {
+                    return Err("同步 MCP 将增量更新工具配置文件。请使用 --yes 确认".into());
+                }
+                ops.dispatch(
+                    "mcp_sync",
+                    json!({
+                        "target_id": target,
+                        "tool": tool,
+                    }),
+                )
+            }
+            McpAction::Remove { slug, yes } => {
+                if !yes {
+                    return Err("删除 MCP 服务请使用 --yes 确认".into());
+                }
+                ops.dispatch("mcp_remove", json!({ "slug": slug }))
+            }
+        },
+        Commands::Plugin { action } => match action {
+            PluginAction::Status { target } => {
+                ops.dispatch("plugins_status", json!({ "target_id": target }))
+            }
+            PluginAction::Scan { target, path } => ops.dispatch(
+                "plugin_scan",
+                json!({
+                    "target_id": target,
+                    "path": path,
+                }),
+            ),
+            PluginAction::Import {
+                path,
+                slug,
+                description,
+                tags,
+                source_tool,
+                assign_target,
+            } => ops.dispatch(
+                "plugin_import",
+                json!({
+                    "path": path,
+                    "slug": slug,
+                    "description": description,
+                    "tags": tags,
+                    "source_tool": source_tool,
+                    "assign_target": assign_target,
+                }),
+            ),
+            PluginAction::Create {
+                slug,
+                format,
+                name,
+                description,
+                tags,
+            } => ops.dispatch(
+                "plugin_create",
+                json!({
+                    "slug": slug,
+                    "format": format,
+                    "name": name,
+                    "description": description,
+                    "tags": tags,
+                }),
+            ),
+            PluginAction::Assign {
+                slugs,
+                tool,
+                target,
+            } => ops.dispatch(
+                "plugin_assign",
+                json!({
+                    "target_id": target,
+                    "tool": tool,
+                    "slugs": slugs,
+                }),
+            ),
+            PluginAction::Sync {
+                tool,
+                target,
+                adopt,
+                yes,
+            } => {
+                if !yes {
+                    return Err("同步 Plugin 软链接请使用 --yes 确认".into());
+                }
+                ops.dispatch(
+                    "plugin_sync",
+                    json!({
+                        "target_id": target,
+                        "tool": tool,
+                        "allow_adopt": adopt,
+                    }),
+                )
+            }
+            PluginAction::Remove { slug, yes } => {
+                if !yes {
+                    return Err("删除 Plugin 请使用 --yes 确认".into());
+                }
+                ops.dispatch("plugin_remove", json!({ "slug": slug }))
             }
         },
         Commands::Call {
