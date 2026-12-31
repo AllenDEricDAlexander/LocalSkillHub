@@ -35,6 +35,7 @@ pub struct ParsedSubagentSpec {
     pub description: String,
     pub instructions: String,
     pub read_only: bool,
+    pub subagent_tools: bool,
     pub model: Option<String>,
     pub format: SubagentFormat,
 }
@@ -51,6 +52,8 @@ pub struct SubagentDialectPreview {
 pub struct SubagentRenderedPreviews {
     pub source_format: String,
     pub read_only: bool,
+    #[serde(default)]
+    pub subagent_tools: bool,
     pub formats: BTreeMap<String, SubagentDialectPreview>,
 }
 
@@ -174,6 +177,13 @@ fn parse_toml_subagent(stripped: &str) -> Result<ParsedSubagentSpec, String> {
         .or_else(|| tbl.get("readonly"))
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    let read_only = sandbox_ro || flag_ro;
+    let raw_subagent_tools = tbl
+        .get("subagent_tools")
+        .and_then(|v| v.as_bool())
+        .or_else(|| tbl.get("can_spawn_subagents").and_then(|v| v.as_bool()))
+        .unwrap_or(false);
+    let subagent_tools = !read_only && raw_subagent_tools;
     let model = tbl
         .get("model")
         .and_then(|v| v.as_str())
@@ -185,7 +195,8 @@ fn parse_toml_subagent(stripped: &str) -> Result<ParsedSubagentSpec, String> {
         name,
         description: desc.to_string(),
         instructions: instr.to_string(),
-        read_only: sandbox_ro || flag_ro,
+        read_only,
+        subagent_tools,
         model,
         format: SubagentFormat::Toml,
     })
@@ -274,6 +285,10 @@ fn parse_markdown_subagent(stripped: &str) -> Result<ParsedSubagentSpec, String>
         .or_else(|| get_val("read_only"))
         .and_then(|v| v.as_bool());
 
+    let explicit_subagent_tools = get_val("subagent_tools")
+        .and_then(|v| v.as_bool())
+        .or_else(|| get_val("can_spawn_subagents").and_then(|v| v.as_bool()));
+
     let disallowed = get_val("disallowedTools")
         .map(extract_yaml_string_list)
         .unwrap_or_default();
@@ -285,10 +300,15 @@ fn parse_markdown_subagent(stripped: &str) -> Result<ParsedSubagentSpec, String>
     let tools = get_val("tools")
         .map(extract_yaml_string_list)
         .unwrap_or_default();
+    let tools_has_invoke_subagent = tools
+        .iter()
+        .any(|t| t.eq_ignore_ascii_case("invoke_subagent"));
     let tools_imply_ro = !tools.is_empty()
         && !tools.iter().any(|t| {
             let lower = t.to_ascii_lowercase();
-            WRITE_TOOL_TOKENS.contains(&lower.as_str()) || lower == "*"
+            WRITE_TOOL_TOKENS.contains(&lower.as_str())
+                || lower == "*"
+                || (lower == "invoke_subagent" && explicit_subagent_tools != Some(false))
         });
 
     let perm_ro = get_val("permissions")
@@ -311,6 +331,8 @@ fn parse_markdown_subagent(stripped: &str) -> Result<ParsedSubagentSpec, String>
         });
 
     let read_only = explicit_ro.unwrap_or(disallow_writes || tools_imply_ro || perm_ro);
+    let subagent_tools =
+        !read_only && explicit_subagent_tools.unwrap_or(tools_has_invoke_subagent);
     let model = get_val("model")
         .and_then(|v| v.as_str())
         .map(str::trim)
@@ -322,6 +344,7 @@ fn parse_markdown_subagent(stripped: &str) -> Result<ParsedSubagentSpec, String>
         description: desc.to_string(),
         instructions: instructions.to_string(),
         read_only,
+        subagent_tools,
         model,
         format: SubagentFormat::Markdown,
     })
@@ -421,6 +444,8 @@ pub fn render_dialect(spec: &ParsedSubagentSpec, install_name: &str, dialect: &s
             let agy_name = agy_safe_agent_name(install_name);
             let tools_line = if spec.read_only {
                 "tools: [read_file, run_command, search_web]"
+            } else if spec.subagent_tools {
+                "tools: [read_file, edit_file, write_file, run_command, manage_task, search_web, invoke_subagent, manage_subagents, send_message]"
             } else {
                 "tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]"
             };
@@ -493,6 +518,17 @@ pub fn render_dialect(spec: &ParsedSubagentSpec, install_name: &str, dialect: &s
     }
 }
 
+fn toml_has_custom_subagent_keys(content: &str) -> bool {
+    toml::from_str::<toml::Value>(content.trim_start_matches('\u{feff}'))
+        .ok()
+        .and_then(|v| {
+            v.as_table().map(|tbl| {
+                tbl.contains_key("subagent_tools") || tbl.contains_key("can_spawn_subagents")
+            })
+        })
+        .unwrap_or(false)
+}
+
 pub fn build_rendered_previews(
     content: &str,
     install_name_override: Option<&str>,
@@ -513,6 +549,8 @@ pub fn build_rendered_previews(
         let (file_name, rendered) = if dialect == "codex"
             && spec.format == SubagentFormat::Toml
             && spec.name == install_name
+            && !spec.subagent_tools
+            && !toml_has_custom_subagent_keys(content)
         {
             (format!("{install_name}.toml"), content.to_string())
         } else {
@@ -531,6 +569,7 @@ pub fn build_rendered_previews(
     Ok(SubagentRenderedPreviews {
         source_format: spec.format.as_str().to_string(),
         read_only: spec.read_only,
+        subagent_tools: spec.subagent_tools,
         formats,
     })
 }
@@ -547,8 +586,13 @@ pub fn materialize_subagent_for_tool(
     let spec = parse_subagent_content(&content)?;
     let dialect = tool_agent_dialect(tool);
 
-    // Keep direct library file link when canonical format already matches Codex TOML without rename.
-    if dialect == "codex" && spec.format == SubagentFormat::Toml && spec.name == install_name {
+    // Keep direct library file link when canonical format already matches Codex TOML without rename or custom subagent_tools keys.
+    if dialect == "codex"
+        && spec.format == SubagentFormat::Toml
+        && spec.name == install_name
+        && !spec.subagent_tools
+        && !toml_has_custom_subagent_keys(&content)
+    {
         return Ok(raw_source_path.to_path_buf());
     }
 
@@ -702,5 +746,230 @@ Own Rust work with strict ownership and type safety.
         // Reserved Antigravity name prefixing
         assert_eq!(agy_safe_agent_name("research"), "lsh-research");
         assert_eq!(agy_safe_agent_name("rust-engineer"), "rust-engineer");
+    }
+
+    #[test]
+    fn toml_subagent_tools_renders_agy_spawners_without_define_and_sanitizes_codex_materialization() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root_buf = fs::canonicalize(tmp.path()).unwrap();
+        let root = root_buf.as_path();
+        let lib_dir = root.join("library/subagent/sogf-orchestrator");
+        fs::create_dir_all(&lib_dir).unwrap();
+
+        let coord_toml = r#"
+name = "sogf-orchestrator"
+description = "Wave-based Level-2 coordinator"
+subagent_tools = true
+developer_instructions = """
+Coordinate Wave 1 scouts, Wave 2 makers, and Wave 3 checkers.
+"""
+"#;
+        let raw_coord_path = lib_dir.join("sogf-orchestrator.toml");
+        fs::write(&raw_coord_path, coord_toml).unwrap();
+
+        let spec = parse_subagent_content(coord_toml).unwrap();
+        assert_eq!(spec.name, "sogf-orchestrator");
+        assert!(!spec.read_only);
+        assert!(spec.subagent_tools);
+
+        // Alias `can_spawn_subagents = true` also enables `subagent_tools`
+        let alias_toml = r#"
+name = "wave-lead"
+description = "Alias coordinator"
+can_spawn_subagents = true
+developer_instructions = "Lead wave."
+"#;
+        let alias_spec = parse_subagent_content(alias_toml).unwrap();
+        assert!(!alias_spec.read_only);
+        assert!(alias_spec.subagent_tools);
+
+        // Antigravity (`agy`) rendering gets invoke_subagent, manage_subagents, send_message, NEVER define_subagent
+        let (agy_fname, agy_md) = render_dialect(&spec, "sogf-orchestrator", "agy");
+        assert_eq!(agy_fname, "sogf-orchestrator.md");
+        assert!(agy_md.contains(
+            "tools: [read_file, edit_file, write_file, run_command, manage_task, search_web, invoke_subagent, manage_subagents, send_message]"
+        ));
+        assert!(!agy_md.contains("define_subagent"));
+
+        // Round-tripping rendered `agy` Markdown preserves `subagent_tools == true`
+        let reparsed_agy = parse_subagent_content(&agy_md).unwrap();
+        assert!(!reparsed_agy.read_only);
+        assert!(reparsed_agy.subagent_tools);
+
+        // Codex rendering omits `subagent_tools` and `can_spawn_subagents`
+        let (codex_fname, codex_toml) = render_dialect(&spec, "sogf-orchestrator", "codex");
+        assert_eq!(codex_fname, "sogf-orchestrator.toml");
+        assert!(!codex_toml.contains("subagent_tools"));
+        assert!(!codex_toml.contains("can_spawn_subagents"));
+        let codex_tbl: toml::Value = toml::from_str(&codex_toml).unwrap();
+        assert!(codex_tbl.get("subagent_tools").is_none());
+
+        // Previews expose `subagent_tools = true` and sanitized Codex preview
+        let previews = build_rendered_previews(coord_toml, None).unwrap();
+        assert!(previews.subagent_tools);
+        assert!(!previews.read_only);
+        assert!(!previews.formats["codex"].content.contains("subagent_tools"));
+        assert!(previews.formats["agy"].content.contains("invoke_subagent"));
+        assert!(!previews.formats["agy"].content.contains("define_subagent"));
+
+        // `materialize_subagent_for_tool` for `codex` writes sanitized file into `.local/rendered-agents/codex/`
+        let materialized_codex = materialize_subagent_for_tool(
+            root,
+            "sogf-orchestrator",
+            "sogf-orchestrator",
+            &raw_coord_path,
+            "codex",
+        )
+        .unwrap();
+        assert_ne!(materialized_codex, raw_coord_path);
+        assert_eq!(
+            materialized_codex,
+            root.join(".local/rendered-agents/codex/sogf-orchestrator/sogf-orchestrator.toml")
+        );
+        let disk_codex = fs::read_to_string(&materialized_codex).unwrap();
+        assert!(!disk_codex.contains("subagent_tools"));
+        assert_eq!(disk_codex, codex_toml);
+
+        // Standard leaf TOML without `subagent_tools` still links directly to `raw_source_path` and omits spawner tools
+        let leaf_dir = root.join("library/subagent/sogf-maker");
+        fs::create_dir_all(&leaf_dir).unwrap();
+        let leaf_toml = r#"
+name = "sogf-maker"
+description = "Leaf read-write maker"
+developer_instructions = "Implement changes."
+"#;
+        let raw_leaf_path = leaf_dir.join("sogf-maker.toml");
+        fs::write(&raw_leaf_path, leaf_toml).unwrap();
+        let leaf_spec = parse_subagent_content(leaf_toml).unwrap();
+        assert!(!leaf_spec.read_only);
+        assert!(!leaf_spec.subagent_tools);
+        let (_, leaf_agy) = render_dialect(&leaf_spec, "sogf-maker", "agy");
+        assert!(leaf_agy.contains(
+            "tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]"
+        ));
+        assert!(!leaf_agy.contains("invoke_subagent"));
+        assert!(!leaf_agy.contains("manage_subagents"));
+        assert!(!leaf_agy.contains("send_message"));
+        assert!(!leaf_agy.contains("define_subagent"));
+        let leaf_codex_path = materialize_subagent_for_tool(
+            root,
+            "sogf-maker",
+            "sogf-maker",
+            &raw_leaf_path,
+            "codex",
+        )
+        .unwrap();
+        assert_eq!(leaf_codex_path, raw_leaf_path);
+
+        // Read-only TOML containing a stray `subagent_tools = true` forces `spec.subagent_tools == false`
+        // AND still sanitizes `subagent_tools` out of Codex materialization.
+        let ro_dir = root.join("library/subagent/ro-sanitized");
+        fs::create_dir_all(&ro_dir).unwrap();
+        let ro_custom_toml = r#"
+name = "ro-sanitized"
+description = "Read-only with custom key"
+sandbox_mode = "read-only"
+subagent_tools = true
+developer_instructions = "Inspect only."
+"#;
+        let raw_ro_path = ro_dir.join("ro-sanitized.toml");
+        fs::write(&raw_ro_path, ro_custom_toml).unwrap();
+        let ro_codex_path = materialize_subagent_for_tool(
+            root,
+            "ro-sanitized",
+            "ro-sanitized",
+            &raw_ro_path,
+            "codex",
+        )
+        .unwrap();
+        assert_ne!(ro_codex_path, raw_ro_path);
+        let ro_codex_disk = fs::read_to_string(&ro_codex_path).unwrap();
+        assert!(!ro_codex_disk.contains("subagent_tools"));
+        assert!(ro_codex_disk.contains("sandbox_mode = \"read-only\""));
+    }
+
+    #[test]
+    fn markdown_and_readonly_subagent_tools_enforce_depth_and_readonly_invariants() {
+        // 1. Markdown with explicit `subagent_tools: true`
+        let md_flag = "---\nname: md-coord\ndescription: Markdown coordinator\nsubagent_tools: true\n---\n\nCoordinate tasks.\n";
+        let spec_flag = parse_subagent_content(md_flag).unwrap();
+        assert!(!spec_flag.read_only);
+        assert!(spec_flag.subagent_tools);
+
+        // 2. Markdown with `can_spawn_subagents: true`
+        let md_alias = "---\nname: md-alias\ndescription: Alias coordinator\ncan_spawn_subagents: true\n---\n\nCoordinate tasks.\n";
+        let spec_alias = parse_subagent_content(md_alias).unwrap();
+        assert!(!spec_alias.read_only);
+        assert!(spec_alias.subagent_tools);
+
+        // 3. Markdown with `tools: [..., invoke_subagent]` (both with and without edit_file)
+        let md_tools_rw = "---\nname: md-tools-rw\ndescription: Tools coordinator\ntools: [read_file, edit_file, invoke_subagent, send_message]\n---\n\nCoordinate tasks.\n";
+        let spec_tools_rw = parse_subagent_content(md_tools_rw).unwrap();
+        assert!(!spec_tools_rw.read_only);
+        assert!(spec_tools_rw.subagent_tools);
+
+        let md_tools_pure = "---\nname: md-tools-pure\ndescription: Pure coordinator\ntools:\n  - read_file\n  - invoke_subagent\n  - manage_subagents\n  - send_message\n---\n\nCoordinate tasks without direct edits.\n";
+        let spec_tools_pure = parse_subagent_content(md_tools_pure).unwrap();
+        assert!(!spec_tools_pure.read_only);
+        assert!(spec_tools_pure.subagent_tools);
+
+        // Explicit `subagent_tools: false` overrides `invoke_subagent` in tools
+        let md_explicit_off = "---\nname: md-off\ndescription: Disabled coordinator\nsubagent_tools: false\ntools: [read_file, edit_file, invoke_subagent]\n---\n\nLeaf only.\n";
+        let spec_off = parse_subagent_content(md_explicit_off).unwrap();
+        assert!(!spec_off.read_only);
+        assert!(!spec_off.subagent_tools);
+
+        // 4. Read-only subagents ALWAYS force `subagent_tools == false` across TOML and Markdown
+        let ro_toml = r#"
+name = "sogf-scout"
+description = "Read-only scout"
+sandbox_mode = "read-only"
+subagent_tools = true
+developer_instructions = "Scout only."
+"#;
+        let spec_ro_toml = parse_subagent_content(ro_toml).unwrap();
+        assert!(spec_ro_toml.read_only);
+        assert!(!spec_ro_toml.subagent_tools);
+        let (_, ro_agy) = render_dialect(&spec_ro_toml, "sogf-scout", "agy");
+        assert!(ro_agy.contains("tools: [read_file, run_command, search_web]"));
+        assert!(!ro_agy.contains("invoke_subagent"));
+
+        let ro_toml_flag = r#"
+name = "sogf-checker"
+description = "Read-only checker"
+read_only = true
+can_spawn_subagents = true
+developer_instructions = "Check only."
+"#;
+        let spec_ro_flag = parse_subagent_content(ro_toml_flag).unwrap();
+        assert!(spec_ro_flag.read_only);
+        assert!(!spec_ro_flag.subagent_tools);
+
+        let ro_md_explicit = "---\nname: ro-md-1\ndescription: Read-only MD\nreadonly: true\nsubagent_tools: true\ntools: [read_file, edit_file, invoke_subagent]\n---\n\nCheck only.\n";
+        let spec_ro_md1 = parse_subagent_content(ro_md_explicit).unwrap();
+        assert!(spec_ro_md1.read_only);
+        assert!(!spec_ro_md1.subagent_tools);
+
+        let ro_md_disallowed = "---\nname: ro-md-2\ndescription: Disallowed writes\ndisallowedTools: [Write, Edit, MultiEdit]\nsubagent_tools: true\n---\n\nCheck only.\n";
+        let spec_ro_md2 = parse_subagent_content(ro_md_disallowed).unwrap();
+        assert!(spec_ro_md2.read_only);
+        assert!(!spec_ro_md2.subagent_tools);
+
+        let ro_md_tools = "---\nname: ro-md-3\ndescription: Read tools only\ntools: [read_file, search_web]\nsubagent_tools: true\n---\n\nCheck only.\n";
+        let spec_ro_md3 = parse_subagent_content(ro_md_tools).unwrap();
+        assert!(spec_ro_md3.read_only);
+        assert!(!spec_ro_md3.subagent_tools);
+
+        // 5. Leaf read-write Markdown defaults to `subagent_tools == false` and omits `invoke_subagent`
+        let leaf_md = "---\nname: leaf-maker\ndescription: Leaf maker\n---\n\nBuild feature.\n";
+        let spec_leaf_md = parse_subagent_content(leaf_md).unwrap();
+        assert!(!spec_leaf_md.read_only);
+        assert!(!spec_leaf_md.subagent_tools);
+        let (_, leaf_md_agy) = render_dialect(&spec_leaf_md, "leaf-maker", "agy");
+        assert!(leaf_md_agy.contains(
+            "tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]"
+        ));
+        assert!(!leaf_md_agy.contains("invoke_subagent"));
+        assert!(!leaf_md_agy.contains("define_subagent"));
     }
 }

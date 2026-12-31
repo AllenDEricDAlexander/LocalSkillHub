@@ -3208,3 +3208,97 @@ fn cross_asset_global_project_name_collision_and_physical_path_overlap_conflict(
         assert_eq!(row["reason"], "多个分配使用同一安装名称或目标路径");
     }
 }
+
+#[test]
+fn coordinator_subagent_tools_projects_agy_spawners_and_sanitizes_codex_toml() {
+    let (_tmp, ops, root, home) = setup_workspace();
+
+    let orchestrator_toml = r#"name = "sogf-orchestrator"
+description = "Level-2 wave coordinator"
+subagent_tools = true
+developer_instructions = """
+Coordinate leaf specialists without nesting beyond depth 3.
+"""
+"#;
+    ops.dispatch(
+        "asset_save",
+        json!({
+            "kind": "subagent",
+            "slug": "sogf-orchestrator",
+            "category": "sogf",
+            "content": orchestrator_toml
+        }),
+    )
+    .unwrap();
+
+    let detail = ops
+        .dispatch(
+            "asset_detail",
+            json!({ "asset_id": "subagent/sogf-orchestrator" }),
+        )
+        .unwrap();
+    assert_eq!(detail["rendered_formats"]["source_format"], "toml");
+    assert_eq!(detail["rendered_formats"]["read_only"], false);
+    assert_eq!(detail["rendered_formats"]["subagent_tools"], true);
+    assert!(!detail["rendered_formats"]["formats"]["codex"]["content"]
+        .as_str()
+        .unwrap()
+        .contains("subagent_tools"));
+
+    let ws0 = ops.dispatch("workspace", json!({})).unwrap();
+    let prev = ws0["targets"][0]["direct_assignments"].clone();
+    let assigned = json!(["subagent/sogf-orchestrator"]);
+    ops.dispatch(
+        "assign",
+        json!({
+            "key": "global",
+            "codex": assigned,
+            "claude": [],
+            "agy": assigned,
+            "previous": prev
+        }),
+    )
+    .unwrap();
+
+    let ws1 = ops.dispatch("workspace", json!({})).unwrap();
+    let keys: Vec<String> = ws1["plan"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["key"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(keys.len(), 2);
+    let rev = ws1["revision"].as_str().unwrap();
+    let applied = ops
+        .dispatch("apply", json!({ "revision": rev, "keys": keys }))
+        .unwrap();
+    assert_eq!(applied["applied"], 2);
+    assert_eq!(applied["failed"], 0);
+
+    // Codex link targets `.local/rendered-agents/codex/` and strips `subagent_tools`
+    let codex_dest = home.join(".codex/agents/sogf-orchestrator.toml");
+    assert!(catalog::is_link(&codex_dest));
+    let codex_target = fs::read_link(&codex_dest).unwrap();
+    assert!(
+        codex_target.ends_with(".local/rendered-agents/codex/sogf-orchestrator/sogf-orchestrator.toml"),
+        "expected sanitized rendered codex target, got: {}",
+        codex_target.display()
+    );
+    let codex_disk = fs::read_to_string(&codex_dest).unwrap();
+    assert!(!codex_disk.contains("subagent_tools"));
+    let raw_hub_toml = fs::read_to_string(
+        root.join("library/subagent/sogf-orchestrator/sogf-orchestrator.toml"),
+    )
+    .unwrap();
+    assert!(raw_hub_toml.contains("subagent_tools = true"));
+
+    // Antigravity (`agy`) projection includes invoke_subagent, manage_subagents, send_message, and omits define_subagent
+    let agy_dest =
+        home.join(".gemini/config/plugins/localskillhub-agents/agents/sogf-orchestrator.md");
+    assert!(catalog::is_link(&agy_dest));
+    let agy_disk = fs::read_to_string(&agy_dest).unwrap();
+    assert!(agy_disk.contains(
+        "tools: [read_file, edit_file, write_file, run_command, manage_task, search_web, invoke_subagent, manage_subagents, send_message]"
+    ));
+    assert!(!agy_disk.contains("define_subagent"));
+}

@@ -72,6 +72,7 @@ export type SubagentDialectPreview = {
 export type SubagentRenderedPreviews = {
   source_format: 'toml' | 'markdown'
   read_only: boolean
+  subagent_tools?: boolean
   formats: Record<string, SubagentDialectPreview>
 }
 export type Detail = Asset & {
