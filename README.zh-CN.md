@@ -12,26 +12,29 @@
 
 [English](README.md) | 简体中文
 
-基于纯 Rust + Tauri 2 的原生桌面应用与无窗口 CLI，用独立 Git 仓库与显式确认的符号链接统一管理 AI Skill 和 Codex Subagent。
+基于纯 Rust + Tauri 2 的原生桌面应用与无窗口 CLI，统一管理面向 15 个 AI 工具的 Skill、Subagent、MCP、Plugin 与默认提示词。
 
-LocalSkillHub 将 Skill（`SKILL.md` 目录）和 Codex Subagent（`*.toml` 定义）存放在独立的 Git 资源库（例如个人维护的 `MyHub`）中，通过原生目录选择窗口绑定项目根目录，并以经预览确认的符号链接分发到 **15 个 AI 开发工具**。日常使用无需启动后台守护进程、浏览器、Python 运行时或本地 HTTP 服务。
+LocalSkillHub 将 Skill（`SKILL.md` 目录）、跨工具 Subagent（`.md` / `.agent.md` Markdown + YAML Frontmatter 或 Codex `.toml`）、MCP 服务定义（`library/mcp/`）、Plugin 扩展包（`library/plugin/`）与各工具默认提示词（`library/prompts/`）存放在纯本地或独立 Git 资源库（例如个人维护的 `MyHub`）中，通过原生目录选择窗口绑定项目根目录，统一分发到 **15 个 AI 开发工具**。日常使用无需启动后台守护进程、浏览器、Python 运行时或本地 HTTP 服务。
 
-本源码仓库在 `library/` 下自带一套 `obra/superpowers`（15 个 Skill）作为开箱示例，并在 [`skills/localskillhub/`](skills/localskillhub/SKILL.md) 提供官方 AI CLI 操作 Skill，方便你的个人资源库通过上游拉取纳管。注意：桌面端界面当前为简体中文，内置调用统计目前仅解析 Codex 与 Claude Code 本机会话日志。
+本源码仓库在 `library/` 下自带一套 `obra/superpowers`（15 个 Skill）作为开箱示例，并在 [`skills/localskillhub/`](skills/localskillhub/SKILL.md) 提供官方 AI CLI 操作 Skill，方便你的个人资源库通过上游拉取纳管。桌面端界面内置 **6 种语言**（`zh`、`en`、`fr`、`ru`、`es`、`ar`，含阿拉伯语完整 RTL 从右向左布局），调用统计结合 **15 工具可选 Hook 监控（`#/hooks`）**、离线会话日志补齐以及启动/窗口聚焦自动刷新。
 
 ## 功能特性
 
-- **单一资源库归属**：Skill 与 Codex Subagent 集中存放在独立 Git 仓库（`library/` 与按需生成的 `targets/`），与应用二进制解耦。
-- **两步式显式符号链接分发**：支持全局及项目级分配（含整组动态订阅），先预览包含 `create` / `relink` / `remove` / `adopt` / `conflict` 状态的链接计划，仅执行经确认的条目。
-- **安全接管与回滚**：接管已有同内容安装前自动备份到 `.local/backups/`；建链失败时恢复原状，绝不静默退化为复制文件；可回滚记录写入 `.local/state.sqlite`。
-- **支持 15 个工具与共享目录去重**：按设备配置各工具全局根目录与项目 Skill 目录；共用 `.agents/skills` 的多个工具共享同一条物理软链接。
-- **上游跟踪与本地创作**：支持新建本地资源或原子批量创建 Skill + Subagent 混合组；支持跟踪公开 GitHub 仓库（同时兼容 SHA-1 40 位与 SHA-256 64 位对象格式）及 [SkillHub](https://skillhub.cn/install/skillhub.md) 包，按实际内容哈希比对并备份至 `.local/upstream-backups/`。
-- **内置无窗口 CLI**：与桌面端共享同一个原生 Rust 引擎和 `.local/workspace.lock`，无需打开 GUI 窗口，默认输出 UTF-8 JSON，完整覆盖全部 35 项桌面操作。
-- **受限范围的 Git 同步与多设备路径**：仅发布 `library/` 与 `targets/`（内置私钥与敏感凭证拦截），拉取强制快进（`--ff-only`），并按硬件 MAC 地址在 `targets/devices.toml` 中记忆各设备项目路径。
+- **单一资源库归属与无 Git 本地初始化**：将 Skill、Subagent、MCP 服务、Plugin 与默认提示词集中存放在 Git 仓库或纯本地资源库（`localskillhub init`，含 `library/` 与按需生成的 `targets/`），支持默认脱敏的单文件 `.zip` 离线迁移包导出、预览与合并导入（`export` / `import-bundle`）。
+- **面向 15 工具的 7 种方言 Subagent 投影**：支持以 Markdown + YAML Frontmatter（`.md` / `.agent.md`）或 Codex `.toml` 双格式编写和导入 Subagent，UI 内实时预览 **7 种目标方言**（`Codex`、`Claude`、`Gemini`、`Antigravity` 自动合成 `localskillhub-agents` 插件、`OpenCode`、`Copilot` 与通用 `.md`），并自动跨 15 个工具映射只读沙箱策略。
+- **两步式显式符号链接分发、安全接管与回滚**：支持全局及项目级分配（含整组动态订阅），先预览 `create` / `relink` / `remove` / `adopt` / `conflict` 链接计划，接管已有安装前自动备份至 `.local/backups/`，可回滚操作记录于 `.local/state.sqlite`，并对共用 `.agents/skills` 的工具共享同一条物理软链接。
+- **MCP、Plugin 与默认提示词三大工作台**：
+  - **MCP 工作台**：服务定义保存在 `library/mcp/`，密钥隔离存储于 `.local/mcp-secrets.toml`（`0600` 权限），支持跨 **5 类配置文件结构**（标准 JSON `mcpServers`、Gemini JSON、OpenCode JSON `mcp`、Codex TOML `mcp_servers`、Hermes YAML）无损增量合并。
+  - **Plugin 工作台**：支持 **9 种插件/扩展格式**（`Antigravity`、`Claude`、`Codex` `.codex-plugin/plugin.json`、`Gemini`、`OpenCode`、`OpenClaw`、`Hermes`、`Pi` / `omp` 与通用插件包），提供带按工具筛选胶囊的多工具扫描发现弹窗（`plugin_scan`）与符号链接分发。
+  - **默认提示词工作台**：按工具独立管理全局与项目级默认指令文件（`CLAUDE.md`、`AGENTS.md`、`GEMINI.md`、`GROK.md`、`copilot-instructions.md`），内置明文密钥与私钥泄露拦截。
+- **全局拖拽排序与工具显隐控制**：支持通过拖拽或 `order` CLI 调整工具、资源分组、Skill/Subagent、MCP 服务与 Plugin 的全局显示顺序，并通过 `targets/order.toml`（`hidden_tools`）隐藏不常用工具。
+- **15 工具 Hook 调用监控与上游跟踪**：支持在 `#/hooks` 为全部 15 个工具按需绑定 fail-open 调用监控 Hook，配合离线会话补齐与启动/聚焦自动刷新；同时支持跟踪公开 GitHub 仓库（兼容 SHA-1 40 位与 SHA-256 64 位对象格式）及 [SkillHub](https://skillhub.cn/install/skillhub.md) 包，按内容哈希比对并备份至 `.local/upstream-backups/`。
+- **6 语言界面（含 RTL）与 65 项无窗口 CLI 操作**：支持 `zh`、`en`、`fr`、`ru`、`es`、`ar`（RTL）实时切换；无窗口 Rust CLI 与桌面端共享引擎和 `.local/workspace.lock`，默认输出 UTF-8 JSON，完整覆盖全部 **65 项强类型操作（其中 `16` 项只读）**，并提供受限范围 Git 同步（仅发布 `library/` 与 `targets/`、`--ff-only` 快进拉取、按硬件 MAC 记忆 `targets/devices.toml`）。
 
 ## 项目状态
 
 > [!IMPORTANT]
-> LocalSkillHub 当前版本为 `v0.1.0`（早期 Beta 阶段）。核心流程已在 CI 中通过 macOS、Windows 与 Linux 三平台验证，但 `v1.0.0` 前 CLI Schema 与本地存储格式仍可能随次版本演进。所有符号链接变更均需用户预览确认后才会执行。
+> LocalSkillHub 当前版本为 `v0.2.2`（Beta 阶段）。核心流程已在 CI 中通过 macOS、Windows 与 Linux 三平台验证，但 `v1.0.0` 前 CLI Schema 与本地存储格式仍可能随次版本演进。所有符号链接变更均需用户预览确认后才会执行。
 
 ## 目录
 
@@ -56,7 +59,7 @@ LocalSkillHub 将 Skill（`SKILL.md` 目录）和 Codex Subagent（`*.toml` 定�
 
 ### 前置条件
 
-- Git
+- Git（纯本地资源库可通过 `localskillhub init` 免 Git 初始化；克隆仓库或使用内置 Git 同步时需要）
 - 如需从源码构建：Node.js `>= 22.12.0`（带 npm）与稳定版 Rust `>= 1.92`
 - Windows 用户：需开启开发者模式（或使用具备创建符号链接权限的账户），并确保已安装 WebView2
 
@@ -83,11 +86,11 @@ cd LocalSkillHub
 {"count":15,"ids":["skill/brainstorming","skill/diagnosing-superpowers","skill/dispatching-parallel-agents","skill/executing-plans","skill/finishing-a-development-branch","skill/receiving-code-review","skill/requesting-code-review","skill/subagent-driven-development","skill/systematic-debugging","skill/test-driven-development","skill/using-git-worktrees","skill/using-superpowers","skill/verification-before-completion","skill/writing-plans","skill/writing-skills"],"issues":[]}
 ```
 
-### 3. 在桌面应用中打开你的资源库
+### 3. 在桌面应用中打开或初始化资源库
 
-1. 启动 **LocalSkillHub**。
-2. 选择包含 `library/` 目录的本地 Git 资源库根目录（例如你的 `MyHub` 仓库，或本仓库以体验示例数据）。应用会记住该位置，下次直接打开。
-3. 在「本机设置」核对各工具路径后，继续阅读[使用方法](#使用方法)。
+1. 启动 **LocalSkillHub**（可通过顶栏语言切换器在 `zh`、`en`、`fr`、`ru`、`es`、`ar` 6 种界面语言间即时切换）。
+2. 选择包含 `library/` 目录的现有资源库（例如你的 `MyHub` 仓库或本仓库），直接新建免 Git 纯本地资源库，或从 `.zip` 迁移包一键恢复。应用会记住该位置，下次直接打开。
+3. 在「本机设置」核对各工具路径与显隐顺序后，继续阅读[使用方法](#使用方法)。
 
 ## 环境要求
 
@@ -154,25 +157,29 @@ npm run tauri build                # 构建当前平台原生安装包
 
 ### 资源库目录布局
 
-个人资源库仅需包含 `library/` 目录即可打开。`targets/` 会在首次保存分配、项目或设备路径时自动按需创建，`.local/` 为 Git 忽略的本机状态：
+个人资源库仅需包含 `library/` 目录即可打开（也可由 `localskillhub init` 或桌面端向导自动初始化）。`targets/` 会在保存分配、全局排序、项目或设备路径时按需生成，`.local/` 为 Git 忽略的本机状态：
 
 ```text
 MyHub/
-├── library/                    # 受管 Skill、Subagent、元数据与可选全局 tags.toml
-├── targets/                    # 按需生成：global.toml、devices.toml、projects/*.toml
-└── .local/                     # Git 忽略：workspace.lock、state.sqlite、usage.sqlite、backups/
+├── library/                    # 受管 Skill、Subagent（.md/.toml）、MCP（mcp/）、Plugin（plugin/）、默认提示词（prompts/）与 tags.toml
+├── targets/                    # 按需生成：global.toml、devices.toml、order.toml、mcp.toml、plugins.toml、projects/*.toml
+└── .local/                     # Git 忽略：workspace.lock、state.sqlite、usage.sqlite、mcp-secrets.toml（0600）、rendered-agents/、backups/
 ```
 
 ## 使用方法
 
 ### 桌面端首次使用流程
 
-1. **本机设置**：确认已使用的开发工具，核对全局配置根目录、项目 Skill 相对目录及共享目录提示。
-2. **资源库**：从模板新建资源，或选择含 `SKILL.md` 的目录、单个 Subagent `.toml` 或上一级目录进行扫描批量导入，原件保持不变。
+1. **本机设置**：确认常用开发工具（支持全局拖拽排序或通过 `targets/order.toml` 隐藏不常用工具），核对全局配置根目录、项目相对目录及共享目录提示。
+2. **资源库**：从模板新建 Skill 或双格式 Subagent（`.md` Markdown + YAML Frontmatter 或 Codex `.toml`，支持 7 种目标方言实时预览），或选择含 `SKILL.md` 的目录、Subagent `.md` / `.agent.md` / `.toml` 文件或父级目录进行批量扫描导入，原件保持不变。
    - 快捷键：`⌘F` / `Ctrl+F` 搜索，`⌘R` / `Ctrl+R` 刷新工作区。
-3. **全局分配与项目管理**：选择工具并勾选分组（支持开启整组自动纳入订阅）或逐项选择。需要项目级分配时，先创建项目并绑定本机根目录。
-4. **预览并同步链接**：逐项核对目标路径、源路径及操作类型（`create`、`relink`、`remove`、`adopt`、`conflict`），确认后执行。
-5. **操作记录**：查看执行结果，可回滚记录支持还原链接或从 `.local/backups/` 取回接管前的原件。
+3. **生态工作台（`MCP` / `Plugin` / `默认提示词`）**：
+   - **MCP**：扫描本机现有配置，将敏感凭证隔离写入 `.local/mcp-secrets.toml`（`0600`），并跨 5 类配置文件结构无损合并已分配服务。
+   - **Plugin**：从 9 种格式模板新建，或通过带按工具筛选胶囊的多工具扫描弹窗（`plugin_scan`）导入扩展包，再通过符号链接分发。
+   - **默认提示词**：编辑或导入各工具全局与项目级指令文件（`CLAUDE.md`、`AGENTS.md`、`GEMINI.md`、`GROK.md`、`copilot-instructions.md`），自动拦截明文密钥泄露。
+4. **全局分配与项目管理**：选择工具并勾选分组（支持开启整组自动纳入订阅）或逐项选择。需要项目级分配时，先创建项目并绑定本机根目录。
+5. **预览并同步链接**：逐项核对目标路径、源路径及操作类型（`create`、`relink`、`remove`、`adopt`、`conflict`），确认后执行。
+6. **Hook 绑定、统计分析、同步迁移与操作记录（`#/hooks` / `统计分析` / `数据同步与迁移` / `操作记录`）**：按需绑定 15 工具调用监控 Hook，查看启动/聚焦自动刷新的统计面板（含离线会话补齐），通过 Git 同步或导出/合并默认脱敏的 `.zip` 迁移包，并支持从 `.local/backups/` 回滚历史操作。
 
 > [!NOTE]
 > 接管已有安装时，原件会整体移入 `.local/backups/` 后再建立软链接。跨磁盘移动、内容或权限不一致、存在未识别额外文件时均保留原状并报告冲突。
@@ -197,12 +204,21 @@ LSH="/Applications/LocalSkillHub.app/Contents/MacOS/localskillhub"
 # 源码仓库启动脚本（未传 --root 时默认指向仓库内置示例库）
 ./localskillhub groups
 ./localskillhub create skill release-notes --group "研发" --category "研发工具" --file ./SKILL.md
-./localskillhub create agent reviewer --group "研发" --file ./reviewer.toml
-./localskillhub assign --group "研发" --tool codex --dry-run
+./localskillhub create agent reviewer --group "研发" --file ./reviewer.md
+./localskillhub assign --group "研发" --tool claude --dry-run
 ./localskillhub plan --pretty
 ./localskillhub apply --revision "<revision>" --key "<key>"
 
-# 查看并调用全部 35 项强类型桌面操作（其中 8 项为只读）
+# 免 Git 本地初始化、默认脱敏 .zip 迁移包、三大工作台、Hook 与全局排序
+./localskillhub init ~/MyHub
+./localskillhub export ./backup.zip
+./localskillhub mcp status --target global
+./localskillhub plugin scan --target global
+./localskillhub prompt status --target global
+./localskillhub hook status
+./localskillhub order status
+
+# 查看并调用全部 65 项强类型桌面操作（其中 16 项为只读）
 ./localskillhub schema
 ./localskillhub call git_status
 ```
@@ -211,9 +227,9 @@ LSH="/Applications/LocalSkillHub.app/Contents/MacOS/localskillhub"
 
 ## 支持的工具
 
-LocalSkillHub 支持向以下 **15 个 AI 开发工具**分发资源：
+LocalSkillHub 支持向以下 **15 个 AI 开发工具**统一管理并分发 Skill、Subagent（自动投影为 **7 种原生方言**）、MCP 服务、Plugin、默认提示词与调用监控 Hook：
 
-Codex（Skill 与 TOML Subagent）、Claude Code、Gemini CLI、Grok、OpenCode、OpenClaw、Hermes、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、agy（Antigravity）、omp（oh-my-pi）、Copilot CLI 和 WorkBuddy。
+Codex、Claude Code、Gemini CLI、Grok、OpenCode、OpenClaw、Hermes、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、agy（Antigravity）、omp（oh-my-pi）、Copilot CLI 和 WorkBuddy。
 
 各工具默认全局目录、项目目录、环境变量覆盖项及客户端软链接加载条件见 [docs/tool-paths.md](docs/tool-paths.md)。
 
@@ -221,8 +237,31 @@ Codex（Skill 与 TOML Subagent）、Claude Code、Gemini CLI、Grok、OpenCode�
 
 ```text
 .
-├── src/                  # React + TypeScript 前端，按领域分包（app、platform、library、sources、assignments、management、usage）
+├── src/                  # React + TypeScript 前端，按领域分包
+│   ├── app/              # 应用外壳、Hash 路由、启动自动同步与主题切换
+│   ├── assignments/      # 全局与项目级分配矩阵及链接计划预览
+│   ├── components/       # 通用弹窗、全局排序对话框与无障碍基础组件
+│   ├── ecosystem/        # MCP、Plugin 与默认提示词三大工作台
+│   ├── hooks/            # 15 工具 Hook 调用监控工作台（#/hooks）
+│   ├── i18n/             # 6 语言词典（zh、en、fr、ru、es、ar）与 RTL 布局切换
+│   ├── library/          # Skill 与双格式 Subagent 资源库及 7 种方言实时预览
+│   ├── management/       # Git 同步、.zip 迁移包、操作记录与本机设置
+│   ├── platform/         # Tauri IPC 强类型客户端与领域模型定义
+│   ├── sources/          # GitHub 与 SkillHub 上游导入及更新流程
+│   └── usage/            # Hook + 会话日志融合调用统计看板
 ├── src-tauri/src/        # 纯 Rust Tauri 宿主、无窗口 CLI 与核心工作区引擎
+│   ├── bundle/           # 免 Git 本地工作区初始化与 .zip 迁移包导出/预览/合并
+│   ├── catalog/          # 资源清点、校验、标签与 7 方言 Subagent 转换（agent_formats）
+│   ├── cli/              # 无窗口 clap CLI（JSON stdout/stderr）
+│   ├── config/           # 工具路径预设、MAC 设备绑定与全局排序（order.toml）
+│   ├── distribution/     # 两步式符号链接规划、安全接管与回滚
+│   ├── mcp/              # MCP 工作台、0600 密钥隔离与 5 类配置无损合并
+│   ├── ops/              # 65 项强类型操作（16 项只读）与 WorkspaceLock 跨进程锁
+│   ├── plugins/          # 9 种格式 Plugin 工作台、多工具扫描与符号链接同步
+│   ├── prompts/          # 按工具默认提示词工作台与敏感凭证泄露拦截
+│   ├── sync/             # 限定 library/ + targets/ 的 Git 发布与 --ff-only 拉取
+│   ├── upstream/         # SHA-1/SHA-256 GitHub 与 SkillHub 抓取、比对与备份
+│   └── usage/            # 15 工具 Hook 适配器（hooks.rs）与离线会话日志补齐
 ├── skills/localskillhub/ # 官方 AI CLI Skill，便于个人资源库通过上游拉取纳管
 ├── docs/                 # 架构说明、CLI 手册、工具路径对照与批量创建示例
 ├── library/              # 内置 obra/superpowers 示例（由 .gitattributes 保留原始字节）
@@ -234,16 +273,16 @@ Codex（Skill 与 TOML Subagent）、Claude Code、Gemini CLI、Grok、OpenCode�
 
 ```mermaid
 flowchart TB
-    subgraph repo["Git 资源仓库（例如 MyHub）"]
-        main["main：library/ 与按需生成的 targets/"] -->|Actions| snapshot["catalog 分支：catalog.sqlite"]
+    subgraph repo["本地或 Git 资源仓库（如 MyHub 或 .zip 迁移包）"]
+        main["main：library/（skill、subagent、mcp、plugin、prompts）与 targets/"] -->|Actions| snapshot["catalog 分支：catalog.sqlite"]
     end
     subgraph device["本机（纯原生 Tauri 2 单二进制）"]
-        ui["React 界面（src/）"] -->|Tauri IPC| rust["Rust 引擎（src-tauri/src/）"]
+        ui["React 界面（src/，6 语言 + RTL）"] -->|Tauri IPC| rust["Rust 引擎（src-tauri/src/，65 项操作）"]
         cli["无窗口 CLI（localskillhub cli）"] --> rust
-        rust --> local[".local/（锁、state.sqlite、usage.sqlite、备份）"]
+        rust --> local[".local/（锁、state.sqlite、usage.sqlite、mcp-secrets.toml、rendered-agents、备份）"]
         rust -->|HTTPS 白名单| upstream["公开 GitHub（SHA-1/SHA-256）/ SkillHub"]
-        rust <-->|限定范围发布 / 快进拉取| main
-        rust -->|确认后执行链接计划| links["全局与项目工具符号链接"]
+        rust <-->|限定范围 Git 同步或 .zip 迁移| main
+        rust -->|确认后建链与无损配置合并| links["15 工具符号链接、7 方言 Subagent、MCP、Plugin、默认提示词与 Hook"]
     end
 ```
 
@@ -274,13 +313,16 @@ cargo test --manifest-path src-tauri/Cargo.toml --release --locked --features ta
 
 | 项目 | 支持范围 | 说明 |
 | --- | --- | --- |
-| 应用版本 | `0.1.x` | 当前 Beta 维护分支 |
+| 应用版本 | `0.2.x`（`v0.2.2`） | 当前 Beta 维护分支 |
+| 界面语言 | `zh`、`en`、`fr`、`ru`、`es`、`ar` | 支持 6 种语言实时切换及阿拉伯语 RTL 布局 |
 | macOS | 12.0+（`arm64`、`x86_64`） | 当前使用 Ad-hoc 签名（`signingIdentity: "-"`） |
 | Windows | Windows 10/11（`x64`） | 需 WebView2 及开发者模式或符号链接权限 |
 | Linux | `x86_64`（`.deb`、`.rpm`） | 需 WebKitGTK 4.1 运行环境 |
 | Git 上游对象格式 | SHA-1（40 位）与 SHA-256（64 位） | 公开 GitHub 仓库及 SkillHub 包 |
-| Subagent 可分配工具 | 仅 Codex | `subagent/<slug>`（`*.toml`）定义 |
-| 调用统计范围 | Codex 与 Claude Code | 增量扫描本机 JSONL 会话日志 |
+| Subagent 可分配工具 | 全部 15 个工具（`7` 种方言） | 支持 `.md` / `.agent.md` 与 `.toml` 双格式创作、只读沙箱映射与 UI 实时预览 |
+| 生态工作台 | MCP（`5` 类结构）、Plugin（`9` 种格式）、默认提示词 | `.local/mcp-secrets.toml`（`0600`）密钥隔离、`plugin_scan` 发现、明文密钥拦截 |
+| 调用统计与 Hook | 全部 15 个工具 | 可选 Hook 调用监控（`#/hooks`）+ 离线会话日志补齐 + 启动/聚焦自动刷新 |
+| 无窗口操作集合 | `65` 项强类型操作（`16` 项只读） | 桌面端与 CLI 共享同一原生 Rust 引擎及 `.local/workspace.lock` |
 
 ## 安全
 
@@ -296,7 +338,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --release --locked --features ta
 
 ### macOS 提示应用无法打开或来自未识别开发者
 
-当前 `v0.1.0` macOS 预编译安装包使用 Ad-hoc 签名（`-`），尚未进行 Apple 公证。请先对照 Release 页面的 `SHA256SUMS` 校验 DMG 完整性，确认来源可信后再在「系统设置 → 隐私与安全性」放行，或执行 `xattr -dr com.apple.quarantine /Applications/LocalSkillHub.app`。
+当前 `v0.2.x`（含 `v0.2.2`）macOS 预编译安装包使用 Ad-hoc 签名（`-`），尚未进行 Apple 公证。请先对照 Release 页面的 `SHA256SUMS` 校验 DMG 完整性，确认来源可信后再在「系统设置 → 隐私与安全性」放行，或执行 `xattr -dr com.apple.quarantine /Applications/LocalSkillHub.app`。
 
 ### Windows 创建符号链接失败
 

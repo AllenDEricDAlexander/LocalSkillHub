@@ -1,18 +1,19 @@
 ---
 name: localskillhub
 description: >-
-  Manage AI Agent Skills and Codex Subagents across 15 coding tools (Codex,
+  Manage AI Agent Skills, multi-tool Subagents (.md and .toml), MCP servers,
+  Plugins, Default Prompts, and usage Hooks across 15 coding tools (Codex,
   Claude Code, Gemini CLI, agy, OpenCode, Grok, OpenClaw, Hermes, Pi, MiniMax
   Code, Kimi Code, DeepSeek Harness, omp, Copilot CLI, WorkBuddy) using the
   LocalSkillHub CLI. Use when the user asks to inspect, search, create, import,
-  edit, group, tag, assign, symlink, rollback, sync via Git, check usage stats,
-  or pull upstream updates in LocalSkillHub or their personal skill hub
-  repository (such as MyHub).
+  edit, group, tag, reorder, assign, symlink, rollback, sync via Git or .zip
+  bundles, check Hook/log usage stats, or pull upstream updates in
+  LocalSkillHub or their personal skill hub repository (such as MyHub).
 ---
 
 # LocalSkillHub CLI Skill
 
-LocalSkillHub is a native Rust + Tauri 2 application that manages Skills (`SKILL.md` directories) and Codex Subagents (`*.toml` files) inside a Git-backed resource repository (`library/` + `targets/`, such as the user's personal `MyHub` repository) and distributes them to 15 AI coding tools via explicitly planned symbolic links.
+LocalSkillHub is a native Rust + Tauri 2 application that manages Skills (`SKILL.md` directories) and multi-tool Subagents (Markdown + YAML frontmatter `.md` / `.agent.md` and Codex `.toml` definitions) — alongside MCP servers (`library/mcp/`), Plugins (`library/plugin/`), and Default Prompts (`library/prompts/`) — inside a local or Git-backed resource repository (`library/` + `targets/`, such as the user's personal `MyHub` repository) and distributes them across 15 AI coding tools via explicitly planned symbolic links and non-destructive config merges.
 
 All CLI commands (except `--help`) emit a single UTF-8 JSON value on `stdout` and write JSON errors (`{"error": "..."}`) to `stderr`.
 
@@ -94,10 +95,12 @@ Group key prefixes: `github:owner/repo`, `skillhub:pkg`, `local-group:<自定义
 
 - `slug` (1–64 chars) and frontmatter/TOML `name` (1–128 chars) must match `[A-Za-z0-9][A-Za-z0-9._-]*` (no trailing dot, no Windows reserved names). Same-kind `name` is **case-insensitively unique** across the workspace.
 - Skill `SKILL.md` requires YAML frontmatter with `name` and `description`.
-- Subagent `.toml` requires `name`, `description`, and `developer_instructions`.
+- Subagents support dual canonical authoring/import formats and can be assigned to **all 15 tools** (projected across 7 native dialects with automatic read-only sandbox mapping):
+  - **Markdown + YAML frontmatter** (`.md` / `.agent.md`): requires `name`, `description`, and Markdown body instructions (optional `readonly` / `read_only`, `tools`, `disallowedTools`, or `permissions`).
+  - **Codex TOML** (`.toml`): requires `name`, `description`, and `developer_instructions` (optional `sandbox_mode = "read-only"` or `read_only = true`).
 
 ```sh
-# 1. Create a single local skill from stdin
+# 1. Create a single local skill or Markdown/TOML subagent from stdin
 lsh create skill release-notes --group "研发" --category "研发工具" --tag "发布" --summary "起草发布说明" --file - <<'EOF'
 ---
 name: release-notes
@@ -107,8 +110,19 @@ description: Draft user-facing release notes from git commits.
 Group changes by user impact and highlight breaking changes.
 EOF
 
-# 2. Import an existing external skill folder or subagent TOML (original files stay untouched)
+lsh create agent code-auditor --group "研发" --file - <<'EOF'
+---
+name: code-auditor
+description: Read-only pre-release auditor across 15 tools.
+readonly: true
+---
+
+Inspect diffs and report regressions without modifying files.
+EOF
+
+# 2. Import an existing external skill folder or subagent (.md / .agent.md / .toml; original files stay untouched)
 lsh import skill ./path/to/my-skill --group "研发" --category "研发工具"
+lsh import agent ./path/to/code-auditor.md --slug code-auditor --group "研发"
 lsh import agent ./path/to/reviewer.toml --slug reviewer --group "研发"
 
 # 3. Atomic mixed batch creation (all-or-nothing validation & rollback)
@@ -150,8 +164,8 @@ lsh group "研发" skill/release-notes agent/release-reviewer
    # Dynamic group subscription (new members added to the group later auto-join this tool)
    lsh assign --target global --tool claude --group "local-group:发布组" --subscribe
 
-   # Single-item assign / unassign
-   lsh assign skill/release-notes --target my-project --tool agy
+   # Single-item Skill or Subagent assign / unassign across any of the 15 tools
+   lsh assign skill/release-notes agent/code-auditor --target my-project --tool agy
    lsh assign skill/release-notes --target my-project --tool agy --remove
    ```
 2. **Preview and apply link plan**:
@@ -182,16 +196,16 @@ lsh group "研发" skill/release-notes agent/release-reviewer
 
 ### E. Projects, Multi-Device Paths, Tags, Rollback, Usage & Git Sync
 
-All 35 desktop operations are available via `lsh schema [operation]` and `lsh call <operation> [--file -] [--yes]`. Read-only operations omit `--yes`; mutating operations require `--yes`.
+All 65 desktop/CLI operations (16 read-only) are available via `lsh schema [operation]` and `lsh call <operation> [--file -] [--yes]`. Read-only operations omit `--yes`; mutating operations require `--yes`.
 
 ```sh
-lsh schema                                              # List all 35 operations and read_only subset
+lsh schema                                              # List all 65 operations and 16 read_only operations
 lsh schema project_create                               # Inspect operation input schema
-printf '{"refresh":true}\n' | lsh call usage --file -   # Refresh & query Codex/Claude usage analytics
+printf '{"refresh":true}\n' | lsh call usage --file -   # Refresh & query 15-tool Hook usage monitoring & offline log analytics
 lsh call git_status                                     # Inspect library/ and targets/ Git sync status
 ```
 
-### F. Per-Tool Default Prompts, MCP, Plugins & No-Git ZIP Migration
+### F. Default Prompts, MCP, Plugins, Hooks, Global Ordering & No-Git ZIP Migration
 
 ```sh
 # Pure-local workspace init without GitHub, or restore directly from a .zip migration bundle
@@ -209,18 +223,38 @@ lsh prompt import --target global
 lsh prompt save --tool claude --target global --file ./CLAUDE.md
 lsh prompt sync --target global --yes
 
-# Centralized MCP management (secrets isolated in .local/mcp-secrets.toml; non-destructive config merge)
+# Centralized MCP management (secrets isolated in .local/mcp-secrets.toml; non-destructive merge across 5 schemas)
 lsh mcp status --target global
 lsh mcp scan --target global
 lsh mcp assign context7 --tool claude --target global
 lsh mcp sync --target global --yes
 
-# Centralized Plugin / Extension management & symlink distribution
+# Centralized Plugin / Extension management & symlink distribution (9 formats: agy, claude, codex, gemini, opencode, openclaw, hermes, pi, generic)
 lsh plugin status --target global
 lsh plugin scan --target global
-lsh plugin create my-plugin --format agy --description "Workflow bundle"
-lsh plugin assign my-plugin --tool agy --target global
+lsh plugin create my-agy-plugin --format agy --description "Workflow bundle"
+lsh plugin create my-codex-plugin --format codex --description "Codex .codex-plugin/plugin.json bundle"
+lsh plugin import ./path/to/plugin --name "My Plugin" --slug my-plugin --assign-target global
+lsh plugin assign my-codex-plugin --tool codex --target global
 lsh plugin sync --target global --adopt --yes
+
+# 15-tool opt-in Hook usage monitoring (fail-open event ingestion via `hook record --tool <TOOL>`)
+lsh hook status
+lsh hook bind --tool claude --yes
+lsh hook unbind --tool claude --yes
+lsh hook unbind-all --yes
+
+# Global ordering & tool visibility persisted in targets/order.toml
+lsh order status
+lsh order tools claude codex agy gemini
+lsh order hide minimax deepseek
+lsh order show minimax
+lsh order show --all
+lsh order assets skill/release-notes subagent/code-auditor
+lsh order groups "local-group:研发"
+lsh order mcp context7
+lsh order plugins my-codex-plugin
+lsh order reset --scope all
 ```
 
 For exact JSON payloads (project creation/binding, `device_scan_projects`, tag CRUD, metadata labels, safe asset removal, upstream preview/bind/fork, event rollback, and Git publish/pull), read [references/operations.md](./references/operations.md).
