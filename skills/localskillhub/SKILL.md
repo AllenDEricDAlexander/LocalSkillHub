@@ -168,15 +168,18 @@ lsh group "研发" skill/release-notes agent/release-reviewer
    lsh assign skill/release-notes agent/code-auditor --target my-project --tool agy
    lsh assign skill/release-notes --target my-project --tool agy --remove
    ```
+   - `lsh assign` **only** writes `targets/global.toml` or `targets/projects/<id>.toml`; no filesystem symlinks are created or removed until `lsh apply` executes.
+   - **Explicit Project Materialization**: Assigning a Skill (or Subagent) to a **bound** project and running `lsh apply` **always** creates the physical symlink inside the project directory (`<project>/.agents/skills/<name>` for the 11 shared `.agents/skills` tools — note plural `skills` and leading dot `.` — or `<project>/.claude/skills/<name>`, `.grok/skills/<name>`, `.omp/skills/<name>`, `.codebuddy/skills/<name>` for tool-specific directories), **even when the same resource is also globally assigned**, keeping project directories self-contained across tools.
 2. **Preview and apply link plan**:
    ```sh
    lsh plan --pretty
    ```
    Review each row's `action`:
-   - `create` / `relink` / `remove`: Safe managed symlink actions.
+   - `create` / `relink` / `remove`: Safe managed symlink actions (pass their `key` values to `lsh apply`).
    - `adopt`: Destination has matching real files (or a peer project's managed link); applying backs up the original to `.local/backups/` and replaces it with a direct symlink. Confirm with the user before applying `adopt`.
    - `conflict`: Differing unmanaged file/link or naming collision — do **not** pass to `apply`; report `destination` and `reason` to the user.
-   - `keep` / `inherited` / `unbound`: Informational states (not executable keys).
+   - `keep`: Informational state (not an executable key) — the managed physical symlink already exists at `destination` (including materialized project symlinks when a resource is assigned to both `global` and a bound project).
+   - `unbound`: Informational state (not an executable key) — the project has no bound local folder (`path: null`; manifest assignment is stored in `targets/projects/<id>.toml` until bound via `call project_edit` or `call device_scan_projects`), or the tool's directory is unconfigured on this device.
 
    Apply explicit keys with the exact `revision` from `plan`:
    ```sh

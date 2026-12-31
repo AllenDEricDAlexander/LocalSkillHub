@@ -26,9 +26,11 @@ LocalSkillHub 的分配清单支持下列 15 个工具。在「本机设置」�
 
 对于仅分配 Codex Skill、采用新版全局目录的设备，可将 Codex 全局配置目录设为 `~/.agents`。同时分配 Codex TOML 子代理时，沿用 `~/.codex` 根目录，保证 `agents/` 仍指向 Codex 的配置位置。
 
-## 共用项目目录
+## 共用项目目录与显式项目建链
 
-采用 `.agents/skills` 的多个工具会发现该目录内的同名 Skill。相同资源分配给多个工具时使用同一条物理链接。工具自己的可见性设置和同名优先级由各客户端决定。需要单独的项目 Skill 目录时，可依照表中的原生路径调整对应工具的项目目录。
+- **共用目录与独立目录划分（11 + 4）**：默认情况下，11 个工具（Codex、Gemini CLI、OpenCode、OpenClaw、Hermes、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Antigravity、Copilot CLI）共用项目相对目录 `.agents/skills`；相同 Skill 分配给多个共用工具时只创建**同一条**物理软链接（`<项目根目录>/.agents/skills/<name>`）。其余 4 个工具默认使用各自独立的项目 Skill 目录：Claude Code（`.claude/skills`）、Grok（`.grok/skills`）、omp（`.omp/skills`）、WorkBuddy（`.codebuddy/skills`）。工具自己的可见性设置和同名优先级由各客户端决定；需要单独的项目 Skill 目录时，也可在「本机设置」依照上表中的原生路径调整对应工具的项目目录。
+- **显式项目实体化建链（Explicit Project Materialization）**：只要将某个 Skill（或 Subagent）显式分配给某个已绑定本机目录的项目并执行同步（CLI `apply` 或界面「保存并同步」），LocalSkillHub **始终**会在该项目目录内创建对应的物理软链接（11 个共用工具写入 `<项目根目录>/.agents/skills/<name>`，独立工具分别写入 `.claude/skills/<name>`、`.grok/skills/<name>`、`.omp/skills/<name>`、`.codebuddy/skills/<name>`，Subagent 按各工具原生项目目录写入），**即使同一资源已同时在全局启用也不例外**——确保项目目录自包含、开箱即用。仅修改分配清单（如 CLI `assign`）只会写入 `targets/projects/<id>.toml`，必须执行 `apply`（或界面「保存并同步」）后软链接才会在磁盘生成。
+- **隐藏目录命名与本机目录绑定前提**：共享目录名采用复数 `skills` 且以点号 `.` 开头（即 **`.agents/skills`**，在 macOS / Linux 下为隐藏目录；macOS Finder 中按 `Cmd + Shift + .` 可切换显示隐藏目录，或通过 `ls -la <项目根目录>/.agents/skills` 查看）。物理软链接落盘的前提是项目已在当前设备绑定本机目录；未绑定目录（`unbound` /「待绑定」）的项目仅将分配清单保存在 `targets/projects/<id>.toml` 中，待绑定本机项目文件夹并同步后自动创建软链接。
 
 ## 从另一台设备恢复
 

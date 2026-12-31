@@ -1329,3 +1329,305 @@ test('PluginScanModal orders per-tool filter pills and candidates by user tool o
     setLocale('zh')
   }
 })
+
+test('project skill directory resolution partitions 11 shared .agents/skills tools from 4 independent tools and renders bound vs unbound projects cleanly', () => {
+  const React = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const noop = () => {}
+
+  const sharedTools = [
+    'codex',
+    'gemini',
+    'opencode',
+    'openclaw',
+    'hermes',
+    'pi',
+    'minimax',
+    'kimi',
+    'deepseek',
+    'agy',
+    'copilot',
+  ]
+  const independentToolDirs = {
+    claude: '.claude/skills',
+    grok: '.grok/skills',
+    omp: '.omp/skills',
+    workbuddy: '.codebuddy/skills',
+  }
+  const independentTools = Object.keys(independentToolDirs)
+
+  // 1. Exact 15-tool partition: 11 shared (.agents/skills) + 4 independent
+  assert.equal(tools.length, 15)
+  assert.equal(sharedTools.length, 11)
+  assert.equal(independentTools.length, 4)
+  assert.deepEqual([...sharedTools, ...independentTools].sort(), [...tools].sort())
+  assert.equal(new Set(Object.values(independentToolDirs)).size, 4)
+
+  const projectDirs = allToolPaths({
+    ...Object.fromEntries(sharedTools.map((tool) => [tool, '.agents/skills'])),
+    ...independentToolDirs,
+  })
+
+  for (const platform of ['macOS', 'Linux', 'Windows']) {
+    for (const tool of sharedTools) {
+      assert.equal(effectivePath('', projectDirs[tool]), '.agents/skills')
+      const expectedPeers = tools.filter((other) => other !== tool && sharedTools.includes(other))
+      assert.equal(expectedPeers.length, 10)
+      assert.deepEqual(
+        sharedDirectory(projectDirs, tool, platform),
+        expectedPeers,
+        `sharedDirectory mismatch for ${tool} on ${platform}`,
+      )
+    }
+    for (const [tool, expectedDir] of Object.entries(independentToolDirs)) {
+      assert.equal(projectDirs[tool], expectedDir)
+      assert.notEqual(projectDirs[tool], '.agents/skills')
+      assert.deepEqual(
+        sharedDirectory(projectDirs, tool, platform),
+        [],
+        `independent tool ${tool} should not share directory on ${platform}`,
+      )
+    }
+  }
+
+  // Windows path separator & case normalization edge check across all 15 tools
+  const winDirs = allToolPaths({ ...projectDirs, codex: '.AGENTS\\skills\\' })
+  assert.equal(sharedDirectory(winDirs, 'codex', 'Windows').length, 10)
+  for (const tool of independentTools) {
+    assert.deepEqual(sharedDirectory(winDirs, tool, 'Windows'), [])
+  }
+
+  // 2. Projects & AssignPicker SSR rendering for bound vs unbound (path: null) project targets
+  const demoSkill = antDesign[0]
+  const homes = allToolPaths(Object.fromEntries(tools.map((tool) => [tool, `/Users/demo/.${tool}`])))
+  const globalTarget = {
+    id: 'global',
+    name: '全局',
+    path: null,
+    assignments: { codex: [demoSkill.id], claude: [] },
+  }
+  const boundProject = {
+    id: 'bound-proj',
+    name: 'BoundProject',
+    path: '/workspace/bound-proj',
+    assignments: { codex: [demoSkill.id], claude: [demoSkill.id] },
+  }
+  const unboundProject = {
+    id: 'unbound-proj',
+    name: 'UnboundProject',
+    path: null,
+    assignments: { codex: [demoSkill.id], claude: [] },
+  }
+  const planRows = [
+    {
+      key: 'global:codex:skill/ant-design',
+      action: 'keep',
+      asset_id: demoSkill.id,
+      name: demoSkill.name,
+      target_id: 'global',
+      target_name: '全局',
+      tool: 'codex',
+      tools: ['codex'],
+      source: '/hub/library/skill/ant-design',
+      destination: '/Users/demo/.codex/skills/ant-design',
+      reason: '已链接',
+    },
+    {
+      key: 'bound-proj:shared:skill/ant-design',
+      action: 'keep',
+      asset_id: demoSkill.id,
+      name: demoSkill.name,
+      target_id: 'bound-proj',
+      target_name: 'BoundProject',
+      tool: 'codex',
+      tools: sharedTools,
+      source: '/hub/library/skill/ant-design',
+      destination: '/workspace/bound-proj/.agents/skills/ant-design',
+      reason: '共享目录',
+    },
+    {
+      key: 'bound-proj:claude:skill/ant-design',
+      action: 'keep',
+      asset_id: demoSkill.id,
+      name: demoSkill.name,
+      target_id: 'bound-proj',
+      target_name: 'BoundProject',
+      tool: 'claude',
+      tools: ['claude'],
+      source: '/hub/library/skill/ant-design',
+      destination: '/workspace/bound-proj/.claude/skills/ant-design',
+      reason: '独立目录',
+    },
+    {
+      key: 'unbound-proj:shared:skill/ant-design',
+      action: 'unbound',
+      asset_id: demoSkill.id,
+      name: demoSkill.name,
+      target_id: 'unbound-proj',
+      target_name: 'UnboundProject',
+      tool: 'codex',
+      tools: sharedTools,
+      source: '/hub/library/skill/ant-design',
+      destination: '',
+      reason: '本机尚未绑定项目路径',
+    },
+  ]
+
+  const makeCtx = (
+    targetId,
+    targetList = [globalTarget, boundProject, unboundProject],
+    extraCtx = {},
+    assetList = [demoSkill],
+  ) => ({
+    data: {
+      root: '/hub',
+      platform: 'macOS',
+      targets: targetList,
+      assets: assetList,
+      homes,
+      defaults: homes,
+      project_dirs: projectDirs,
+      default_project_dirs: projectDirs,
+      issues: [],
+      plan: planRows,
+      revision: 'rev-proj-dirs',
+    },
+    go: noop,
+    refresh: async () => {},
+    notify: noop,
+    checked: new Set(),
+    setChecked: noop,
+    target: targetId,
+    ...extraCtx,
+  })
+
+  // Projects overview: bound project renders path + directories, unbound project renders 待绑定 state
+  const overviewHtml = renderToStaticMarkup(
+    React.createElement(HubContext.Provider, { value: makeCtx('') }, React.createElement(Projects)),
+  )
+  assert.ok(overviewHtml.includes('BoundProject'))
+  assert.ok(overviewHtml.includes('/workspace/bound-proj'))
+  assert.ok(overviewHtml.includes('.agents/skills'))
+  assert.ok(overviewHtml.includes('.claude/skills'))
+  assert.ok(overviewHtml.includes('UnboundProject'))
+  assert.match(overviewHtml, /未绑定目录|待绑定/)
+
+  // Projects detail for bound vs unbound project
+  const boundDetailHtml = renderToStaticMarkup(
+    React.createElement(
+      HubContext.Provider,
+      { value: makeCtx('bound-proj') },
+      React.createElement(Projects),
+    ),
+  )
+  assert.ok(boundDetailHtml.includes('BoundProject'))
+  assert.ok(boundDetailHtml.includes('/workspace/bound-proj'))
+  assert.ok(!boundDetailHtml.includes('未绑定目录'))
+
+  const unboundDetailHtml = renderToStaticMarkup(
+    React.createElement(
+      HubContext.Provider,
+      { value: makeCtx('unbound-proj') },
+      React.createElement(Projects),
+    ),
+  )
+  assert.ok(unboundDetailHtml.includes('UnboundProject'))
+  assert.ok(unboundDetailHtml.includes('未绑定目录'))
+
+  // AssignPicker: renders 待绑定 badge for unbound project target (path: null), and omits it when all projects are bound
+  const pickerWithUnboundHtml = renderToStaticMarkup(
+    React.createElement(
+      HubContext.Provider,
+      { value: makeCtx('') },
+      React.createElement(AssignPicker, { ids: [demoSkill.id], close: noop }),
+    ),
+  )
+  assert.ok(pickerWithUnboundHtml.includes('BoundProject'))
+  assert.ok(pickerWithUnboundHtml.includes('UnboundProject'))
+  assert.ok(pickerWithUnboundHtml.includes('待绑定'))
+  assert.ok(pickerWithUnboundHtml.includes('.agents/skills'))
+
+  const pickerBoundOnlyHtml = renderToStaticMarkup(
+    React.createElement(
+      HubContext.Provider,
+      { value: makeCtx('', [globalTarget, boundProject]) },
+      React.createElement(AssignPicker, { ids: [demoSkill.id], close: noop }),
+    ),
+  )
+  assert.ok(pickerBoundOnlyHtml.includes('BoundProject'))
+  assert.ok(!pickerBoundOnlyHtml.includes('<small>待绑定</small>'))
+
+  // 3. AssignPicker with preferredTool: 'claude' across all 6 locales renders .claude/skills and zero non-zh CJK in hint
+  const cjkRe = /[\u4e00-\u9fff]/
+  try {
+    for (const code of ['zh', 'en', 'fr', 'ru', 'es', 'ar']) {
+      setLocale(code)
+      const claudePickerHtml = renderToStaticMarkup(
+        React.createElement(
+          HubContext.Provider,
+          { value: makeCtx('', [globalTarget, boundProject], { preferredTool: 'claude' }) },
+          React.createElement(AssignPicker, { ids: [demoSkill.id], close: noop }),
+        ),
+      )
+      assert.ok(
+        claudePickerHtml.includes('.claude/skills'),
+        `missing .claude/skills for locale ${code}`,
+      )
+      const hintMatches = [
+        ...claudePickerHtml.matchAll(/<small class="picker-shared-dir-note">([^<]+)<\/small>/g),
+      ].map((m) => m[1])
+      assert.ok(hintMatches.length > 0, `missing .picker-shared-dir-note for locale ${code}`)
+      if (code === 'zh') {
+        assert.ok(claudePickerHtml.includes('项目内写入 .claude/skills（仅 Claude Code）'))
+      } else {
+        for (const hint of hintMatches) {
+          assert.ok(!cjkRe.test(hint), `leftover CJK in ${code} .picker-shared-dir-note: ${hint}`)
+        }
+      }
+    }
+  } finally {
+    setLocale('zh')
+  }
+
+  // 4. Subagent-only AssignPicker selection does not inherit shared .agents/skills peer status across tools
+  const demoSubagent = {
+    ...demoSkill,
+    id: 'subagent/demo',
+    kind: 'subagent',
+    slug: 'demo',
+    name: 'demo',
+  }
+  const subagentGlobal = {
+    id: 'global',
+    name: '全局',
+    path: null,
+    assignments: { codex: [], agy: [], claude: [] },
+  }
+  const subagentBoundProject = {
+    id: 'subagent-proj',
+    name: 'SubagentProj',
+    path: '/workspace/subagent-proj',
+    assignments: { codex: ['subagent/demo'], agy: [], claude: [] },
+  }
+  const agySubagentPickerHtml = renderToStaticMarkup(
+    React.createElement(
+      HubContext.Provider,
+      {
+        value: makeCtx(
+          '',
+          [subagentGlobal, subagentBoundProject],
+          { preferredTool: 'agy' },
+          [demoSkill, demoSubagent],
+        ),
+      },
+      React.createElement(AssignPicker, { ids: ['subagent/demo'], close: noop }),
+    ),
+  )
+  assert.ok(agySubagentPickerHtml.includes('.agents/plugins/localskillhub-agents/agents'))
+  assert.ok(agySubagentPickerHtml.includes('0 / 1 项'))
+  assert.ok(!agySubagentPickerHtml.includes('1 / 1 项'))
+  assert.match(
+    agySubagentPickerHtml,
+    /<input type="checkbox" aria-label="Antigravity · 分配至SubagentProj"\/>0 \/ 1 项/,
+  )
+})

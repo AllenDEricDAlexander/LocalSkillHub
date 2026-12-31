@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
 import { Archive, Check, GitBranch, Moon, RefreshCw, Settings as SettingsIcon, Sun, X } from 'lucide-react'
 import { hub, actionable, errorText, type ActionResult, type GitInfo, type Workspace } from '../platform/api'
 import { Alert, Loading, WorkspaceChooser } from '../components/ui'
@@ -51,8 +51,40 @@ export function App() {
   const request = useRef(0)
   const autoSyncedOnBoot = useRef(false)
   const autoSyncRoot = useRef('')
-  function go(page: Page, target = '', tool = '') {
-    location.hash = '/' + page + (target ? '/' + target : '') + (tool ? '/' + tool : '')
+  const beforeNavigateRef = useRef<(() => boolean) | undefined>(undefined)
+  const setBeforeNavigate = useCallback((guard: (() => boolean) | undefined) => {
+    beforeNavigateRef.current = guard
+  }, [])
+  function confirmLeaveIfDirty(nextPage: Page, nextTarget = '') {
+    const isSameView = nextPage === page && (page !== 'projects' || nextTarget === target)
+    if (isSameView) return true
+    if (beforeNavigateRef.current && !beforeNavigateRef.current()) return false
+    beforeNavigateRef.current = undefined
+    return true
+  }
+  function handleHeaderNav(
+    event: MouseEvent<HTMLAnchorElement>,
+    nextPage: Page,
+    nextTarget = '',
+  ) {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return
+    }
+    if (!confirmLeaveIfDirty(nextPage, nextTarget)) {
+      event.preventDefault()
+    }
+  }
+  function go(nextPage: Page, nextTarget = '', nextTool = '') {
+    if (!confirmLeaveIfDirty(nextPage, nextTarget)) return
+    location.hash =
+      '/' + nextPage + (nextTarget ? '/' + nextTarget : '') + (nextTool ? '/' + nextTool : '')
   }
   function notify(text: string) {
     window.clearTimeout(timer.current)
@@ -206,7 +238,12 @@ export function App() {
   return (
     <div className="shell" data-page={page}>
       <header className="app-header">
-        <a className="brand" href="#/library" aria-label="LocalSkillHub">
+        <a
+          className="brand"
+          href="#/library"
+          aria-label="LocalSkillHub"
+          onClick={(e) => handleHeaderNav(e, 'library')}
+        >
           <img src="/mark.svg" alt="" />
           <span>LocalSkillHub</span>
         </a>
@@ -232,6 +269,7 @@ export function App() {
                 href={'#/' + key}
                 aria-label={t(navigation[key])}
                 aria-current={page === key ? 'page' : undefined}
+                onClick={(e) => handleHeaderNav(e, key)}
               >
                 {t(navigation[key])}
                 {badge > 0 && (
@@ -249,6 +287,7 @@ export function App() {
             href="#/git"
             aria-label={t(navigation.git)}
             aria-current={page === 'git' ? 'page' : undefined}
+            onClick={(e) => handleHeaderNav(e, 'git')}
             title={
               t(navigation.git) +
               (hasGitBranch
@@ -276,6 +315,7 @@ export function App() {
             aria-label={t(navigation.settings)}
             title={t(navigation.settings)}
             aria-current={page === 'settings' ? 'page' : undefined}
+            onClick={(e) => handleHeaderNav(e, 'settings')}
           >
             <SettingsIcon />
           </a>
@@ -303,7 +343,19 @@ export function App() {
             </Alert>
           )}
           <HubContext.Provider
-            value={{ data, git, gitError, go, target, preferredTool, refresh, notify, checked, setChecked }}
+            value={{
+              data,
+              git,
+              gitError,
+              go,
+              setBeforeNavigate,
+              target,
+              preferredTool,
+              refresh,
+              notify,
+              checked,
+              setChecked,
+            }}
           >
             {data.issues.length > 0 && (
               <details className="issues">

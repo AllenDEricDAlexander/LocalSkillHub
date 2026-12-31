@@ -1382,4 +1382,7 @@ export const en: Record<string, string> = {
   "自定义目录": "Custom Folder",
   "本地文件": "Local File",
   "本地插件目录": "Local Plugin Folder",
+  "当前有未保存的分配修改，确定放弃修改并离开当前页面？": "Discard unsaved assignment changes and leave this page?",
+  "项目内写入 {dir}（仅 {tool}）": "Writes {dir} in project ({tool} only)",
+  "已保存并同步 {count} 项链接（未绑定目录的项目待绑定后同步）": "Saved and synced {count} links (unbound projects will sync once bound)",
 }

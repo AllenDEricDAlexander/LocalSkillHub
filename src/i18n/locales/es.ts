@@ -1381,5 +1381,8 @@ export const es: Record<string, string> = {
   "当前筛选条件下没有匹配的插件。": "Ningún plugin coincide con los filtros actuales.",
   "自定义目录": "Carpeta personalizada",
   "本地文件": "Archivo local",
-  "本地插件目录": "Carpeta local de plugin"
+  "本地插件目录": "Carpeta local de plugin",
+  "当前有未保存的分配修改，确定放弃修改并离开当前页面？": "¿Descartar los cambios de asignación sin guardar y salir de esta página?",
+  "项目内写入 {dir}（仅 {tool}）": "Escribe en {dir} del proyecto (solo {tool})",
+  "已保存并同步 {count} 项链接（未绑定目录的项目待绑定后同步）": "Guardado y {count} enlaces sincronizados (los proyectos sin carpeta se sincronizarán al vincularlos)"
 }

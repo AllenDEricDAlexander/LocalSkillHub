@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useCallback, useSyncExternalStore } from 'react'
 import { en } from './locales/en'
 import { fr } from './locales/fr'
 import { ru } from './locales/ru'
@@ -140,7 +140,10 @@ export function t(
 
 export function useT() {
   const locale = useLocale()
-  return (source: string, vars?: Record<string, string | number>) => t(source, vars, locale)
+  return useCallback(
+    (source: string, vars?: Record<string, string | number>) => t(source, vars, locale),
+    [locale],
+  )
 }
 
 export function translateBackendText(raw: string, locale: Locale = currentLocale): string {

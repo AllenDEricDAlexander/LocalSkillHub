@@ -733,7 +733,7 @@ fn compute_assignments(
         }
     }
 
-    let global_assignments = target_by_id.get("global").map(|t| &t.assignments);
+    let global_target = target_by_id.get("global").copied();
     let mut global_roots: HashMap<&str, String> = HashMap::new();
     for tool in TOOLS {
         if let Some(p) = homes.get(tool) {
@@ -748,20 +748,38 @@ fn compute_assignments(
     }
 
     let mut global_names: HashMap<(String, String, String), BTreeSet<String>> = HashMap::new();
-    if let Some(ga) = global_assignments {
+    let mut global_destinations: HashMap<String, Vec<String>> = HashMap::new();
+    if let Some(gt) = global_target {
         for tool in TOOLS {
-            let Some(groot) = global_roots.get(tool) else {
-                continue;
-            };
-            if let Some(ids) = ga.get(tool) {
+            let has_home = homes
+                .get(tool)
+                .is_some_and(|p| !p.as_os_str().is_empty());
+            let groot = global_roots.get(tool);
+            if let Some(ids) = gt.assignments.get(tool) {
+                let mut seen_global_ids = BTreeSet::new();
                 for aid in ids {
+                    if !seen_global_ids.insert(aid) {
+                        continue;
+                    }
                     if let Some(asset) = asset_by_id.get(aid.as_str()) {
-                        let nk = (
-                            groot.clone(),
-                            asset.kind.clone(),
-                            asset.name.to_lowercase(),
-                        );
-                        global_names.entry(nk).or_default().insert(aid.clone());
+                        if let Some(gr) = groot {
+                            let nk = (
+                                gr.clone(),
+                                asset.kind.clone(),
+                                asset.name.to_lowercase(),
+                            );
+                            global_names.entry(nk).or_default().insert(aid.clone());
+                        }
+                        if has_home {
+                            if let Ok(dest) = destination_for(gt, tool, asset, homes, project_dirs)
+                            {
+                                let dest_str = dest.to_string_lossy().to_string();
+                                global_destinations
+                                    .entry(path_key(&dest_str))
+                                    .or_default()
+                                    .push(dest_str);
+                            }
+                        }
                     }
                 }
             }
@@ -842,7 +860,7 @@ fn compute_assignments(
                         Ok(d) => destination = d.to_string_lossy().to_string(),
                         Err(e) => error = Some(e),
                     }
-                    let own_global = global_roots
+                    let mut conflicting_global: BTreeSet<String> = global_roots
                         .get(tool)
                         .and_then(|gr| {
                             global_names.get(&(
@@ -851,10 +869,8 @@ fn compute_assignments(
                                 asset.name.to_lowercase(),
                             ))
                         })
-                        .cloned()
-                        .unwrap_or_default();
-                    let mut conflicting_global: BTreeSet<String> = own_global
-                        .iter()
+                        .into_iter()
+                        .flatten()
                         .filter(|id| *id != aid)
                         .cloned()
                         .collect();
@@ -884,6 +900,12 @@ fn compute_assignments(
                         }
                     }
 
+                    let overlaps_global_dest = target.id != "global"
+                        && !destination.is_empty()
+                        && global_destinations
+                            .get(&path_key(&destination))
+                            .is_some_and(|gdests| gdests.iter().any(|gd| same_path(gd, &destination)));
+
                     if let Some(err) = error {
                         (Some("conflict".into()), err)
                     } else if target.id != "global" && !conflicting_global.is_empty() {
@@ -891,8 +913,11 @@ fn compute_assignments(
                             Some("conflict".into()),
                             "项目分配与共享目录可见的全局分配使用同名的不同资源".into(),
                         )
-                    } else if target.id != "global" && own_global.contains(aid) {
-                        (Some("inherited".into()), "已配置共享全局目录分发".into())
+                    } else if overlaps_global_dest {
+                        (
+                            Some("conflict".into()),
+                            "多个分配使用同一安装名称或目标路径".into(),
+                        )
                     } else {
                         (None, String::new())
                     }
@@ -955,11 +980,7 @@ fn build_plan(
     let mut requested: BTreeSet<String> = BTreeSet::new();
 
     for (dest_key, indices) in &group_indices {
-        let physical: Vec<usize> = indices
-            .iter()
-            .copied()
-            .filter(|&i| assignments[i].action.as_deref() != Some("inherited"))
-            .collect();
+        let physical: Vec<usize> = indices.clone();
         if physical.is_empty() {
             continue;
         }
@@ -980,12 +1001,14 @@ fn build_plan(
             .copied()
             .find(|&i| old.is_some_and(|o| assignments[i].record.key == o.key))
             .unwrap_or(physical[0]);
+        let rep_target = assignments[rep_idx].record.target_id.clone();
         let rep_asset = assignments[rep_idx].record.asset_id.clone();
         let rep_dest = assignments[rep_idx].record.destination.clone();
         let rep_key = assignments[rep_idx].record.key.clone();
 
         let mismatch = indices.iter().any(|&i| {
-            assignments[i].record.asset_id != rep_asset
+            assignments[i].record.target_id != rep_target
+                || assignments[i].record.asset_id != rep_asset
                 || !same_path(&assignments[i].record.destination, &rep_dest)
         }) || (physical.len() > 1
             && physical.iter().any(|&i| assignments[i].action.is_some()));

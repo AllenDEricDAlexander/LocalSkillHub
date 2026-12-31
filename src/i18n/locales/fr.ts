@@ -1382,4 +1382,7 @@ export const fr: Record<string, string> = {
   "自定义目录": "Dossier personnalisé",
   "本地文件": "Fichier local",
   "本地插件目录": "Dossier local de plugin",
+  "当前有未保存的分配修改，确定放弃修改并离开当前页面？": "Abandonner les modifications d'attribution non enregistrées et quitter cette page ?",
+  "项目内写入 {dir}（仅 {tool}）": "Écrit dans {dir} du projet ({tool} uniquement)",
+  "已保存并同步 {count} 项链接（未绑定目录的项目待绑定后同步）": "Enregistré et {count} liens synchronisés (les projets sans dossier seront synchronisés après liaison)",
 }

@@ -20,6 +20,7 @@ export interface AppState {
   git?: GitInfo
   gitError: string
   go: (page: Page, target?: string, tool?: string) => void
+  setBeforeNavigate?: (guard: (() => boolean) | undefined) => void
   preferredTool?: string
   target: string
   refresh: (msg?: string) => Promise<Workspace | undefined>

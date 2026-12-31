@@ -21,12 +21,36 @@ export function Assignments({
   edit?: () => void
 }) {
   const t = useT()
-  const { data, go, refresh, notify, preferredTool } = useHub()
+  const { data, go, refresh, notify, preferredTool, setBeforeNavigate } = useHub()
   const global = project.id === 'global'
   const allOrderedTools = useMemo(() => orderedTools(data.order), [data.order])
   const toolOrder = useMemo(() => visibleTools(data.order), [data.order])
   const hiddenCount = useMemo(() => hiddenToolsSet(data.order).size, [data.order])
   const [pending, setPending] = useState<{ original: Project; draft: AssignmentDraft }>()
+  const hasPending = Boolean(pending)
+  useEffect(() => {
+    if (!hasPending) {
+      setBeforeNavigate?.(undefined)
+      return
+    }
+    const confirmLeave = () =>
+      typeof window === 'undefined'
+        ? true
+        : window.confirm(t('当前有未保存的分配修改，确定放弃修改并离开当前页面？'))
+    setBeforeNavigate?.(confirmLeave)
+    if (typeof window === 'undefined') {
+      return () => setBeforeNavigate?.(undefined)
+    }
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => {
+      setBeforeNavigate?.(undefined)
+      window.removeEventListener('beforeunload', handleBeforeUnload)
+    }
+  }, [hasPending, setBeforeNavigate, t])
   const [toolOrderOpen, setToolOrderOpen] = useState(false)
   const [assetOrderOpen, setAssetOrderOpen] = useState(false)
   const [activeTool, setActiveTool] = useState<Tool>(
@@ -405,15 +429,15 @@ export function Assignments({
     ) {
       return
     }
+    setBeforeNavigate?.(undefined)
     go('projects')
   }
 
   const pendingRows = scopeRows.filter(actionable)
   const pendingLinkCount = pendingRows.length
   const conflictLinkCount = scopeRows.filter((r) => r.action === 'conflict').length
-  const keptLinkCount = scopeRows.filter(
-    (r) => r.action === 'keep' || r.action === 'inherited',
-  ).length
+  const keptLinkCount = scopeRows.filter((r) => r.action === 'keep').length
+  const inheritedLinkCount = scopeRows.filter((r) => r.action === 'inherited').length
   const hasAdoptInScope = pendingRows.some((r) => r.action === 'adopt')
 
   function renderResourceRow(asset: Asset) {
@@ -629,7 +653,9 @@ export function Assignments({
                 ? t('{count} 项待同步', { count: pendingLinkCount })
                 : keptLinkCount > 0
                   ? t('已同步 {count}', { count: keptLinkCount })
-                  : t('链接状态')}
+                  : inheritedLinkCount > 0
+                    ? t('继承全局')
+                    : t('链接状态')}
           </button>
 
           {!pending && pendingLinkCount > 0 && (

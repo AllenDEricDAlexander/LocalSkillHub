@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Cpu, Folder, FolderOpen, FolderPlus, Link2Off, LoaderCircle, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
-import { actionable, assignedIds, hub, pickPath, toolNames, tools, type ActionResult, type Project } from '../platform/api'
+import { actionable, assignedIds, hub, orderedTools, pickPath, toolNames, tools, type ActionResult, type Project } from '../platform/api'
+import { projectAgentPath } from '../platform/toolPaths'
 import { groupAssignedIds, projectDirGroups } from '../components/ToolSelect'
 import { useHub } from '../app/state'
 import { Alert, DialogButtons, Empty, Modal, PathField, SearchBox, useTask } from '../components/ui'
@@ -21,7 +22,7 @@ function ProjectForm({
   close: () => void
 }) {
   const t = useT()
-  const { refresh, go, data, target } = useHub()
+  const { refresh, notify, go, data, target, setBeforeNavigate } = useHub()
   const [id, setId] = useState(existing?.id || '')
   const [name, setName] = useState(existing?.name || '')
   const [path, setPath] = useState(existing?.path || '')
@@ -44,7 +45,10 @@ function ProjectForm({
               await hub('project_remove', { key: id })
               await refresh(t('已移除项目配置'))
               close()
-              if (target === id) go('projects')
+              if (target === id) {
+                setBeforeNavigate?.(undefined)
+                go('projects')
+              }
             } else {
               const trimmedPath = path.trim() || null
               const projRes = await hub<{ id?: string; applied?: number }>(
@@ -55,6 +59,7 @@ function ProjectForm({
                   path: trimmedPath,
                 },
               )
+              const targetId = projRes?.id || id
               if ((projRes?.applied || 0) > 0) {
                 await refresh(
                   t('项目配置已保存，并按本机 MAC 自动同步 {applied} 条软连接', {
@@ -62,12 +67,48 @@ function ProjectForm({
                   }),
                 )
                 close()
-                if (!existing || navigateOnSave) go('projects', id)
+                if (!existing || navigateOnSave) go('projects', targetId)
+                return
+              }
+              if (trimmedPath) {
+                const latest = await refresh()
+                if (latest) {
+                  const projectRows = latest.plan.filter((r) => r.target_id === targetId)
+                  const hasAdopt = projectRows.some((r) => r.action === 'adopt')
+                  const safeRows = projectRows.filter(
+                    (r) => r.action === 'create' || r.action === 'relink' || r.action === 'remove',
+                  )
+                  if (safeRows.length > 0 && !hasAdopt) {
+                    const applyRes = await hub<ActionResult>('apply', {
+                      revision: latest.revision,
+                      keys: safeRows.map((r) => r.key),
+                    })
+                    if (applyRes.applied > 0) {
+                      await refresh(
+                        t('项目配置已保存，并按本机 MAC 自动同步 {applied} 条软连接', {
+                          applied: applyRes.applied,
+                        }),
+                      )
+                      close()
+                      if (!existing || navigateOnSave) go('projects', targetId)
+                      return
+                    }
+                    if (applyRes.errors.length > 0) {
+                      await refresh(t('项目配置已保存'))
+                      close()
+                      if (!existing || navigateOnSave) go('projects', targetId)
+                      return
+                    }
+                  }
+                }
+                notify(t('项目配置已保存'))
+                close()
+                if (!existing || navigateOnSave) go('projects', targetId)
                 return
               }
               await refresh(t('项目配置已保存'))
               close()
-              if (!existing || navigateOnSave) go('projects', id)
+              if (!existing || navigateOnSave) go('projects', targetId)
             }
           })
         }}
@@ -178,6 +219,7 @@ export function Projects() {
   const [projectQuery, setProjectQuery] = useState('')
   const unboundCount = useMemo(() => projects.filter((p) => !p.path).length, [projects])
 
+  const allToolsOrdered = useMemo(() => orderedTools(data.order), [data.order])
   const dirGroups = useMemo(
     () => projectDirGroups(data.project_dirs, data.platform),
     [data.project_dirs, data.platform],
@@ -189,7 +231,11 @@ export function Projects() {
     [projectPlanRows],
   )
   const keptAll = useMemo(
-    () => projectPlanRows.filter((r) => r.action === 'keep' || r.action === 'inherited').length,
+    () => projectPlanRows.filter((r) => r.action === 'keep').length,
+    [projectPlanRows],
+  )
+  const inheritedAll = useMemo(
+    () => projectPlanRows.filter((r) => r.action === 'inherited').length,
     [projectPlanRows],
   )
   const totalAssignedAcrossProjects = useMemo(
@@ -209,14 +255,22 @@ export function Projects() {
       const ids = [...new Set(tools.flatMap((tool) => assignedIds(p.assignments, tool)))]
       const skillNames = ids.map((id) => assetById.get(id)?.name || id).join(' ')
       const activeGroupsSearch = dirGroups
-        .filter((g) => groupAssignedIds(p.assignments, g.tools).length > 0)
+        .filter((g) =>
+          groupAssignedIds(p.assignments, g.tools).some((id) => !id.startsWith('subagent/')),
+        )
         .map((g) => `${g.dir} ${g.fullToolsList} ${g.tools.join(' ')}`)
         .join(' ')
-      return `${p.name} ${p.id} ${p.path || ''} ${skillNames} ${activeGroupsSearch}`
+      const activeSubagentsSearch = allToolsOrdered
+        .filter((tool) =>
+          assignedIds(p.assignments, tool).some((id) => id.startsWith('subagent/')),
+        )
+        .map((tool) => `${projectAgentPath(tool)} ${toolNames[tool]} ${tool}`)
+        .join(' ')
+      return `${p.name} ${p.id} ${p.path || ''} ${skillNames} ${activeGroupsSearch} ${activeSubagentsSearch}`
         .toLowerCase()
         .includes(q)
     })
-  }, [projects, projectQuery, assetById, dirGroups])
+  }, [projects, projectQuery, assetById, dirGroups, allToolsOrdered])
 
   function quickSyncAllProjects() {
     if (!pendingAll.length) return
@@ -396,13 +450,20 @@ export function Projects() {
                   }
                   aria-hidden="true"
                 />
-                {t('链接状态')}
+                {conflictAll.length === 0 &&
+                pendingAll.length === 0 &&
+                keptAll === 0 &&
+                inheritedAll > 0
+                  ? t('继承全局')
+                  : t('链接状态')}
                 {conflictAll.length > 0 ? (
                   <span className="wb-badge-num danger">{conflictAll.length}</span>
                 ) : pendingAll.length > 0 ? (
                   <span className="wb-badge-num">{pendingAll.length}</span>
+                ) : keptAll > 0 ? (
+                  <span className="wb-badge-num quiet">{keptAll}</span>
                 ) : (
-                  keptAll > 0 && <span className="wb-badge-num quiet">{keptAll}</span>
+                  inheritedAll > 0 && <span className="wb-badge-num quiet">{inheritedAll}</span>
                 )}
               </button>
               {pendingAll.length > 0 && (
@@ -456,19 +517,28 @@ export function Projects() {
                     const pRows = data.plan.filter((r) => r.target_id === proj.id)
                     const pPending = pRows.filter(actionable).length
                     const pConflict = pRows.filter((r) => r.action === 'conflict').length
-                    const pKeep = pRows.filter(
-                      (r) => r.action === 'keep' || r.action === 'inherited',
-                    ).length
-                    const activeDirEntries = dirGroups
+                    const pKeep = pRows.filter((r) => r.action === 'keep').length
+                    const pInherited = pRows.filter((r) => r.action === 'inherited').length
+                    const activeSkillDirEntries = dirGroups
                       .map((group) => {
-                        const idsInGroup = groupAssignedIds(proj.assignments, group.tools)
-                        const skillCount = idsInGroup.filter((id) => !id.startsWith('subagent/')).length
-                        const subagentCount = idsInGroup.length - skillCount
+                        const skillCount = groupAssignedIds(proj.assignments, group.tools).filter(
+                          (id) => !id.startsWith('subagent/'),
+                        ).length
                         return {
                           group,
-                          count: idsInGroup.length,
-                          skillCount,
-                          subagentCount,
+                          count: skillCount,
+                        }
+                      })
+                      .filter((item) => item.count > 0)
+                    const activeSubagentEntries = allToolsOrdered
+                      .map((tool) => {
+                        const count = assignedIds(proj.assignments, tool).filter((id) =>
+                          id.startsWith('subagent/'),
+                        ).length
+                        return {
+                          tool,
+                          dirText: projectAgentPath(tool),
+                          count,
                         }
                       })
                       .filter((item) => item.count > 0)
@@ -543,42 +613,54 @@ export function Projects() {
                         </div>
 
                         <div className="wb-proj-cell-tools" role="cell">
-                          {activeDirEntries.length > 0 ? (
+                          {activeSkillDirEntries.length > 0 || activeSubagentEntries.length > 0 ? (
                             <div className="wb-proj-dir-list">
-                              {activeDirEntries.map(({ group, count, skillCount, subagentCount }) => {
-                                const onlySubagents = skillCount === 0 && subagentCount > 0
-                                const dirText = onlySubagents
-                                  ? '.codex/agents'
-                                  : group.dir || t('待配置目录')
-                                const compatText = onlySubagents
-                                  ? t('Codex Subagent · {count} 项', { count: subagentCount })
-                                  : group.isShared
-                                    ? t('通用（{tools}）· {count} 项', {
-                                        tools: group.shortToolsHint,
-                                        count,
-                                      })
-                                    : t('{tool} · {count} 项', {
-                                        tool: toolNames[group.primaryTool],
-                                        count,
-                                      })
-                                const hoverTitle = onlySubagents
-                                  ? t('.codex/agents：Codex Subagent · {count} 项', {
-                                      count: subagentCount,
+                              {activeSkillDirEntries.map(({ group, count }) => {
+                                const dirText = group.dir || t('待配置目录')
+                                const compatText = group.isShared
+                                  ? t('通用（{tools}）· {count} 项', {
+                                      tools: group.shortToolsHint,
+                                      count,
                                     })
-                                  : group.isShared
-                                    ? t('{dir} 通用目录：同时兼容 {tools} · 共 {count} 项', {
-                                        dir: dirText,
-                                        tools: group.fullToolsList,
-                                        count,
-                                      })
-                                    : t('{dir}：{tools} · {count} 项', {
-                                        dir: dirText,
-                                        tools: group.fullToolsList,
-                                        count,
-                                      })
+                                  : t('{tool} · {count} 项', {
+                                      tool: toolNames[group.primaryTool],
+                                      count,
+                                    })
+                                const hoverTitle = group.isShared
+                                  ? t('{dir} 通用目录：同时兼容 {tools} · 共 {count} 项', {
+                                      dir: dirText,
+                                      tools: group.fullToolsList,
+                                      count,
+                                    })
+                                  : t('{dir}：{tools} · {count} 项', {
+                                      dir: dirText,
+                                      tools: group.fullToolsList,
+                                      count,
+                                    })
                                 return (
                                   <span
-                                    key={group.key}
+                                    key={'skill:' + group.key}
+                                    className="wb-proj-dir-item"
+                                    title={hoverTitle}
+                                  >
+                                    <code className="wb-proj-dir-code">{dirText}</code>
+                                    <span className="wb-proj-dir-meta">{compatText}</span>
+                                  </span>
+                                )
+                              })}
+                              {activeSubagentEntries.map(({ tool, dirText, count }) => {
+                                const compatText = t('{tool} · {count} 项', {
+                                  tool: toolNames[tool],
+                                  count,
+                                })
+                                const hoverTitle = t('{dir}：{tools} · {count} 项', {
+                                  dir: dirText,
+                                  tools: toolNames[tool],
+                                  count,
+                                })
+                                return (
+                                  <span
+                                    key={'subagent:' + tool}
                                     className="wb-proj-dir-item"
                                     title={hoverTitle}
                                   >
@@ -651,6 +733,11 @@ export function Projects() {
                             <span className="wb-status-inline is-synced">
                               <i className="wb-dot green" aria-hidden="true" />
                               {t('已同步')}
+                            </span>
+                          ) : pInherited > 0 ? (
+                            <span className="wb-status-inline">
+                              <i className="wb-dot muted" aria-hidden="true" />
+                              {t('继承全局')}
                             </span>
                           ) : (
                             <span className="wb-faint-dash">—</span>

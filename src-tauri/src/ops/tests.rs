@@ -2665,3 +2665,546 @@ paths = ["~/grok-custom/grok-direct-one", "~/grok-custom/pack"]
         "plain package.json project must not self-discover as plugin: {plain_scan:?}"
     );
 }
+
+#[test]
+fn project_skill_shared_links_and_unbound_project_edit_auto_apply() {
+    let (_tmp, ops, _root, home) = setup_workspace();
+
+    ops.dispatch(
+        "asset_save",
+        json!({
+            "kind": "skill",
+            "slug": "ui-kit",
+            "content": sample_skill("ui-kit")
+        }),
+    )
+    .unwrap();
+
+    // (a) Bound project assigned across `.agents/skills` tools (codex, agy, gemini) + claude
+    let proj_alpha = home.join("projects/app-alpha");
+    fs::create_dir_all(&proj_alpha).unwrap();
+    ops.dispatch(
+        "project_create",
+        json!({
+            "id": "app-alpha",
+            "name": "App Alpha",
+            "path": proj_alpha.to_string_lossy()
+        }),
+    )
+    .unwrap();
+
+    let ws0 = ops.dispatch("workspace", json!({})).unwrap();
+    let prev_alpha = ws0["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == "app-alpha")
+        .unwrap()["direct_assignments"]
+        .clone();
+
+    ops.dispatch(
+        "assign",
+        json!({
+            "key": "app-alpha",
+            "codex": ["skill/ui-kit"],
+            "agy": ["skill/ui-kit"],
+            "gemini": ["skill/ui-kit"],
+            "claude": ["skill/ui-kit"],
+            "previous": prev_alpha
+        }),
+    )
+    .unwrap();
+
+    let ws1 = ops.dispatch("workspace", json!({})).unwrap();
+    let alpha_rows: Vec<&Value> = ws1["plan"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["target_id"] == "app-alpha")
+        .collect();
+    // 1 shared `.agents/skills/ui-kit` row + 1 `.claude/skills/ui-kit` row = 2 rows
+    assert_eq!(alpha_rows.len(), 2, "got: {alpha_rows:?}");
+    assert!(alpha_rows.iter().all(|r| r["action"] == "create"));
+
+    let shared_agents_row = alpha_rows
+        .iter()
+        .find(|r| r["destination"].as_str().unwrap().contains(".agents/skills"))
+        .unwrap();
+    let shared_tools: BTreeSet<&str> = shared_agents_row["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t.as_str().unwrap())
+        .collect();
+    assert_eq!(
+        shared_tools,
+        BTreeSet::from(["codex", "agy", "gemini"]),
+        "got row: {shared_agents_row:?}"
+    );
+
+    let keys: Vec<String> = alpha_rows
+        .iter()
+        .map(|r| r["key"].as_str().unwrap().to_string())
+        .collect();
+    let rev1 = ws1["revision"].as_str().unwrap();
+    let applied = ops
+        .dispatch("apply", json!({ "revision": rev1, "keys": keys }))
+        .unwrap();
+    assert_eq!(applied["applied"], 2);
+    assert_eq!(applied["failed"], 0);
+
+    assert!(catalog::is_link(&proj_alpha.join(".agents/skills/ui-kit")));
+    assert!(proj_alpha.join(".agents/skills/ui-kit/SKILL.md").is_file());
+    assert!(catalog::is_link(&proj_alpha.join(".claude/skills/ui-kit")));
+    assert!(proj_alpha.join(".claude/skills/ui-kit/SKILL.md").is_file());
+
+    // (d) Unbound project (`path: null`) emits `unbound` (`destination == ""`) on `assign`,
+    //     and binding path via `project_edit` auto-applies `<project>/.agents/skills/<name>` on disk.
+    ops.dispatch(
+        "project_create",
+        json!({
+            "id": "unbound-app",
+            "name": "Unbound App",
+            "path": null
+        }),
+    )
+    .unwrap();
+
+    let ws2 = ops.dispatch("workspace", json!({})).unwrap();
+    let prev_unbound = ws2["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == "unbound-app")
+        .unwrap()["direct_assignments"]
+        .clone();
+
+    ops.dispatch(
+        "assign",
+        json!({
+            "key": "unbound-app",
+            "codex": ["skill/ui-kit"],
+            "agy": ["skill/ui-kit"],
+            "claude": [],
+            "previous": prev_unbound
+        }),
+    )
+    .unwrap();
+
+    let ws3 = ops.dispatch("workspace", json!({})).unwrap();
+    let unbound_rows: Vec<&Value> = ws3["plan"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["target_id"] == "unbound-app")
+        .collect();
+    assert_eq!(unbound_rows.len(), 2, "got: {unbound_rows:?}");
+    assert!(unbound_rows
+        .iter()
+        .all(|r| r["action"] == "unbound" && r["destination"] == ""));
+
+    let proj_unbound = home.join("projects/unbound-app");
+    fs::create_dir_all(&proj_unbound).unwrap();
+    let edit_res = ops
+        .dispatch(
+            "project_edit",
+            json!({
+                "id": "unbound-app",
+                "name": "Unbound App",
+                "path": proj_unbound.to_string_lossy()
+            }),
+        )
+        .unwrap();
+    assert_eq!(edit_res["applied"], 1);
+    assert!(catalog::is_link(&proj_unbound.join(".agents/skills/ui-kit")));
+    assert!(proj_unbound.join(".agents/skills/ui-kit/SKILL.md").is_file());
+}
+
+#[test]
+fn global_and_project_same_skill_and_subagent_materialize_explicitly() {
+    let (_tmp, ops, _root, home) = setup_workspace();
+
+    ops.dispatch(
+        "asset_save",
+        json!({
+            "kind": "skill",
+            "slug": "shared-x",
+            "content": sample_skill("shared-x")
+        }),
+    )
+    .unwrap();
+    ops.dispatch(
+        "asset_save",
+        json!({
+            "kind": "subagent",
+            "slug": "helper-y",
+            "content": sample_agent("helper-y")
+        }),
+    )
+    .unwrap();
+
+    let demo_dir = home.join("projects/demo");
+    let demo_batch_dir = home.join("projects/demo-batch");
+    fs::create_dir_all(&demo_dir).unwrap();
+    fs::create_dir_all(&demo_batch_dir).unwrap();
+
+    ops.dispatch(
+        "project_create",
+        json!({
+            "id": "demo",
+            "name": "Demo",
+            "path": demo_dir.to_string_lossy()
+        }),
+    )
+    .unwrap();
+    ops.dispatch(
+        "project_create",
+        json!({
+            "id": "demo-batch",
+            "name": "Demo Batch",
+            "path": demo_batch_dir.to_string_lossy()
+        }),
+    )
+    .unwrap();
+
+    let both = json!(["skill/shared-x", "subagent/helper-y"]);
+    let ws0 = ops.dispatch("workspace", json!({})).unwrap();
+    let target_prev = |tid: &str| -> Value {
+        ws0["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["id"] == tid)
+            .unwrap()["direct_assignments"]
+            .clone()
+    };
+
+    // Assign same skill + subagent to global (`codex`, `agy`) WITHOUT applying global yet
+    ops.dispatch(
+        "assign",
+        json!({
+            "key": "global",
+            "codex": both,
+            "agy": both,
+            "claude": [],
+            "previous": target_prev("global")
+        }),
+    )
+    .unwrap();
+
+    // Also assign same skill + subagent to project `demo` (`codex`, `agy`) and `demo-batch` (`codex`, `agy`)
+    ops.dispatch(
+        "assign",
+        json!({
+            "key": "demo",
+            "codex": both,
+            "agy": both,
+            "claude": [],
+            "previous": target_prev("demo")
+        }),
+    )
+    .unwrap();
+    ops.dispatch(
+        "assign",
+        json!({
+            "key": "demo-batch",
+            "codex": both,
+            "agy": both,
+            "claude": [],
+            "previous": target_prev("demo-batch")
+        }),
+    )
+    .unwrap();
+
+    let ws1 = ops.dispatch("workspace", json!({})).unwrap();
+    let plan1 = ws1["plan"].as_array().unwrap();
+    // Never emit `inherited` anywhere under Option A
+    assert!(
+        !plan1.iter().any(|r| r["action"] == "inherited"),
+        "unexpected inherited rows in plan: {plan1:?}"
+    );
+
+    let demo_rows: Vec<&Value> = plan1.iter().filter(|r| r["target_id"] == "demo").collect();
+    // 1 shared `.agents/skills/shared-x` + 1 `.codex/agents/helper-y.toml` + 1 `.agents/plugins/localskillhub-agents/agents/helper-y.md` = 3 create rows
+    assert_eq!(demo_rows.len(), 3, "got: {demo_rows:?}");
+    assert!(demo_rows.iter().all(|r| r["action"] == "create"));
+
+    // 1. Apply ONLY `demo`'s plan rows while `global` is assigned in TOML but NOT applied yet!
+    let demo_keys: Vec<String> = demo_rows
+        .iter()
+        .map(|r| r["key"].as_str().unwrap().to_string())
+        .collect();
+    let rev1 = ws1["revision"].as_str().unwrap();
+    let applied_demo = ops
+        .dispatch("apply", json!({ "revision": rev1, "keys": demo_keys }))
+        .unwrap();
+    assert_eq!(applied_demo["applied"], 3);
+    assert_eq!(applied_demo["failed"], 0);
+
+    // Project `demo` symlinks + Antigravity project plugin manifest exist on disk even before global is applied
+    assert!(catalog::is_link(&demo_dir.join(".agents/skills/shared-x")));
+    assert!(demo_dir.join(".agents/skills/shared-x/SKILL.md").is_file());
+    assert!(catalog::is_link(
+        &demo_dir.join(".codex/agents/helper-y.toml")
+    ));
+    assert!(catalog::is_link(
+        &demo_dir.join(".agents/plugins/localskillhub-agents/agents/helper-y.md")
+    ));
+    let demo_agy_manifest: Value = serde_json::from_str(
+        &fs::read_to_string(demo_dir.join(".agents/plugins/localskillhub-agents/plugin.json"))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(demo_agy_manifest["name"], "localskillhub-agents-demo");
+    assert!(!home.join(".codex/skills/shared-x").exists());
+    assert!(!home.join(".gemini/config/skills/shared-x").exists());
+
+    // 2. Apply `global` + `demo-batch` together and verify both global AND project symlinks coexist cleanly
+    let ws2 = ops.dispatch("workspace", json!({})).unwrap();
+    let remaining_keys: Vec<String> = ws2["plan"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["action"] == "create")
+        .map(|r| r["key"].as_str().unwrap().to_string())
+        .collect();
+    // 4 global rows + 3 demo-batch rows = 7 create rows
+    assert_eq!(remaining_keys.len(), 7);
+    let rev2 = ws2["revision"].as_str().unwrap();
+    let applied_rest = ops
+        .dispatch("apply", json!({ "revision": rev2, "keys": remaining_keys }))
+        .unwrap();
+    assert_eq!(applied_rest["applied"], 7);
+    assert_eq!(applied_rest["failed"], 0);
+
+    assert!(catalog::is_link(&home.join(".codex/skills/shared-x")));
+    assert!(catalog::is_link(
+        &home.join(".gemini/config/skills/shared-x")
+    ));
+    assert!(catalog::is_link(&home.join(".codex/agents/helper-y.toml")));
+    assert!(catalog::is_link(
+        &home.join(".gemini/config/plugins/localskillhub-agents/agents/helper-y.md")
+    ));
+    let global_agy_manifest: Value = serde_json::from_str(
+        &fs::read_to_string(
+            home.join(".gemini/config/plugins/localskillhub-agents/plugin.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(global_agy_manifest["name"], "localskillhub-agents");
+
+    assert!(catalog::is_link(
+        &demo_batch_dir.join(".agents/skills/shared-x")
+    ));
+    assert!(catalog::is_link(
+        &demo_batch_dir.join(".codex/agents/helper-y.toml")
+    ));
+    assert!(catalog::is_link(
+        &demo_batch_dir.join(".agents/plugins/localskillhub-agents/agents/helper-y.md")
+    ));
+    let batch_agy_manifest: Value = serde_json::from_str(
+        &fs::read_to_string(
+            demo_batch_dir.join(".agents/plugins/localskillhub-agents/plugin.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        batch_agy_manifest["name"],
+        "localskillhub-agents-demo-batch"
+    );
+
+    let ws3 = ops.dispatch("workspace", json!({})).unwrap();
+    assert!(ws3["plan"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["action"] == "keep"));
+
+    // 3. Removing `demo`'s `agy` subagent cleans up `<demo>/.agents/plugins/localskillhub-agents/plugin.json`
+    //    while keeping global's `localskillhub-agents/plugin.json` intact!
+    let prev_demo3 = ws3["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == "demo")
+        .unwrap()["direct_assignments"]
+        .clone();
+    ops.dispatch(
+        "assign",
+        json!({
+            "key": "demo",
+            "codex": both,
+            "agy": ["skill/shared-x"],
+            "claude": [],
+            "previous": prev_demo3
+        }),
+    )
+    .unwrap();
+    let ws4 = ops.dispatch("workspace", json!({})).unwrap();
+    let rm_keys: Vec<String> = ws4["plan"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["target_id"] == "demo" && r["action"] == "remove")
+        .map(|r| r["key"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(rm_keys.len(), 1);
+    let rev4 = ws4["revision"].as_str().unwrap();
+    ops.dispatch("apply", json!({ "revision": rev4, "keys": rm_keys }))
+        .unwrap();
+
+    assert!(!demo_dir
+        .join(".agents/plugins/localskillhub-agents/plugin.json")
+        .exists());
+    assert!(home
+        .join(".gemini/config/plugins/localskillhub-agents/plugin.json")
+        .is_file());
+    assert!(catalog::is_link(
+        &demo_dir.join(".agents/skills/shared-x")
+    ));
+}
+
+#[test]
+fn cross_asset_global_project_name_collision_and_physical_path_overlap_conflict() {
+    let (_tmp, ops, root, home) = setup_workspace();
+
+    // (c) Asset A (`skill/foo-a`) and different Asset B (`skill/foo-b`) both declare install name `foo`
+    ops.dispatch(
+        "asset_save",
+        json!({
+            "kind": "skill",
+            "slug": "foo-a",
+            "content": sample_skill("foo")
+        }),
+    )
+    .unwrap();
+
+    let foo_b_dir = root.join("library/skill/foo-b");
+    fs::create_dir_all(foo_b_dir.join("foo")).unwrap();
+    fs::write(foo_b_dir.join("foo/SKILL.md"), sample_skill("foo")).unwrap();
+    fs::write(
+        foo_b_dir.join("meta.toml"),
+        "category = \"未分类\"\ntags = []\nimported_scope = \"\"\n",
+    )
+    .unwrap();
+
+    let proj_dir = home.join("projects/collision-proj");
+    fs::create_dir_all(&proj_dir).unwrap();
+    ops.dispatch(
+        "project_create",
+        json!({
+            "id": "collision-proj",
+            "name": "Collision Proj",
+            "path": proj_dir.to_string_lossy()
+        }),
+    )
+    .unwrap();
+
+    // Also create a skill for testing anomalous physical destination overlap (`project.path == home`)
+    ops.dispatch(
+        "asset_save",
+        json!({
+            "kind": "skill",
+            "slug": "same-dest",
+            "content": sample_skill("same-dest")
+        }),
+    )
+    .unwrap();
+    ops.dispatch(
+        "project_create",
+        json!({
+            "id": "home-bound",
+            "name": "Home Bound",
+            "path": home.to_string_lossy()
+        }),
+    )
+    .unwrap();
+
+    let ws0 = ops.dispatch("workspace", json!({})).unwrap();
+    let target_prev = |tid: &str| -> Value {
+        ws0["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["id"] == tid)
+            .unwrap()["direct_assignments"]
+            .clone()
+    };
+
+    // Global assigns `skill/foo-a` (`codex`) and `skill/same-dest` (`claude` -> `<home>/.claude/skills/same-dest`)
+    ops.dispatch(
+        "assign",
+        json!({
+            "key": "global",
+            "codex": ["skill/foo-a"],
+            "claude": ["skill/same-dest"],
+            "previous": target_prev("global")
+        }),
+    )
+    .unwrap();
+
+    // `collision-proj` assigns different asset `skill/foo-b` (same install name `foo`) on `codex` and shared-dir peer `agy`
+    ops.dispatch(
+        "assign",
+        json!({
+            "key": "collision-proj",
+            "codex": ["skill/foo-b"],
+            "agy": ["skill/foo-b"],
+            "claude": [],
+            "previous": target_prev("collision-proj")
+        }),
+    )
+    .unwrap();
+
+    // `home-bound` (bound to `home`) assigns `skill/same-dest` on `claude` -> physically `<home>/.claude/skills/same-dest`!
+    ops.dispatch(
+        "assign",
+        json!({
+            "key": "home-bound",
+            "codex": [],
+            "claude": ["skill/same-dest"],
+            "previous": target_prev("home-bound")
+        }),
+    )
+    .unwrap();
+
+    let ws1 = ops.dispatch("workspace", json!({})).unwrap();
+    let plan = ws1["plan"].as_array().unwrap();
+
+    // Cross-asset global-vs-project name collision must emit `conflict`
+    let collision_rows: Vec<&Value> = plan
+        .iter()
+        .filter(|r| r["target_id"] == "collision-proj")
+        .collect();
+    assert!(!collision_rows.is_empty());
+    for row in &collision_rows {
+        assert_eq!(row["action"], "conflict", "got row: {row:?}");
+        assert_eq!(
+            row["reason"],
+            "项目分配与共享目录可见的全局分配使用同名的不同资源"
+        );
+    }
+
+    // Physical destination overlap (`global` vs `home-bound` both at `<home>/.claude/skills/same-dest`)
+    // MUST emit separate `conflict` rows and NEVER merge `global` and `home-bound` into one shared record!
+    let overlap_rows: Vec<&Value> = plan
+        .iter()
+        .filter(|r| r["asset_id"] == "skill/same-dest")
+        .collect();
+    assert_eq!(
+        overlap_rows.len(),
+        2,
+        "global and project rows must not merge when physical destination overlaps: {overlap_rows:?}"
+    );
+    let overlap_targets: BTreeSet<&str> = overlap_rows
+        .iter()
+        .map(|r| r["target_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(overlap_targets, BTreeSet::from(["global", "home-bound"]));
+    for row in &overlap_rows {
+        assert_eq!(row["action"], "conflict", "got row: {row:?}");
+        assert_eq!(row["reason"], "多个分配使用同一安装名称或目标路径");
+    }
+}
